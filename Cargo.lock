@@ -258,6 +258,7 @@ dependencies = [
  "snip-core",
  "snip-xaml",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-numerics",
 ]

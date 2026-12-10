@@ -67,10 +67,12 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
   Files opened by the user never get a border.
 - **Edit in Paint** writes a PNG to `%LOCALAPPDATA%\snip-rs\temp` and
   starts `mspaint.exe` with it.
-- **Share** passes a bitmap (from a temp PNG) to the share sheet. The
-  original also passes the file as a storage item; windows-rs collections
-  need `Send` items, which `IStorageItem` is not, so ours shares the bitmap
-  only. Share title is our app name, not "Snipping Tool".
+- **Share** passes the bitmap and the PNG file (as a storage item) to the
+  share sheet, from a temp PNG. The `IIterable<IStorageItem>` is written by
+  hand (`editor_cmds::StorageItems`, items held as agile references)
+  because COM objects must be `Send + Sync`; this adds `windows-collections`
+  (already in the lockfile through `windows`) as a direct dependency of
+  snip-rs. Share title is our app name, not "Snipping Tool".
 - **Print** uses the Win32 print dialog (PrintDlgEx) and GDI, one page,
   scaled to fit and centred. The original uses the WinRT print UI.
 - **Copy as table** (text actions) is not implemented: it needs table
@@ -92,8 +94,13 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 - **Breakpoints.** ≥1024: Edit in Paint with label; 832–1024: icon only;
   660–832: compact (ink toolbar moves to a 56 px bar under the canvas);
   <660: Edit in Paint hidden.
-- **Cursors.** The canvas does not change the mouse cursor per tool (the
-  original shows pen, crosshair and move cursors). Not done.
+- **Cursors.** Per tool and per handle from `Editor::cursor` (crosshair for
+  ink, shapes and empty canvas, I-beam for text, move over items and the
+  ruler, resize arrows turned with the item, hand on the rotate knob).
+  System XAML islands have no cursor API, so the Win32 cursor is set after
+  each pointer event on the canvas. The original's pen-tip and eraser
+  cursors are not reproduced (stock system cursors only). Not visible in
+  hidden-desktop captures; pending a real-input check.
 - **Border.** Only the editor draws the "Add border" outline; neither this
   branch nor main draws it in the capture or save path, so there is no
   double border.
