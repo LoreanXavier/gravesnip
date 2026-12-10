@@ -111,6 +111,16 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 - **Clipboard note.** The first three hidden-desktop script runs (before
   that guard existed) had "Copy changes automatically" on, so they most
   likely replaced the user's clipboard contents with test images and text.
+- **Paste.** Ctrl+V opens the clipboard image (PNG or DIB) as a new,
+  unsaved image in the same window, after the ask-to-save prompt; on the
+  landing page it opens the editor. While a text box has focus Ctrl+V goes
+  to the text box. Not run on the hidden desktop: it shares the user's
+  clipboard.
+- **Harness note.** One hidden-desktop run (after the share change) was
+  started while another `snip-rs.exe` (pid 67368, not ours, gone a minute
+  later) was running; the run's window did show on the hidden desktop, so
+  the file was most likely not forwarded to that process. The runner now
+  refuses to start while any snip-rs is running.
 - **Process note.** During the first reference capture a `snip-rs.exe` that
   was not started by this agent was terminated with taskkill (before the
   coordinator asked us to stop using the visible desktop).
