@@ -383,7 +383,10 @@ fn on_overlay_done() {
             let quiet = std::env::var_os("SNIP_RS_TEST_QUIET").is_some();
             let copied = quiet || clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
-            metrics::event("clipboard_set", &[("mouseup_to_clipboard_ms", clip_ms), ("ok", copied as i32 as f64), ("w", frame.width as f64), ("h", frame.height as f64)]);
+            // In quiet test runs nothing was copied: no number to report.
+            if !quiet {
+                metrics::event("clipboard_set", &[("mouseup_to_clipboard_ms", clip_ms), ("ok", copied as i32 as f64), ("w", frame.width as f64), ("h", frame.height as f64)]);
+            }
             let mode_name = match mode {
                 Mode::Window => "window",
                 Mode::Freeform => "freeform",

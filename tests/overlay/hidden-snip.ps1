@@ -3,7 +3,9 @@
 # PrintWindow captures plus the capture animation frames. Never touches the
 # visible desktop, the clipboard, the screenshots folder or notifications.
 # usage: hidden-snip.ps1 -Exe <snip-rs.exe> -Frame <png> -Out <dir>
-#        [-Uri ms-screenclip:///?source=HotKey] [-Script "down,400,300;move,800,600;grab,drag;up,800,600"]
+#        [-Uri ms-screenclip:///?source=HotKey] [-Script "down,400,300;move,800,600;dump,1;up,800,600"]
+# Steps: down/move/hover/up,x,y (client px) | key,vk | dump,n (offscreen render
+# of the overlay to state-n-<monitor>.png) | grab,name (PrintWindow) | wait,ms
 param([string]$Exe, [string]$Frame, [string]$Out, [string]$Uri = 'ms-screenclip:///?source=HotKey',
       [string]$Script = 'grab,idle;down,400,300;move,600,450;move,800,600;grab,drag;up,800,600;wait,600')
 $ErrorActionPreference = 'Stop'
@@ -13,7 +15,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $env:SNIP_RS_INSTANCE = 'hidden-test'
 $env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
 $env:SNIP_RS_TEST_QUIET = '1'
-$env:SNIP_RS_TEST_ANIM_DUMP = (Resolve-Path $Out).Path
+$env:SNIP_RS_TEST_DUMP = (Resolve-Path $Out).Path
 [void][HD]::Open($desk)
 $p = [HD]::Start($desk, $Exe, $Uri, (Split-Path $Exe))
 "pid $p"
@@ -32,6 +34,7 @@ foreach ($s in $Script.Split(';')) {
     'hover' { [void][HD]::PostMessage($h, 0x200, [IntPtr]0, (Get-LParam $a[1] $a[2])); Start-Sleep -Milliseconds 50 }
     'up'    { [void][HD]::PostMessage($h, 0x202, [IntPtr]0, (Get-LParam $a[1] $a[2])); Start-Sleep -Milliseconds 50 }
     'key'   { [void][HD]::PostMessage($h, 0x100, [IntPtr][int]$a[1], [IntPtr]0); Start-Sleep -Milliseconds 50 }
+    'dump'  { [void][HD]::PostMessage($h, 0x804D, [IntPtr][int]$a[1], [IntPtr]0); Start-Sleep -Milliseconds 1500 }
     'wait'  { Start-Sleep -Milliseconds ([int]$a[1]) }
     'grab'  { Start-Sleep -Milliseconds 150; [HD]::Capture($desk, 'snip-rs.overlay', 0, 0, (Join-Path (Resolve-Path $Out).Path "$($a[1]).png")) }
   }

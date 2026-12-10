@@ -26,6 +26,13 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_APP_OVERLAY_DONE: u32 = WM_APP + 10;
 const TIMER_ANIM: usize = 7;
+/// Test hook: renders every overlay window offscreen into
+/// `$SNIP_RS_TEST_DUMP/state-<wparam>-<monitor>.png`.
+pub const WM_APP_TEST_DUMP: u32 = WM_APP + 77;
+
+fn dump_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("SNIP_RS_TEST_DUMP").map(std::path::PathBuf::from)
+}
 
 /// Area the capture animation flashes, in virtual desktop pixels.
 #[derive(Clone, Debug)]
@@ -41,6 +48,7 @@ struct Anim {
     kind: anim::Kind,
     area: Area,
     start: std::time::Instant,
+    first_frame: std::cell::Cell<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,7 +225,9 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         let Ok(hwnd) = hwnd else { continue };
         unsafe {
             // Keep our own overlay out of any capture, including our own.
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            if std::env::var_os("SNIP_RS_TEST_CAPTURABLE").is_none() {
+                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
             let off: u32 = 1;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
         }
@@ -501,6 +511,9 @@ fn render(st: &State, idx: usize, rt: &ID2D1RenderTarget, bmp: Option<&ID2D1Bitm
             rt.DrawBitmap(b, Some(&rf(&full)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
         }
         if let Some((a, f)) = &frame {
+            if t_ms.is_none() && !a.first_frame.replace(true) {
+                crate::metrics::event("anim_first_frame", &[("since_release_ms", a.start.elapsed().as_secs_f64() * 1000.0)]);
+            }
             draw_capture_anim(st, rt, bmp, a, f, &full, origin, dpi);
             if !bar.is_empty() && f.toolbar_opacity > 0.0 {
                 let dy = geometry::to_px(f.toolbar_dy, dpi) as f32;
@@ -853,7 +866,7 @@ fn start_anim(kind: anim::Kind, area: Area) {
     let dump = STATE.with(|s| {
         let mut b = s.borrow_mut();
         let st = b.as_mut()?;
-        st.anim = Some(Anim { kind, area, start: std::time::Instant::now() });
+        st.anim = Some(Anim { kind, area, start: std::time::Instant::now(), first_frame: std::cell::Cell::new(false) });
         st.drag = Drag::None;
         st.hover_tool = None;
         st.pressed_tool = None;
@@ -864,7 +877,7 @@ fn start_anim(kind: anim::Kind, area: Area) {
             }
         }
         invalidate_all(st);
-        std::env::var_os("SNIP_RS_TEST_ANIM_DUMP").map(std::path::PathBuf::from)
+        dump_dir()
     });
     if let Some(dir) = dump {
         STATE.with(|s| {
@@ -878,40 +891,47 @@ fn start_anim(kind: anim::Kind, area: Area) {
 /// Test hook: renders the animation at fixed times into PNGs, one set per
 /// monitor window (`anim-<monitor>-<ms>.png`), without touching the screen.
 fn dump_anim(st: &State, dir: &std::path::Path) {
+    for i in 0..st.wins.len() {
+        for t in [0.0, 50.0, 100.0, 167.0, 250.0, 300.0] {
+            dump_png(st, i, Some(t), &dir.join(format!("anim-{i}-{t:03}.png")));
+        }
+    }
+}
+
+/// Renders monitor window `i` offscreen (software target on a WIC bitmap)
+/// and saves it. Same drawing code as the screen.
+fn dump_png(st: &State, i: usize, t: Option<f64>, path: &std::path::Path) {
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-    let _ = std::fs::create_dir_all(dir);
-    let Ok(wic) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }) else { return };
-    for (i, w) in st.wins.iter().enumerate() {
-        let (width, height) = (w.mon.rect.width() as u32, w.mon.rect.height() as u32);
-        for t in [0.0, 50.0, 100.0, 167.0, 250.0, 300.0] {
-            unsafe {
-                let Ok(wb) = wic.CreateBitmap(width, height, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad) else { continue };
-                let props = D2D1_RENDER_TARGET_PROPERTIES {
-                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                    pixelFormat: D2D1_PIXEL_FORMAT { format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                    ..Default::default()
-                };
-                let Ok(rt) = st.factory.CreateWicBitmapRenderTarget(&wb, &props) else { continue };
-                let bp = D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT { format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                };
-                let bmp = rt
-                    .CreateBitmap(D2D_SIZE_U { width: w.frame.width, height: w.frame.height }, Some(w.frame.bgra.as_ptr() as _), w.frame.stride, &bp)
-                    .ok();
-                render(st, i, &rt, bmp.as_ref(), Some(t));
-                let mut px = vec![0u8; (width * height * 4) as usize];
-                if wb.CopyPixels(std::ptr::null(), width * 4, &mut px).is_err() {
-                    continue;
-                }
-                let f = Frame { width, height, stride: width * 4, bgra: px };
-                let _ = crate::imaging::save(&f, &dir.join(format!("anim-{i}-{t:03}.png")));
-            }
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let Some(w) = st.wins.get(i) else { return };
+    let (width, height) = (w.mon.rect.width() as u32, w.mon.rect.height() as u32);
+    unsafe {
+        let Ok(wic) = CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) else { return };
+        let Ok(wb) = wic.CreateBitmap(width, height, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad) else { return };
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT { format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let Ok(rt) = st.factory.CreateWicBitmapRenderTarget(&wb, &props) else { return };
+        let bp = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let bmp = rt.CreateBitmap(D2D_SIZE_U { width: w.frame.width, height: w.frame.height }, Some(w.frame.bgra.as_ptr() as _), w.frame.stride, &bp).ok();
+        render(st, i, &rt, bmp.as_ref(), t);
+        let mut px = vec![0u8; (width * height * 4) as usize];
+        if wb.CopyPixels(std::ptr::null(), width * 4, &mut px).is_err() {
+            return;
         }
+        let f = Frame { width, height, stride: width * 4, bgra: px };
+        let _ = crate::imaging::save(&f, path);
     }
 }
 
@@ -933,6 +953,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_APP_TEST_DUMP => {
+            if let Some(dir) = dump_dir() {
+                STATE.with(|s| {
+                    if let Some(st) = s.borrow().as_ref() {
+                        for i in 0..st.wins.len() {
+                            dump_png(st, i, None, &dir.join(format!("state-{}-{i}.png", wp.0)));
+                        }
+                    }
+                });
+            }
+            LRESULT(0)
+        }
         WM_SETCURSOR => {
             let p = {
                 let mut c = POINT::default();

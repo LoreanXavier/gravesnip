@@ -1,0 +1,39 @@
+# Capture overlay: decisions and open questions
+
+Newest at the bottom of each section.
+
+## Decisions
+
+- **Capture feedback.** After a snip, the overlay passes the outcome to the resident window before it paints any animation frame. The clipboard is set from that message, which is handled before WM_PAINT and WM_TIMER. The overlay then plays the original's storyboards from re/notes/xaml.md 4.4 and closes:
+  - **Rectangle, window and freeform** use "screenshot taken": the accent flash goes from 0.4 to 0 and the white 4 DIP outline from 1 to 0, both linearly over 100 ms. The dim goes from 1 to 0 over 200 ms. A freeform snip instead fades its accent fill from 0.4 to 0 over 200 ms.
+  - **Full screen** uses "snapshot taken": the flash goes 0 → 0.4 → 0 and the outline 0 → 1 → 0, peaking at 167 ms of 300 ms.
+  - **Toolbar.** In both cases the toolbar slides up 72 DIP (spline 1,0 1,1, 167 ms). It stays fully opaque until 50 ms, then fades to 0 by 250 ms.
+  - **Input and new activations.** Input is ignored while the animation plays. A new activation replaces the animating overlay at once.
+  - **Guess.** The XAML does not say which storyboard the original plays for which mode, so this mapping is ours.
+- **Excluded from capture.** The overlay keeps `WDA_EXCLUDEFROMCAPTURE`, so the flash and the dim never end up in a capture. The original's overlay can be captured; ours deliberately cannot. A consequence: reference captures of our overlay come from the offscreen render dumps (see Test hooks), not from screen grabs.
+- **Dim colour.** The dim is now the original's SmokeOverlayBrush, #99000000, which is alpha 0.6. It was 0.5 before.
+- **Pixel tests.** PrintWindow on the hidden test desktop returns black for the overlay, whether or not the overlay is excluded from capture: the Direct2D HWND target does not render there. Visual checks therefore use the offscreen dump (same `render` function, software D2D target on a WIC bitmap).
+
+## Test hooks (outside the overlay's own files)
+
+All are environment variables and do nothing unless set.
+
+- `SNIP_RS_TEST_FRAME=<image>` (capture.rs): the frozen frame comes from this image instead of the screen, because WGC and DXGI see nothing on a hidden desktop. The image is decoded once and cached.
+- `SNIP_RS_INSTANCE=<name>` (instance.rs, app.rs): runs a separate resident with its own mutex and pipe. A test instance does not touch the handler registration, the sign-in entry or the first-run prompt.
+- `SNIP_RS_TEST_QUIET=1` (app.rs): no clipboard, no auto-save, no toast, and no `clipboard_set` metric, because nothing was copied. The clipboard belongs to the window station, so a hidden desktop shares it with the user.
+- `SNIP_RS_TEST_DUMP=<dir>` (overlay):
+  - writes the capture animation at t = 0, 50, 100, 167, 250 and 300 ms as `anim-<monitor>-<ms>.png`;
+  - writes the current state as `state-<n>-<monitor>.png` when the overlay window receives WM_APP+77 with wParam n.
+- `SNIP_RS_NO_ANIM=1`: closes the overlay at once, without the animation.
+- `SNIP_RS_TEST_CAPTURABLE=1`: drops the capture exclusion. Used only for the PrintWindow experiment above.
+- `tests/overlay/hidden-snip.ps1` drives all of this on the hidden desktop with posted mouse and key messages.
+
+## Pending visual checks (need the visible desktop, which is off-limits while the user works)
+
+- Reference capture of the original's overlay toolbar, its hover and pressed states, its tooltips, the W×H popup, the handles and the quick-markup floating toolbar. Store them in re/parity/overlay/, then run tests/parity/compare.py against our dumps. Not measured yet. The first attempt grabbed the wrong window: the launch went to another snip-rs resident. That image was deleted.
+- The capture animation on a real screen at 60 Hz, side by side with the original.
+- tests/bugs/repeat-activation.ps1 and clipboard-latency.ps1 drive the visible desktop with SendInput, so they are not run. Hidden-desktop and in-process equivalents are used instead (see the report).
+
+## Open questions
+
+- Which storyboard does the original play for full-screen snips? We use "snapshot taken".

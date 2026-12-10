@@ -322,8 +322,13 @@ impl Capturer {
 /// image (top-left at the virtual desktop origin, black where it does not
 /// reach). Screen capture sees nothing on a hidden test desktop.
 pub fn test_frames(ms: &[Monitor]) -> Option<Vec<Frame>> {
-    let p = std::env::var_os("SNIP_RS_TEST_FRAME")?;
-    let img = crate::imaging::load(std::path::Path::new(&p)).ok()?;
+    static CACHE: std::sync::OnceLock<Option<Frame>> = std::sync::OnceLock::new();
+    let img = CACHE
+        .get_or_init(|| {
+            let p = std::env::var_os("SNIP_RS_TEST_FRAME")?;
+            crate::imaging::load(std::path::Path::new(&p)).ok()
+        })
+        .as_ref()?;
     let v = virtual_rect(ms);
     Some(
         ms.iter()
