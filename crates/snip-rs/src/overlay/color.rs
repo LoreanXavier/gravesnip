@@ -60,7 +60,11 @@ pub fn to_hsl(r: u8, g: u8, b: u8) -> (u32, u32, u32) {
         };
         (h, s)
     };
-    ((h.round() as u32) % 360, (s * 100.0).round() as u32, (l * 100.0).round() as u32)
+    (
+        (h.round() as u32) % 360,
+        (s * 100.0).round() as u32,
+        (l * 100.0).round() as u32,
+    )
 }
 
 #[cfg(test)]

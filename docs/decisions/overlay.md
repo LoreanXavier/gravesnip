@@ -13,6 +13,32 @@ Newest at the bottom of each section.
 - **Excluded from capture.** The overlay keeps `WDA_EXCLUDEFROMCAPTURE`, so the flash and the dim never end up in a capture. The original's overlay can be captured; ours deliberately cannot. A consequence: reference captures of our overlay come from the offscreen render dumps (see Test hooks), not from screen grabs.
 - **Dim colour.** The dim is now the original's SmokeOverlayBrush, #99000000, which is alpha 0.6. It was 0.5 before.
 - **Pixel tests.** PrintWindow on the hidden test desktop returns black for the overlay, whether or not the overlay is excluded from capture: the Direct2D HWND target does not render there. Visual checks therefore use the offscreen dump (same `render` function, software D2D target on a WIC bitmap).
+- **Quick markup (MK-01, MK-02, MK-04, MK-08).**
+  - The accent toggle sits after the mode dropdown on the capture bar; Ctrl+E toggles it while selecting. Its state persists in our own `overlay.json` (next to the app settings, which stay untouched), as the original persists its own.
+  - Off: unchanged, mouse-up captures at once. On: mouse-up (or a click in window / full screen mode) keeps the selection with its eight handles and shows the floating bar under it (above it if there is no room, inside the bottom edge for a full-monitor selection). Dragging an edge or corner resizes; dragging outside starts a new selection and keeps the ink.
+  - Floating bar, in the original's order: Capture split button | pen, highlighter, stroke eraser, shapes | undo, redo | discard. Share and the text action (MK-06, MK-07) are not on the bar yet; the split menu shows "Save to" and "Copy only" disabled until MK-05 lands.
+  - Clicking the active pen or highlighter again opens its flyout: ten colours (six for the highlighter, our own palette; the original uses the system InkToolbar palette) and a size slider (pen 1-24 DIP, default 2; highlighter 4-40, default 12; TUNE). Colour and size persist.
+  - Keys while marking up: Enter or Ctrl+Enter captures, Esc closes an open menu first and otherwise discards, Ctrl+B pen, Ctrl+H highlighter, Ctrl+E eraser, Ctrl+Z / Ctrl+Y undo / redo.
+  - Capture flattens the ink into the cropped frame with a software Direct2D target (the same drawing code as the screen) and hands it to the resident window like any snip, so the clipboard path and the capture animation are unchanged.
+  - Freeform mode ignores the toggle and captures at once (ours; unknown what the original does).
+  - Not done yet: the first-use teaching tip, Share, text, Save to and Copy only.
+- **Mode dropdown.** The four mode buttons are replaced by the original's 56 DIP combo (current mode glyph + chevron) and a menu with Rectangle, Window, Full screen and Freeform.
+- **Glyphs.** The original's icon font code points are used where Segoe Fluent Icons has them; a unit test checks every glyph we use against the font's cmap. Where the font lacks the code point, the nearest glyph by shape (masks compared with IoU, then picked by eye) is used:
+
+  | Symbol | Original | Ours |
+  | --- | --- | --- |
+  | Camera, Video, Rectangle, Freeform, Window | E722, E714, F407, F408, F7ED | same |
+  | Full screen | E9A6 | same (was E740) |
+  | Close, Back, Copy, More, Share | E711, E72B, E8C8, E712, E72D | same |
+  | Eyedropper, Text select | EF3C, F683 | same |
+  | Pen, Highlighter, Stroke eraser | E76D, E7E6, ED60 | same |
+  | Undo, Redo, Delete, Save, Chevron | E7A7, E7A6, E74D, E74E, E70D | same |
+  | Quick markup (picture with pen) | EF77 | E8B9 (picture) |
+  | Scan text | EA9C | F1A2 (scan frame) |
+  | Shapes | EC7C | F5ED (rounded square) |
+  | Square, Oval | F1A6, F4FB | E739, EA3A |
+  | Straight line | F4FC | E738 (horizontal line) |
+  | Arrow | F2BD | EA4F (arrow up-left) |
 
 ## Test hooks (outside the overlay's own files)
 
@@ -27,6 +53,9 @@ All are environment variables and do nothing unless set.
 - `SNIP_RS_NO_ANIM=1`: closes the overlay at once, without the animation.
 - `SNIP_RS_TEST_CAPTURABLE=1`: drops the capture exclusion. Used only for the PrintWindow experiment above.
 - `tests/overlay/hidden-snip.ps1` drives all of this on the hidden desktop with posted mouse and key messages.
+- With `SNIP_RS_TEST_DUMP`, the image an outcome would put on the clipboard is also written as `outcome.png`.
+- `SNIP_RS_INSTANCE` also gives the overlay its own `overlay.<name>.json`, so test runs never change the user's quick markup state.
+- hidden-snip.ps1 has a `keyup,vk` step; Ctrl shortcuts are sent as `key,17;key,69;keyup,17`.
 
 ## Pending visual checks (need the visible desktop, which is off-limits while the user works)
 
@@ -37,3 +66,4 @@ All are environment variables and do nothing unless set.
 ## Open questions
 
 - Which storyboard does the original play for full-screen snips? We use "snapshot taken".
+- Quick markup: the selected-tool look of the ink buttons (we use a light fill, an accent pill and a bar in the ink colour), the default pen and highlighter colours and sizes, and whether the capture bar stays visible while marking up (ours stays).

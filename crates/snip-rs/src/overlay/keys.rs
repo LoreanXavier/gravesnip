@@ -27,7 +27,10 @@ pub fn arrow(vk: u16, ctrl: bool) -> Option<(i32, i32)> {
 
 /// Moves the pointer, kept inside `bounds` (half open).
 pub fn move_point(p: Point, d: (i32, i32), bounds: &Rect) -> Point {
-    Point::new((p.x + d.0).clamp(bounds.left, bounds.right - 1), (p.y + d.1).clamp(bounds.top, bounds.bottom - 1))
+    Point::new(
+        (p.x + d.0).clamp(bounds.left, bounds.right - 1),
+        (p.y + d.1).clamp(bounds.top, bounds.bottom - 1),
+    )
 }
 
 /// Moves (keeping the size) or resizes (right and bottom edges, at least
@@ -70,7 +73,10 @@ mod tests {
     fn pointer_stays_on_screen() {
         let b = Rect::xywh(0, 0, 100, 100);
         assert_eq!(move_point(Point::new(0, 0), (-1, -1), &b), Point::new(0, 0));
-        assert_eq!(move_point(Point::new(99, 50), (10, 0), &b), Point::new(99, 50));
+        assert_eq!(
+            move_point(Point::new(99, 50), (10, 0), &b),
+            Point::new(99, 50)
+        );
     }
 
     #[test]
@@ -78,7 +84,10 @@ mod tests {
         let b = Rect::xywh(0, 0, 100, 100);
         let s = Rect::xywh(10, 10, 20, 20);
         assert_eq!(nudge(&s, (5, 0), false, &b, 1), Rect::xywh(15, 10, 20, 20));
-        assert_eq!(nudge(&s, (100, 0), false, &b, 1), Rect::xywh(80, 10, 20, 20));
+        assert_eq!(
+            nudge(&s, (100, 0), false, &b, 1),
+            Rect::xywh(80, 10, 20, 20)
+        );
         assert_eq!(nudge(&s, (5, -3), true, &b, 1), Rect::new(10, 10, 35, 27));
         assert_eq!(nudge(&s, (-50, 0), true, &b, 4), Rect::new(10, 10, 14, 30));
     }

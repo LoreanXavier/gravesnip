@@ -32,16 +32,35 @@ pub fn blurred_strip(frame: &Frame, rect: &Rect) -> Frame {
             a[3] += 1;
         }
     }
-    let mut px: Vec<[f32; 3]> = acc.iter().map(|a| if a[3] == 0 { [0.0; 3] } else { [0, 1, 2].map(|c| a[c] as f32 / a[3] as f32) }).collect();
+    let mut px: Vec<[f32; 3]> = acc
+        .iter()
+        .map(|a| {
+            if a[3] == 0 {
+                [0.0; 3]
+            } else {
+                [0, 1, 2].map(|c| a[c] as f32 / a[3] as f32)
+            }
+        })
+        .collect();
     for _ in 0..3 {
         px = box_pass(&px, w as usize, h as usize, true);
         px = box_pass(&px, w as usize, h as usize, false);
     }
     let mut bgra = Vec::with_capacity((w * h * 4) as usize);
     for p in px {
-        bgra.extend_from_slice(&[p[0].round() as u8, p[1].round() as u8, p[2].round() as u8, 255]);
+        bgra.extend_from_slice(&[
+            p[0].round() as u8,
+            p[1].round() as u8,
+            p[2].round() as u8,
+            255,
+        ]);
     }
-    Frame { width: w, height: h, stride: w * 4, bgra }
+    Frame {
+        width: w,
+        height: h,
+        stride: w * 4,
+        bgra,
+    }
 }
 
 fn box_pass(src: &[[f32; 3]], w: usize, h: usize, horizontal: bool) -> Vec<[f32; 3]> {
@@ -81,7 +100,12 @@ pub fn noise_tile() -> Frame {
         let pv = (v as u32 * a as u32 / 255) as u8;
         bgra.extend_from_slice(&[pv, pv, pv, a]);
     }
-    Frame { width: n, height: n, stride: n * 4, bgra }
+    Frame {
+        width: n,
+        height: n,
+        stride: n * 4,
+        bgra,
+    }
 }
 
 #[cfg(test)]
@@ -90,7 +114,12 @@ mod tests {
 
     #[test]
     fn flat_input_stays_flat() {
-        let f = Frame { width: 64, height: 32, stride: 256, bgra: [10u8, 20, 30, 255].repeat(64 * 32) };
+        let f = Frame {
+            width: 64,
+            height: 32,
+            stride: 256,
+            bgra: [10u8, 20, 30, 255].repeat(64 * 32),
+        };
         let b = blurred_strip(&f, &Rect::xywh(4, 4, 40, 20));
         assert_eq!((b.width, b.height), (10, 5));
         assert!(b.bgra.chunks(4).all(|p| p == [10, 20, 30, 255]));
@@ -98,7 +127,12 @@ mod tests {
 
     #[test]
     fn blur_spreads_an_edge() {
-        let mut f = Frame { width: 64, height: 8, stride: 256, bgra: [0u8, 0, 0, 255].repeat(64 * 8) };
+        let mut f = Frame {
+            width: 64,
+            height: 8,
+            stride: 256,
+            bgra: [0u8, 0, 0, 255].repeat(64 * 8),
+        };
         for y in 0..8 {
             for x in 32..64 {
                 let o = y * 256 + x * 4;

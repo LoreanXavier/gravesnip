@@ -86,8 +86,19 @@ pub fn duration(k: Kind) -> f64 {
 }
 
 fn toolbar(t: f64) -> (f64, f64) {
-    let dy = seg(t, 0.0, TOOLBAR_SLIDE_MS, 0.0, -72.0, Spline(1.0, 0.0, 1.0, 1.0));
-    let op = if t < 50.0 { 1.0 } else { seg(t, 50.0, TOOLBAR_FADE_MS, 1.0, 0.0, LINEAR) };
+    let dy = seg(
+        t,
+        0.0,
+        TOOLBAR_SLIDE_MS,
+        0.0,
+        -72.0,
+        Spline(1.0, 0.0, 1.0, 1.0),
+    );
+    let op = if t < 50.0 {
+        1.0
+    } else {
+        seg(t, 50.0, TOOLBAR_FADE_MS, 1.0, 0.0, LINEAR)
+    };
     (dy, op)
 }
 
@@ -112,11 +123,33 @@ pub fn at(k: Kind, t_ms: f64) -> Frame {
                 )
             } else {
                 (
-                    seg(t, PEAK_MS, SNAPSHOT_MS, 0.4, 0.0, Spline(0.21, 0.0, 0.0, 1.0)),
-                    seg(t, PEAK_MS, SNAPSHOT_MS, 1.0, 0.0, Spline(0.06, 0.0, 0.0, 1.0)),
+                    seg(
+                        t,
+                        PEAK_MS,
+                        SNAPSHOT_MS,
+                        0.4,
+                        0.0,
+                        Spline(0.21, 0.0, 0.0, 1.0),
+                    ),
+                    seg(
+                        t,
+                        PEAK_MS,
+                        SNAPSHOT_MS,
+                        1.0,
+                        0.0,
+                        Spline(0.06, 0.0, 0.0, 1.0),
+                    ),
                 )
             };
-            Frame { flash, outline, smoke: 1.0, freeform: 0.0, toolbar_dy, toolbar_opacity, finished: t >= duration(k) }
+            Frame {
+                flash,
+                outline,
+                smoke: 1.0,
+                freeform: 0.0,
+                toolbar_dy,
+                toolbar_opacity,
+                finished: t >= duration(k),
+            }
         }
     }
 }
@@ -131,7 +164,11 @@ mod tests {
 
     #[test]
     fn spline_ends_and_linear() {
-        for s in [LINEAR, Spline(0.1, 0.0, 0.2, 1.0), Spline(1.0, 0.0, 1.0, 1.0)] {
+        for s in [
+            LINEAR,
+            Spline(0.1, 0.0, 0.2, 1.0),
+            Spline(1.0, 0.0, 1.0, 1.0),
+        ] {
             assert!(close(s.eval(0.0), 0.0));
             assert!(close(s.eval(1.0), 1.0));
         }
@@ -149,7 +186,12 @@ mod tests {
         assert!(close(f.flash, 0.2) && close(f.outline, 0.5) && close(f.smoke, 0.75));
         assert!(close(f.toolbar_opacity, 1.0));
         let f = at(Kind::ScreenshotTaken, 100.0);
-        assert!(close(f.flash, 0.0) && close(f.outline, 0.0) && close(f.smoke, 0.5) && close(f.freeform, 0.2));
+        assert!(
+            close(f.flash, 0.0)
+                && close(f.outline, 0.0)
+                && close(f.smoke, 0.5)
+                && close(f.freeform, 0.2)
+        );
         let f = at(Kind::ScreenshotTaken, 150.0);
         assert!(close(f.toolbar_opacity, 0.5));
         let f = at(Kind::ScreenshotTaken, 167.0);

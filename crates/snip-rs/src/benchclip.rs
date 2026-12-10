@@ -28,11 +28,24 @@ fn synthetic(w: u32, h: u32, seed: u32) -> Frame {
     for y in 0..h {
         let row = &mut bgra[(y * w * 4) as usize..][..(w * 4) as usize];
         for x in 0..w {
-            let v = x.wrapping_mul(7).wrapping_add(y.wrapping_mul(13)).wrapping_add(seed);
-            row[(x * 4) as usize..][..4].copy_from_slice(&[v as u8, (v >> 3) as u8, (x ^ y) as u8, 255]);
+            let v = x
+                .wrapping_mul(7)
+                .wrapping_add(y.wrapping_mul(13))
+                .wrapping_add(seed);
+            row[(x * 4) as usize..][..4].copy_from_slice(&[
+                v as u8,
+                (v >> 3) as u8,
+                (x ^ y) as u8,
+                255,
+            ]);
         }
     }
-    Frame { width: w, height: h, stride: w * 4, bgra }
+    Frame {
+        width: w,
+        height: h,
+        stride: w * 4,
+        bgra,
+    }
 }
 
 fn pump_for(ms: u64) {
@@ -67,15 +80,45 @@ pub fn run() -> i32 {
         if SetProcessWindowStation(ws).is_err() {
             return 2;
         }
-        let Ok(desk) = CreateDesktopW(w!("bench"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x01FF, None) else { return 2 };
+        let Ok(desk) = CreateDesktopW(
+            w!("bench"),
+            None,
+            None,
+            DESKTOP_CONTROL_FLAGS(0),
+            0x01FF,
+            None,
+        ) else {
+            return 2;
+        };
         if SetThreadDesktop(desk).is_err() {
             return 2;
         }
-        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        );
         let inst = GetModuleHandleW(None).unwrap_or_default();
-        let wc = WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: inst.into(), lpszClassName: w!("snip-rs.benchclip"), ..Default::default() };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc_),
+            hInstance: inst.into(),
+            lpszClassName: w!("snip-rs.benchclip"),
+            ..Default::default()
+        };
         RegisterClassW(&wc);
-        let Ok(owner) = CreateWindowExW(Default::default(), w!("snip-rs.benchclip"), None, WS_OVERLAPPED, 0, 0, 10, 10, None, None, Some(inst.into()), None) else {
+        let Ok(owner) = CreateWindowExW(
+            Default::default(),
+            w!("snip-rs.benchclip"),
+            None,
+            WS_OVERLAPPED,
+            0,
+            0,
+            10,
+            10,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        ) else {
             return 2;
         };
         let (w, h) = (3840u32, 2160u32);
@@ -100,9 +143,13 @@ pub fn run() -> i32 {
         let line = serde_json::json!({"bench": "clipboard_put_image", "w": w, "h": h, "runs": times.len(), "median_ms": med, "max_ms": max, "budget_ms": 50.0, "pass": med <= 50.0, "runs_ms": times}).to_string();
         // The exe is a GUI program: print to the parent console if there is
         // one, and always leave the result next to the metrics.
-        let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
+        let _ = windows::Win32::System::Console::AttachConsole(
+            windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+        );
         println!("{line}");
-        let p = crate::app::local_app_data().join("snip-rs").join("bench-clipboard.json");
+        let p = crate::app::local_app_data()
+            .join("snip-rs")
+            .join("bench-clipboard.json");
         let _ = std::fs::write(p, &line);
         if med <= 50.0 {
             0

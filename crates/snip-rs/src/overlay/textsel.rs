@@ -31,7 +31,11 @@ impl Words {
                     origin.x + (x + ww).ceil() as i32,
                     origin.y + (y + hh).ceil() as i32,
                 );
-                words.push(Word { text: w.text.clone(), line: li, rect: r });
+                words.push(Word {
+                    text: w.text.clone(),
+                    line: li,
+                    rect: r,
+                });
             }
         }
         Words { words, sel: None }
@@ -48,7 +52,13 @@ impl Words {
             let dy = (r.top - p.y).max(p.y - (r.bottom - 1)).max(0);
             dx.max(dy)
         };
-        self.words.iter().enumerate().map(|(i, w)| (i, d(&w.rect))).filter(|(_, dd)| *dd <= slop).min_by_key(|(_, dd)| *dd).map(|(i, _)| i)
+        self.words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (i, d(&w.rect)))
+            .filter(|(_, dd)| *dd <= slop)
+            .min_by_key(|(_, dd)| *dd)
+            .map(|(i, _)| i)
     }
 
     pub fn select(&mut self, a: usize, b: usize) {
@@ -71,7 +81,11 @@ impl Words {
         for i in range {
             let Some(w) = self.words.get(i) else { break };
             if let Some(l) = last_line {
-                out.push_str(if l != w.line && !remove_breaks { "\r\n" } else { " " });
+                out.push_str(if l != w.line && !remove_breaks {
+                    "\r\n"
+                } else {
+                    " "
+                });
             }
             out.push_str(&w.text);
             last_line = Some(w.line);
@@ -97,11 +111,20 @@ mod tests {
     use crate::ocr::{Line, Text, Word as OWord};
 
     fn sample() -> Words {
-        let w = |t: &str, x: f32, y: f32| OWord { text: t.into(), rect: (x, y, 30.0, 10.0) };
+        let w = |t: &str, x: f32, y: f32| OWord {
+            text: t.into(),
+            rect: (x, y, 30.0, 10.0),
+        };
         let t = Text {
             lines: vec![
-                Line { text: "Hello there".into(), words: vec![w("Hello", 0.0, 0.0), w("there", 40.0, 0.0)] },
-                Line { text: "General".into(), words: vec![w("General", 0.0, 20.0)] },
+                Line {
+                    text: "Hello there".into(),
+                    words: vec![w("Hello", 0.0, 0.0), w("there", 40.0, 0.0)],
+                },
+                Line {
+                    text: "General".into(),
+                    words: vec![w("General", 0.0, 20.0)],
+                },
             ],
             angle: None,
         };

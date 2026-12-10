@@ -25,7 +25,12 @@ impl Palette {
     pub fn current() -> Palette {
         let accent = crate::theme::accent();
         let (l2, d1) = accent_shades().unwrap_or((lighten(accent, 0.45), darken(accent, 0.2)));
-        Palette { dark: crate::theme::is_dark(), accent, accent_light2: l2, accent_dark1: d1 }
+        Palette {
+            dark: crate::theme::is_dark(),
+            accent,
+            accent_light2: l2,
+            accent_dark1: d1,
+        }
     }
 
     fn pick(&self, dark: u32, light: u32) -> u32 {
@@ -38,7 +43,12 @@ impl Palette {
 
     /// AccentFillColorDefault: Light2 on dark, Dark1 on light.
     pub fn accent_fill(&self) -> u32 {
-        0xFF00_0000 | if self.dark { self.accent_light2 } else { self.accent_dark1 }
+        0xFF00_0000
+            | if self.dark {
+                self.accent_light2
+            } else {
+                self.accent_dark1
+            }
     }
     /// AccentFillColorSecondary (pointer over): same colour at 90 %.
     pub fn accent_fill_hover(&self) -> u32 {
@@ -177,7 +187,8 @@ fn accent_shades() -> Option<(u32, u32)> {
     if r.is_err() || n < 32 {
         return None;
     }
-    let at = |i: usize| (buf[i * 4] as u32) << 16 | (buf[i * 4 + 1] as u32) << 8 | buf[i * 4 + 2] as u32;
+    let at =
+        |i: usize| (buf[i * 4] as u32) << 16 | (buf[i * 4 + 1] as u32) << 8 | buf[i * 4 + 2] as u32;
     Some((at(1), at(4)))
 }
 
@@ -193,7 +204,12 @@ mod tests {
 
     #[test]
     fn accent_fill_by_theme() {
-        let p = Palette { dark: true, accent: 0x0078D4, accent_light2: 0x99EBFF, accent_dark1: 0x005A9E };
+        let p = Palette {
+            dark: true,
+            accent: 0x0078D4,
+            accent_light2: 0x99EBFF,
+            accent_dark1: 0x005A9E,
+        };
         assert_eq!(p.accent_fill(), 0xFF99_EBFF);
         assert_eq!(p.text_on_accent(), 0xFF00_0000);
         let l = Palette { dark: false, ..p };

@@ -77,18 +77,43 @@ pub struct BarStyle {
     pub radius: f64,
 }
 
-pub const CAPTURE_BAR: BarStyle = BarStyle { border: 1.0, pad_x: 4.0, pad_y: 4.0, min_h: 50.0, min_w: 0.0, spacing: 0.0, radius: 8.0 };
-pub const PICKER_BAR: BarStyle = BarStyle { spacing: 4.0, ..CAPTURE_BAR };
-pub const TEXT_BAR: BarStyle = BarStyle { spacing: 4.0, radius: 7.0, ..CAPTURE_BAR };
+pub const CAPTURE_BAR: BarStyle = BarStyle {
+    border: 1.0,
+    pad_x: 4.0,
+    pad_y: 4.0,
+    min_h: 50.0,
+    min_w: 0.0,
+    spacing: 0.0,
+    radius: 8.0,
+};
+pub const PICKER_BAR: BarStyle = BarStyle {
+    spacing: 4.0,
+    ..CAPTURE_BAR
+};
+pub const TEXT_BAR: BarStyle = BarStyle {
+    spacing: 4.0,
+    radius: 7.0,
+    ..CAPTURE_BAR
+};
 /// The quick markup bar is a fixed 50 high stack of 40x40 buttons.
-pub const MARKUP_BAR: BarStyle = BarStyle { border: 1.0, pad_x: 0.0, pad_y: 0.0, min_h: 50.0, min_w: 300.0, spacing: 0.0, radius: 8.0 };
+pub const MARKUP_BAR: BarStyle = BarStyle {
+    border: 1.0,
+    pad_x: 0.0,
+    pad_y: 0.0,
+    min_h: 50.0,
+    min_w: 300.0,
+    spacing: 0.0,
+    radius: 8.0,
+};
 
 /// What the main bar shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MainBar {
     pub kind_switch: bool,
-    /// Snip modes: mode dropdown, quick markup and the auxiliary tools.
+    /// Snip modes: mode dropdown and quick markup.
     pub snip: bool,
+    /// Colour picker and text extractor (snip modes only).
+    pub aux: bool,
 }
 
 pub fn main_bar(b: MainBar) -> Vec<Item> {
@@ -99,10 +124,12 @@ pub fn main_bar(b: MainBar) -> Vec<Item> {
     if b.snip {
         v.push(item(Id::ModeDrop, 56.0, 32.0, 0.0, 0.0));
         v.push(item(Id::QuickMarkup, 32.0, 32.0, 4.0, 4.0));
-        // Auxiliary mode toolbar, separator visible, two pinned modes.
-        v.push(sep(4.0, 4.0));
-        v.push(item(Id::ColorPicker, 32.0, 32.0, 4.0, 4.0));
-        v.push(item(Id::TextExtractor, 32.0, 32.0, 4.0, 4.0));
+        if b.aux {
+            // Auxiliary mode toolbar, separator visible, two pinned modes.
+            v.push(sep(4.0, 4.0));
+            v.push(item(Id::ColorPicker, 32.0, 32.0, 4.0, 4.0));
+            v.push(item(Id::TextExtractor, 32.0, 32.0, 4.0, 4.0));
+        }
     }
     v.push(sep(4.0, 4.0));
     v.push(item(Id::Close, 32.0, 32.0, 4.0, 4.0));
@@ -169,7 +196,10 @@ pub struct Laid {
 
 impl Laid {
     pub fn offset(&self, x: i32, y: i32) -> Vec<(Id, Rect)> {
-        self.items.iter().map(|(i, r)| (*i, r.offset(x, y))).collect()
+        self.items
+            .iter()
+            .map(|(i, r)| (*i, r.offset(x, y)))
+            .collect()
     }
 }
 
@@ -191,12 +221,21 @@ pub fn lay_out(style: &BarStyle, items: &[Item], dpi: u32) -> Laid {
         }
         x += it.ml;
         let y = style.border + style.pad_y + (inner_h - it.h) / 2.0;
-        let r = Rect::new(to_px(x, dpi), to_px(y, dpi), to_px(x + it.w, dpi), to_px(y + it.h, dpi));
+        let r = Rect::new(
+            to_px(x, dpi),
+            to_px(y, dpi),
+            to_px(x + it.w, dpi),
+            to_px(y + it.h, dpi),
+        );
         out.push((it.id, r));
         x += it.w + it.mr;
     }
     let w = (x + style.pad_x + style.border).max(style.min_w);
-    Laid { w: to_px(w, dpi), h: to_px(h, dpi), items: out }
+    Laid {
+        w: to_px(w, dpi),
+        h: to_px(h, dpi),
+        items: out,
+    }
 }
 
 /// Main bar position on a monitor of width `mon_w` px: centred, 12 DIP
@@ -212,7 +251,10 @@ pub fn main_bar_origin(mon_w: i32, bar_w: i32, dpi: u32) -> (i32, i32) {
 pub fn floating_origin(sel: &Rect, mon: &Rect, bar_w: i32, bar_h: i32, dpi: u32) -> (i32, i32) {
     let gap = to_px(8.0, dpi);
     let x = (sel.left + sel.right) / 2 - bar_w / 2;
-    let x = x.clamp(mon.left + gap, (mon.right - gap - bar_w).max(mon.left + gap));
+    let x = x.clamp(
+        mon.left + gap,
+        (mon.right - gap - bar_w).max(mon.left + gap),
+    );
     let y = if sel.bottom + gap + bar_h <= mon.bottom - gap {
         sel.bottom + gap
     } else if sel.top - gap - bar_h >= mon.top + gap {
@@ -224,12 +266,19 @@ pub fn floating_origin(sel: &Rect, mon: &Rect, bar_w: i32, bar_h: i32, dpi: u32)
 }
 
 pub fn hit(items: &[(Id, Rect)], x: i32, y: i32) -> Option<Id> {
-    items.iter().find(|(id, r)| !id.is_separator() && r.contains(snip_core::geometry::Point::new(x, y))).map(|(id, _)| *id)
+    items
+        .iter()
+        .find(|(id, r)| !id.is_separator() && r.contains(snip_core::geometry::Point::new(x, y)))
+        .map(|(id, _)| *id)
 }
 
 /// Keyboard focus order: every clickable item, left to right.
 pub fn focusable(items: &[(Id, Rect)]) -> Vec<Id> {
-    items.iter().filter(|(id, _)| !id.is_separator()).map(|(id, _)| *id).collect()
+    items
+        .iter()
+        .filter(|(id, _)| !id.is_separator())
+        .map(|(id, _)| *id)
+        .collect()
 }
 
 #[cfg(test)]
@@ -238,14 +287,31 @@ mod tests {
 
     #[test]
     fn main_bar_at_100_percent() {
-        let l = lay_out(&CAPTURE_BAR, &main_bar(MainBar { kind_switch: true, snip: true }), 96);
+        let l = lay_out(
+            &CAPTURE_BAR,
+            &main_bar(MainBar {
+                kind_switch: true,
+                snip: true,
+                aux: true,
+            }),
+            96,
+        );
         assert_eq!(l.h, 50);
         // 1+4 | 4+80+4 | 56 | 4+32+4 | 4+1+4 | 4+32+4 | 4+32+4 | 4+1+4 | 4+32+4 | 4+1
         assert_eq!(l.w, 5 + 88 + 56 + 40 + 9 + 40 + 40 + 9 + 40 + 5);
         let ids: Vec<Id> = l.items.iter().map(|x| x.0).collect();
         assert_eq!(
             ids,
-            vec![Id::KindSwitch, Id::ModeDrop, Id::QuickMarkup, Id::Separator, Id::ColorPicker, Id::TextExtractor, Id::Separator, Id::Close]
+            vec![
+                Id::KindSwitch,
+                Id::ModeDrop,
+                Id::QuickMarkup,
+                Id::Separator,
+                Id::ColorPicker,
+                Id::TextExtractor,
+                Id::Separator,
+                Id::Close
+            ]
         );
         // Buttons are vertically centred: 9 px above a 32 px button.
         let close = l.items.last().unwrap().1;
@@ -256,7 +322,11 @@ mod tests {
 
     #[test]
     fn main_bar_scales_with_dpi() {
-        let items = main_bar(MainBar { kind_switch: true, snip: true });
+        let items = main_bar(MainBar {
+            kind_switch: true,
+            snip: true,
+            aux: true,
+        });
         let a = lay_out(&CAPTURE_BAR, &items, 96);
         let b = lay_out(&CAPTURE_BAR, &items, 144);
         assert_eq!(b.h, 75);
@@ -267,18 +337,37 @@ mod tests {
 
     #[test]
     fn record_bar_has_switch_and_close_only() {
-        let l = lay_out(&CAPTURE_BAR, &main_bar(MainBar { kind_switch: true, snip: false }), 96);
+        let l = lay_out(
+            &CAPTURE_BAR,
+            &main_bar(MainBar {
+                kind_switch: true,
+                snip: false,
+                aux: true,
+            }),
+            96,
+        );
         let ids: Vec<Id> = l.items.iter().map(|x| x.0).collect();
         assert_eq!(ids, vec![Id::KindSwitch, Id::Separator, Id::Close]);
     }
 
     #[test]
     fn hit_and_focus_skip_separators() {
-        let l = lay_out(&CAPTURE_BAR, &main_bar(MainBar { kind_switch: false, snip: true }), 96);
+        let l = lay_out(
+            &CAPTURE_BAR,
+            &main_bar(MainBar {
+                kind_switch: false,
+                snip: true,
+                aux: true,
+            }),
+            96,
+        );
         let sep = l.items.iter().find(|x| x.0 == Id::Separator).unwrap().1;
         assert_eq!(hit(&l.items, sep.left, sep.top + 2), None);
         let close = l.items.last().unwrap().1;
-        assert_eq!(hit(&l.items, close.left + 1, close.top + 1), Some(Id::Close));
+        assert_eq!(
+            hit(&l.items, close.left + 1, close.top + 1),
+            Some(Id::Close)
+        );
         assert_eq!(focusable(&l.items).len(), 5);
     }
 

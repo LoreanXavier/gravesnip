@@ -21,8 +21,19 @@ pub enum Tool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stroke {
     /// Pen or highlighter. `color` is 0xAARRGGBB, `width` in px.
-    Free { pts: Vec<(f32, f32)>, color: u32, width: f32, highlighter: bool },
-    Shape { kind: ShapeKind, a: (f32, f32), b: (f32, f32), color: u32, width: f32 },
+    Free {
+        pts: Vec<(f32, f32)>,
+        color: u32,
+        width: f32,
+        highlighter: bool,
+    },
+    Shape {
+        kind: ShapeKind,
+        a: (f32, f32),
+        b: (f32, f32),
+        color: u32,
+        width: f32,
+    },
 }
 
 impl Stroke {
@@ -38,17 +49,30 @@ impl Stroke {
             Stroke::Free { pts, .. } => match pts.len() {
                 0 => f32::MAX,
                 1 => dist(p, pts[0]),
-                _ => pts.windows(2).map(|s| seg_dist(p, s[0], s[1])).fold(f32::MAX, f32::min),
+                _ => pts
+                    .windows(2)
+                    .map(|s| seg_dist(p, s[0], s[1]))
+                    .fold(f32::MAX, f32::min),
             },
             Stroke::Shape { kind, a, b, .. } => match kind {
                 ShapeKind::Line | ShapeKind::Arrow => seg_dist(p, *a, *b),
                 ShapeKind::Square => {
                     let (c, d) = ((b.0, a.1), (a.0, b.1));
-                    [seg_dist(p, *a, c), seg_dist(p, c, *b), seg_dist(p, *b, d), seg_dist(p, d, *a)].into_iter().fold(f32::MAX, f32::min)
+                    [
+                        seg_dist(p, *a, c),
+                        seg_dist(p, c, *b),
+                        seg_dist(p, *b, d),
+                        seg_dist(p, d, *a),
+                    ]
+                    .into_iter()
+                    .fold(f32::MAX, f32::min)
                 }
                 ShapeKind::Oval => {
                     let (cx, cy) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-                    let (rx, ry) = (((b.0 - a.0) / 2.0).abs().max(0.5), ((b.1 - a.1) / 2.0).abs().max(0.5));
+                    let (rx, ry) = (
+                        ((b.0 - a.0) / 2.0).abs().max(0.5),
+                        ((b.1 - a.1) / 2.0).abs().max(0.5),
+                    );
                     // Distance along the ray from the centre: good enough to
                     // erase by touching the outline.
                     let (dx, dy) = (p.0 - cx, p.1 - cy);
@@ -101,7 +125,10 @@ impl Ink {
     /// Stroke eraser: removes the topmost stroke within `tol` px of `p`
     /// (plus half its width). Returns true if one was removed.
     pub fn erase_at(&mut self, p: (f32, f32), tol: f32) -> bool {
-        let hit = self.strokes.iter().rposition(|s| s.distance(p) <= tol + s.width() / 2.0);
+        let hit = self
+            .strokes
+            .iter()
+            .rposition(|s| s.distance(p) <= tol + s.width() / 2.0);
         match hit {
             Some(i) => {
                 let s = self.strokes.remove(i);
@@ -122,7 +149,9 @@ impl Ink {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(op) = self.undo.pop() else { return false };
+        let Some(op) = self.undo.pop() else {
+            return false;
+        };
         match &op {
             Op::Add(_) => {
                 self.strokes.pop();
@@ -134,7 +163,9 @@ impl Ink {
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(op) = self.redo.pop() else { return false };
+        let Some(op) = self.redo.pop() else {
+            return false;
+        };
         match &op {
             Op::Add(s) => self.strokes.push(s.clone()),
             Op::Erase(i, _) => {
@@ -170,7 +201,12 @@ mod tests {
     use super::*;
 
     fn pen(pts: &[(f32, f32)]) -> Stroke {
-        Stroke::Free { pts: pts.to_vec(), color: 0xFFFF0000, width: 4.0, highlighter: false }
+        Stroke::Free {
+            pts: pts.to_vec(),
+            color: 0xFFFF0000,
+            width: 4.0,
+            highlighter: false,
+        }
     }
 
     #[test]
@@ -207,13 +243,31 @@ mod tests {
 
     #[test]
     fn shape_distances() {
-        let sq = Stroke::Shape { kind: ShapeKind::Square, a: (0.0, 0.0), b: (100.0, 50.0), color: 0, width: 2.0 };
+        let sq = Stroke::Shape {
+            kind: ShapeKind::Square,
+            a: (0.0, 0.0),
+            b: (100.0, 50.0),
+            color: 0,
+            width: 2.0,
+        };
         assert!(sq.distance((50.0, 0.0)) < 0.01);
         assert!((sq.distance((50.0, 25.0)) - 25.0).abs() < 0.01);
-        let ov = Stroke::Shape { kind: ShapeKind::Oval, a: (0.0, 0.0), b: (100.0, 100.0), color: 0, width: 2.0 };
+        let ov = Stroke::Shape {
+            kind: ShapeKind::Oval,
+            a: (0.0, 0.0),
+            b: (100.0, 100.0),
+            color: 0,
+            width: 2.0,
+        };
         assert!(ov.distance((100.0, 50.0)) < 0.01);
         assert!((ov.distance((50.0, 50.0)) - 50.0).abs() < 0.01);
-        let ln = Stroke::Shape { kind: ShapeKind::Arrow, a: (0.0, 0.0), b: (10.0, 0.0), color: 0, width: 2.0 };
+        let ln = Stroke::Shape {
+            kind: ShapeKind::Arrow,
+            a: (0.0, 0.0),
+            b: (10.0, 0.0),
+            color: 0,
+            width: 2.0,
+        };
         assert!((ln.distance((15.0, 0.0)) - 5.0).abs() < 0.01);
     }
 
