@@ -67,7 +67,6 @@ pub fn run(f: impl FnOnce() + Send + 'static) {
 }
 
 /// Whether XAML failed to start (missing framework package, old Windows).
-#[allow(dead_code)] // for callers that need a non-XAML fallback
 pub fn failed() -> bool {
     STATE.load(Ordering::SeqCst) == 3
 }

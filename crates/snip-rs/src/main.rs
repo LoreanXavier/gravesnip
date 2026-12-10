@@ -11,6 +11,7 @@ mod dialogs;
 mod editor;
 mod glyphs;
 mod imaging;
+mod install;
 mod instance;
 mod metrics;
 mod ocr;
@@ -22,6 +23,7 @@ mod strings;
 mod theme;
 mod toast;
 mod ui;
+mod update;
 mod watchdog;
 
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -33,6 +35,9 @@ fn main() {
         .skip(1)
         .filter(|a| a != "--after-watchdog")
         .collect();
+    if let Some(code) = install::from_args(&args) {
+        std::process::exit(code);
+    }
     let first = args.first().map(String::as_str).unwrap_or("");
     match first {
         "--test-record" => std::process::exit(recorder::test_record(&args[1..])),

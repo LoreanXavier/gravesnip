@@ -30,9 +30,7 @@ pub fn now_ms() -> u64 {
 }
 
 fn path() -> std::path::PathBuf {
-    crate::app::local_app_data()
-        .join("snip-rs")
-        .join("metrics.jsonl")
+    crate::app::data_dir().join("metrics.jsonl")
 }
 
 pub fn event(name: &str, fields: &[(&str, f64)]) {

@@ -18,7 +18,12 @@ pub const CAPS: &str = "Software\\LoreanXavier\\snip-rs\\Capabilities";
 pub const AUMID: &str = "LoreanXavier.snip-rs";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
-fn set_str(root: HKEY, path: &str, name: Option<&str>, value: &str) -> windows::core::Result<()> {
+pub(crate) fn set_str(
+    root: HKEY,
+    path: &str,
+    name: Option<&str>,
+    value: &str,
+) -> windows::core::Result<()> {
     unsafe {
         let mut k = HKEY::default();
         RegCreateKeyExW(
@@ -50,14 +55,46 @@ fn set_str(root: HKEY, path: &str, name: Option<&str>, value: &str) -> windows::
     }
 }
 
-fn delete_tree(root: HKEY, path: &str) {
+pub(crate) fn set_dword(
+    root: HKEY,
+    path: &str,
+    name: &str,
+    value: u32,
+) -> windows::core::Result<()> {
+    unsafe {
+        let mut k = HKEY::default();
+        RegCreateKeyExW(
+            root,
+            &HSTRING::from(path),
+            None,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut k,
+            None,
+        )
+        .ok()?;
+        let r = RegSetValueExW(
+            k,
+            &HSTRING::from(name),
+            None,
+            REG_DWORD,
+            Some(&value.to_le_bytes()),
+        );
+        let _ = RegCloseKey(k);
+        r.ok()
+    }
+}
+
+pub(crate) fn delete_tree(root: HKEY, path: &str) {
     unsafe {
         let _ = RegDeleteTreeW(root, &HSTRING::from(path));
         let _ = RegDeleteKeyW(root, &HSTRING::from(path));
     }
 }
 
-fn delete_value(root: HKEY, path: &str, name: &str) {
+pub(crate) fn delete_value(root: HKEY, path: &str, name: &str) {
     unsafe {
         let mut k = HKEY::default();
         if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_WRITE, &mut k).is_ok() {
@@ -96,32 +133,32 @@ fn exe() -> String {
         .unwrap_or_default()
 }
 
-fn progid(id: &str, desc: &str, exe: &str, url: bool) -> windows::core::Result<()> {
+fn progid(root: HKEY, id: &str, desc: &str, exe: &str, url: bool) -> windows::core::Result<()> {
     let base = format!("Software\\Classes\\{id}");
-    set_str(HKEY_CURRENT_USER, &base, None, desc)?;
+    set_str(root, &base, None, desc)?;
     if url {
-        set_str(HKEY_CURRENT_USER, &base, Some("URL Protocol"), "")?;
+        set_str(root, &base, Some("URL Protocol"), "")?;
     }
     set_str(
-        HKEY_CURRENT_USER,
+        root,
         &format!("{base}\\DefaultIcon"),
         None,
         &format!("\"{exe}\",0"),
     )?;
     set_str(
-        HKEY_CURRENT_USER,
+        root,
         &format!("{base}\\Application"),
         Some("ApplicationName"),
         APP_NAME,
     )?;
     set_str(
-        HKEY_CURRENT_USER,
+        root,
         &format!("{base}\\Application"),
         Some("AppUserModelID"),
         AUMID,
     )?;
     set_str(
-        HKEY_CURRENT_USER,
+        root,
         &format!("{base}\\shell\\open\\command"),
         None,
         &format!("\"{exe}\" \"%1\""),
@@ -130,96 +167,96 @@ fn progid(id: &str, desc: &str, exe: &str, url: bool) -> windows::core::Result<(
 
 /// Writes all handler keys. Safe to run again after the exe moves.
 pub fn register() -> windows::core::Result<()> {
-    let exe = exe();
-    progid(PROGID_CLIP, "URL:ms-screenclip (snip-rs)", &exe, true)?;
-    progid(PROGID_SKETCH, "URL:ms-screensketch (snip-rs)", &exe, true)?;
-    progid(PROGID_IMAGE, "Image (snip-rs)", &exe, false)?;
-    set_str(HKEY_CURRENT_USER, CAPS, Some("ApplicationName"), APP_NAME)?;
+    register_at(HKEY_CURRENT_USER, std::path::Path::new(&exe()))
+}
+
+/// `register` for a given exe under a given root (HKCU, or a test key).
+pub fn register_at(root: HKEY, exe_path: &std::path::Path) -> windows::core::Result<()> {
+    let exe = exe_path.display().to_string();
+    let exe = exe.as_str();
+    progid(root, PROGID_CLIP, "URL:ms-screenclip (snip-rs)", exe, true)?;
+    progid(
+        root,
+        PROGID_SKETCH,
+        "URL:ms-screensketch (snip-rs)",
+        exe,
+        true,
+    )?;
+    progid(root, PROGID_IMAGE, "Image (snip-rs)", exe, false)?;
+    set_str(root, CAPS, Some("ApplicationName"), APP_NAME)?;
     set_str(
-        HKEY_CURRENT_USER,
+        root,
         CAPS,
         Some("ApplicationDescription"),
         "Screen capture and screen recording",
     )?;
+    set_str(root, CAPS, Some("ApplicationIcon"), &format!("\"{exe}\",0"))?;
     set_str(
-        HKEY_CURRENT_USER,
-        CAPS,
-        Some("ApplicationIcon"),
-        &format!("\"{exe}\",0"),
-    )?;
-    set_str(
-        HKEY_CURRENT_USER,
+        root,
         &format!("{CAPS}\\URLAssociations"),
         Some("ms-screenclip"),
         PROGID_CLIP,
     )?;
     set_str(
-        HKEY_CURRENT_USER,
+        root,
         &format!("{CAPS}\\URLAssociations"),
         Some("ms-screensketch"),
         PROGID_SKETCH,
     )?;
     for ext in [".png", ".jpg", ".jpeg", ".gif", ".bmp"] {
         set_str(
-            HKEY_CURRENT_USER,
+            root,
             &format!("{CAPS}\\FileAssociations"),
             Some(ext),
             PROGID_IMAGE,
         )?;
         set_str(
-            HKEY_CURRENT_USER,
+            root,
             &format!("Software\\Classes\\{ext}\\OpenWithProgids"),
             Some(PROGID_IMAGE),
             "",
         )?;
     }
     set_str(
-        HKEY_CURRENT_USER,
+        root,
         "Software\\RegisteredApplications",
         Some(APP_NAME),
         CAPS,
     )?;
     // App identity for toasts from an unpackaged process.
     let aumid = format!("Software\\Classes\\AppUserModelId\\{AUMID}");
-    set_str(HKEY_CURRENT_USER, &aumid, Some("DisplayName"), APP_NAME)?;
-    let icon = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("app.png")))
+    set_str(root, &aumid, Some("DisplayName"), APP_NAME)?;
+    let icon = exe_path
+        .parent()
+        .map(|d| d.join("app.png"))
         .filter(|p| p.exists());
     if let Some(i) = icon {
-        set_str(
-            HKEY_CURRENT_USER,
-            &aumid,
-            Some("IconUri"),
-            &i.display().to_string(),
-        )?;
+        set_str(root, &aumid, Some("IconUri"), &i.display().to_string())?;
     }
     notify_assoc_changed();
     Ok(())
 }
 
 pub fn unregister() {
+    unregister_at(HKEY_CURRENT_USER)
+}
+
+/// Removes everything `register_at` and `set_start_at_login_at` wrote.
+pub fn unregister_at(root: HKEY) {
     for id in [PROGID_CLIP, PROGID_SKETCH, PROGID_IMAGE] {
-        delete_tree(HKEY_CURRENT_USER, &format!("Software\\Classes\\{id}"));
+        delete_tree(root, &format!("Software\\Classes\\{id}"));
     }
     for ext in [".png", ".jpg", ".jpeg", ".gif", ".bmp"] {
         delete_value(
-            HKEY_CURRENT_USER,
+            root,
             &format!("Software\\Classes\\{ext}\\OpenWithProgids"),
             PROGID_IMAGE,
         );
     }
-    delete_tree(HKEY_CURRENT_USER, "Software\\LoreanXavier\\snip-rs");
-    delete_value(
-        HKEY_CURRENT_USER,
-        "Software\\RegisteredApplications",
-        APP_NAME,
-    );
-    delete_tree(
-        HKEY_CURRENT_USER,
-        &format!("Software\\Classes\\AppUserModelId\\{AUMID}"),
-    );
-    set_start_at_login(false);
+    delete_tree(root, "Software\\LoreanXavier\\snip-rs");
+    delete_value(root, "Software\\RegisteredApplications", APP_NAME);
+    delete_tree(root, &format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
+    set_start_at_login_at(root, "", false);
     notify_assoc_changed();
 }
 
@@ -243,15 +280,19 @@ fn registered_exe(cmd: &str) -> Option<String> {
 }
 
 pub fn set_start_at_login(on: bool) {
+    set_start_at_login_at(HKEY_CURRENT_USER, &exe(), on)
+}
+
+pub fn set_start_at_login_at(root: HKEY, exe: &str, on: bool) {
     if on {
         let _ = set_str(
-            HKEY_CURRENT_USER,
+            root,
             RUN,
             Some(APP_NAME),
-            &format!("\"{}\" --background", exe()),
+            &format!("\"{exe}\" --background"),
         );
     } else {
-        delete_value(HKEY_CURRENT_USER, RUN, APP_NAME);
+        delete_value(root, RUN, APP_NAME);
     }
 }
 

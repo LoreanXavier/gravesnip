@@ -49,7 +49,7 @@ fn drop_anchor() {
 pub fn share(frame: &Frame, rect: Rect, name: &str) -> windows::core::Result<()> {
     drop_anchor();
     // One folder per share; older ones go when a new share starts.
-    let root = crate::app::local_app_data().join("snip-rs").join("share");
+    let root = crate::app::data_dir().join("share");
     let _ = std::fs::remove_dir_all(&root);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

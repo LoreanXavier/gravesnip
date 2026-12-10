@@ -48,9 +48,7 @@ pub fn run() {
             m.name, m.rect, m.dpi, m.primary
         );
     }
-    let metrics = crate::app::local_app_data()
-        .join("snip-rs")
-        .join("metrics.jsonl");
+    let metrics = crate::app::data_dir().join("metrics.jsonl");
     if let Ok(t) = std::fs::read_to_string(&metrics) {
         let _ = writeln!(s, "recent timings:");
         for l in t
@@ -68,9 +66,7 @@ pub fn run() {
     if attached {
         print!("{s}");
     } else {
-        let p = crate::app::local_app_data()
-            .join("snip-rs")
-            .join("diagnose.txt");
+        let p = crate::app::data_dir().join("diagnose.txt");
         let _ = std::fs::create_dir_all(p.parent().unwrap());
         let _ = std::fs::write(&p, &s);
     }
@@ -111,9 +107,7 @@ pub fn bench_capture() {
     if attached {
         print!("{out}");
     }
-    let p = crate::app::local_app_data()
-        .join("snip-rs")
-        .join("bench-capture.txt");
+    let p = crate::app::data_dir().join("bench-capture.txt");
     let _ = std::fs::create_dir_all(p.parent().unwrap());
     let _ = std::fs::write(&p, &out);
 }

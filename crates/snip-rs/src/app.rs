@@ -69,6 +69,24 @@ pub fn local_app_data() -> PathBuf {
     known_folder(&FOLDERID_LocalAppData).unwrap_or_else(std::env::temp_dir)
 }
 
+/// Root for everything we write (settings, temp, share, metrics, prefs).
+/// `SNIP_RS_DATA_DIR`, then a portable.txt next to the exe, then
+/// `%LOCALAPPDATA%\snip-rs`. Resolved once per process.
+pub fn data_dir() -> PathBuf {
+    static D: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    D.get_or_init(|| {
+        let exe = std::env::current_exe().ok();
+        snip_core::settings::data_dir(
+            std::env::var_os("SNIP_RS_DATA_DIR")
+                .map(PathBuf::from)
+                .as_deref(),
+            exe.as_deref().and_then(std::path::Path::parent),
+            &local_app_data(),
+        )
+    })
+    .clone()
+}
+
 pub fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     unsafe {
         let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
@@ -115,7 +133,7 @@ fn unique(dir: &std::path::Path, name: &str) -> PathBuf {
 }
 
 pub fn run(first: Forwarded, lock: InstanceLock) {
-    let settings_path = Settings::default_path(&local_app_data());
+    let settings_path = data_dir().join("settings.json");
     let settings = Settings::load(&settings_path);
     apply_theme(&settings);
     // Keep the handler keys pointing at this exe (it may have moved or been
@@ -176,6 +194,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         });
         let _ = SetTimer(Some(hwnd), TIMER_HEARTBEAT, 500, None);
         crate::watchdog::start();
+        crate::update::start();
         instance::serve(|m| {
             QUEUE.lock().unwrap().push_back(m);
             let h = HWND(RESIDENT.load(Ordering::SeqCst) as _);
@@ -664,7 +683,7 @@ fn after_capture(
         None
     };
     let thumb = path.clone().or_else(|| {
-        let d = local_app_data().join("snip-rs").join("temp");
+        let d = data_dir().join("temp");
         let _ = std::fs::create_dir_all(&d);
         let p = d.join(format!("capture-{id}.png"));
         crate::imaging::save(&frame, &p).ok().map(|_| p)

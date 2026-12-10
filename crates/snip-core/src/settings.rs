@@ -7,6 +7,27 @@ use crate::recording::RecordingSettings;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// File next to the exe that turns on portable mode.
+pub const PORTABLE_MARKER: &str = "portable.txt";
+
+/// Root for everything the app writes (settings.json, temp, share,
+/// metrics, overlay prefs). In order: an explicit override (the
+/// `SNIP_RS_DATA_DIR` environment variable, for tests), `data\` next to
+/// the exe when a `portable.txt` is there, `%LOCALAPPDATA%\snip-rs`.
+pub fn data_dir(
+    env_override: Option<&Path>,
+    exe_dir: Option<&Path>,
+    local_app_data: &Path,
+) -> PathBuf {
+    if let Some(d) = env_override.filter(|d| !d.as_os_str().is_empty()) {
+        return d.to_path_buf();
+    }
+    match exe_dir {
+        Some(d) if d.join(PORTABLE_MARKER).is_file() => d.join("data"),
+        _ => local_app_data.join("snip-rs"),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -64,6 +85,10 @@ pub struct Settings {
     pub start_at_login: bool,
     pub keep_resident: bool,
     pub check_for_updates: bool,
+    /// Unix seconds of the last update check; 0 = never.
+    pub last_update_check: u64,
+    /// Newest version we already showed a notification for.
+    pub update_notified: Option<String>,
     pub custom_hotkey: Option<Hotkey>,
     /// Shown once on first run to help the user pick us as the handler.
     pub handler_prompt_done: bool,
@@ -93,6 +118,8 @@ impl Default for Settings {
             start_at_login: true,
             keep_resident: true,
             check_for_updates: true,
+            last_update_check: 0,
+            update_notified: None,
             custom_hotkey: None,
             handler_prompt_done: false,
             last_mode: None,
@@ -176,6 +203,27 @@ mod tests {
         std::fs::write(&p, "{not json").unwrap();
         assert_eq!(Settings::load(&p), Settings::default());
         assert!(d.join("settings.json.bad").exists());
+    }
+
+    #[test]
+    fn data_dir_precedence() {
+        let d = tmpdir("datadir");
+        let (exe, local, over) = (d.join("app"), d.join("local"), d.join("override"));
+        std::fs::create_dir_all(&exe).unwrap();
+        assert_eq!(data_dir(None, Some(&exe), &local), local.join("snip-rs"));
+        assert_eq!(data_dir(None, None, &local), local.join("snip-rs"));
+        assert_eq!(
+            Settings::default_path(&local),
+            data_dir(None, None, &local).join("settings.json")
+        );
+        std::fs::write(exe.join(PORTABLE_MARKER), "").unwrap();
+        assert_eq!(data_dir(None, Some(&exe), &local), exe.join("data"));
+        // The override wins over the portable marker; an empty one is ignored.
+        assert_eq!(data_dir(Some(&over), Some(&exe), &local), over);
+        assert_eq!(
+            data_dir(Some(Path::new("")), Some(&exe), &local),
+            exe.join("data")
+        );
     }
 
     #[test]

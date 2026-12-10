@@ -120,7 +120,7 @@ fn path() -> std::path::PathBuf {
         Ok(i) if !i.is_empty() => format!("overlay.{i}.json"),
         _ => "overlay.json".into(),
     };
-    crate::app::local_app_data().join("snip-rs").join(name)
+    crate::app::data_dir().join(name)
 }
 
 pub fn load() -> Prefs {

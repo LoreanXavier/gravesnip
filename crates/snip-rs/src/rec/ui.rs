@@ -161,7 +161,7 @@ pub fn begin(
     let dir = if settings.auto_save_recordings {
         crate::app::recordings_dir(&settings)
     } else {
-        crate::app::local_app_data().join("snip-rs").join("temp")
+        crate::app::data_dir().join("temp")
     };
     let _ = std::fs::create_dir_all(&dir);
     let out = unique(&dir, &crate::app::timestamp_name("Screen Recording", "mp4"));
