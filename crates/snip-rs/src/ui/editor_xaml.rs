@@ -232,6 +232,7 @@ pub fn ink_bar() -> String {
     };
     format!(
         r#"<StackPanel {NS} x:Name="EdInkBar" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="0">
+<StackPanel.Resources><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/></StackPanel.Resources>
 {pen}{hl}{eraser}{shapes}{text}{sep1}{crop}{scan}{sep2}
 <Button x:Name="EdUndo" Width="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {undo}>{undo_i}</Button>
 <Button x:Name="EdRedo" Width="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {redo}>{redo_i}</Button>
@@ -547,7 +548,6 @@ pub fn body() -> String {
 <Grid x:Name="EdInput" Background="Transparent">
   <FlyoutBase.AttachedFlyout>{shape_menu}</FlyoutBase.AttachedFlyout>
   <Canvas x:Name="EdOverlay">
-    <TextBox x:Name="EdTextBox" Visibility="Collapsed" AcceptsReturn="True" TextWrapping="Wrap" BorderThickness="0" Padding="0" MinHeight="0" MinWidth="0" Background="Transparent" IsSpellCheckEnabled="False"/>
   </Canvas>
 </Grid>
 <Border x:Name="EdMenuAnchor" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"><FlyoutBase.AttachedFlyout>{canvas_menu}</FlyoutBase.AttachedFlyout></Border>
@@ -565,6 +565,26 @@ pub fn body() -> String {
         text = text_bar(),
         crop = crop_bar(),
         actions = actions_bar(),
+    )
+}
+
+/// The text box used to type into a text annotation. Its focus and hover
+/// looks are made transparent and its text keeps the annotation colour.
+pub fn text_box(rgb: u32) -> String {
+    let c = format!("&#x23;FF{rgb:06X}");
+    let clear = [
+        "TextControlBackground",
+        "TextControlBackgroundPointerOver",
+        "TextControlBackgroundFocused",
+        "TextControlBorderBrush",
+        "TextControlBorderBrushPointerOver",
+        "TextControlBorderBrushFocused",
+    ]
+    .iter()
+    .map(|k| format!(r#"<SolidColorBrush x:Key="{k}" Color="Transparent"/>"#))
+    .collect::<String>();
+    format!(
+        r#"<TextBox {NS} AcceptsReturn="True" TextWrapping="Wrap" BorderThickness="0" Padding="0" MinHeight="0" MinWidth="0" Background="Transparent" IsSpellCheckEnabled="False" Foreground="{c}"><TextBox.Resources>{clear}<SolidColorBrush x:Key="TextControlForeground" Color="{c}"/><SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="{c}"/><SolidColorBrush x:Key="TextControlForegroundFocused" Color="{c}"/></TextBox.Resources></TextBox>"#
     )
 }
 
@@ -617,5 +637,6 @@ mod tests {
         balanced(&command_bar());
         balanced(&body());
         balanced(&qr_button(0, "Open link", "Copy link"));
+        balanced(&text_box(0xE81224));
     }
 }

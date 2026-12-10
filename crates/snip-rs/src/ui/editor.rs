@@ -76,6 +76,7 @@ pub(super) struct Win {
     toast_seq: u64,
     pub share_token: Option<i64>,
     script: Option<String>,
+    text_box: Option<x::TextBox>,
 }
 
 thread_local! {
@@ -225,7 +226,7 @@ impl Win {
 
     /// Keeps the text box overlay over the item being edited.
     fn sync_text_box(&self) {
-        let Some(tb) = self.el::<x::TextBox>("EdTextBox") else {
+        let Some(tb) = self.text_box.clone() else {
             return;
         };
         let Ok(ui) = tb.cast::<x::UIElement>() else {
@@ -372,7 +373,7 @@ impl Win {
             self.context_menu(at.unwrap_or_default());
         }
         if self.ed.editing.is_none() {
-            self.vis("EdTextBox", false);
+            self.drop_text_box();
         }
     }
 
@@ -383,12 +384,53 @@ impl Win {
         self.ed.brushes.text = t.style.clone();
         self.sync_text_style();
         self.sync_text_box();
-        if let Some(tb) = self.el::<x::TextBox>("EdTextBox") {
-            let _ = tb.SetText(&t.text);
+        if let Some(tb) = self.new_text_box(&t.text) {
             let _ = tb
                 .cast::<x::Control>()
                 .map(|c| c.Focus(x::FocusState::Programmatic));
             let _ = tb.SelectAll();
+        }
+    }
+
+    /// A fresh text box in the overlay canvas, in the current text colour
+    /// (its focused look can only be set from markup).
+    fn new_text_box(&mut self, text: &str) -> Option<x::TextBox> {
+        self.drop_text_box();
+        let tb: x::TextBox = load(&ex::text_box(u32::from_be_bytes([
+            0,
+            self.ed.brushes.text.color.r,
+            self.ed.brushes.text.color.g,
+            self.ed.brushes.text.color.b,
+        ])))
+        .ok()?
+        .cast()
+        .ok()?;
+        let canvas = self.el::<x::Panel>("EdOverlay")?;
+        canvas
+            .Children()
+            .ok()?
+            .Append(&tb.cast::<x::UIElement>().ok()?)
+            .ok()?;
+        let _ = tb.SetText(text);
+        let h = key(self.hwnd);
+        let _ = tb
+            .TextChanged(move |_, _| {
+                with(h, |w| w.text_changed());
+            })
+            .map(|r| r.forget());
+        self.text_box = Some(tb.clone());
+        self.sync_text_box();
+        Some(tb)
+    }
+
+    fn drop_text_box(&mut self) {
+        if let (Some(tb), Some(canvas)) = (self.text_box.take(), self.el::<x::Panel>("EdOverlay")) {
+            if let (Ok(c), Ok(e)) = (canvas.Children(), tb.cast::<x::UIElement>()) {
+                let mut i = 0u32;
+                if c.IndexOf(&e, &mut i).unwrap_or(false) {
+                    let _ = c.RemoveAt(i);
+                }
+            }
         }
     }
 
@@ -448,7 +490,7 @@ impl Win {
 
     /// Text box contents changed: update the item and its height.
     fn text_changed(&mut self) {
-        let Some(tb) = self.el::<x::TextBox>("EdTextBox") else {
+        let Some(tb) = self.text_box.clone() else {
             return;
         };
         let text = tb.Text().map(|s| s.to_string()).unwrap_or_default();
@@ -891,13 +933,6 @@ fn wire(w: &Win) {
         w.ed.brushes.text.highlight = c;
         text_style_changed(w);
     });
-    if let Some(tb) = find::<x::TextBox>(body, "EdTextBox") {
-        if let Ok(r) = tb.TextChanged(move |_, _| {
-            with(h, |w| w.text_changed());
-        }) {
-            r.forget();
-        }
-    }
 
     // Crop and text actions.
     click(body, "EdCropApply", h, |w| {
@@ -1157,7 +1192,27 @@ fn wire(w: &Win) {
 
 fn text_style_changed(w: &mut Win) {
     if w.ed.editing.is_some() {
+        let color_changed = w.text_box.is_some()
+            && w.ed
+                .editing
+                .and_then(|i| w.ed.doc.items.get(i))
+                .is_some_and(
+                    |it| matches!(&**it, Item::Text(t) if t.style.color != w.ed.brushes.text.color),
+                );
         w.text_changed();
+        if color_changed {
+            let text = w
+                .text_box
+                .as_ref()
+                .and_then(|t| t.Text().ok())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            if let Some(tb) = w.new_text_box(&text) {
+                let _ = tb
+                    .cast::<x::Control>()
+                    .map(|c| c.Focus(x::FocusState::Programmatic));
+            }
+        }
         w.sync_text_box();
     } else if let Some(i) = w.ed.selection {
         let st = w.ed.brushes.text.clone();
@@ -1393,6 +1448,7 @@ fn create(hwnd: HWND, frame: &Frame, path: Option<PathBuf>) -> windows_core::Res
         toast_seq: 0,
         share_token: None,
         script: None,
+        text_box: None,
     };
     wire(&w);
     w.sync_tools();
@@ -1695,7 +1751,7 @@ fn run_ops(h: isize, ops: Vec<Op>, mut shift: bool) {
                     w.apply(fx, None);
                 }
                 Op::Text(t) => {
-                    if let Some(tb) = w.el::<x::TextBox>("EdTextBox") {
+                    if let Some(tb) = w.text_box.clone() {
                         let _ = tb.SetText(&t);
                     }
                     w.text_changed();
