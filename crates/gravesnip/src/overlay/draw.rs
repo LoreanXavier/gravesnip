@@ -7,7 +7,7 @@ use super::ink::{self, ShapeKind, Stroke};
 use super::layout::Id;
 use super::style::{argb, Palette};
 use crate::capture::Frame;
-use snip_core::geometry::{to_px, Rect};
+use gravesnip_core::geometry::{to_px, Rect};
 use std::cell::RefCell;
 use windows::core::{w, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::*;

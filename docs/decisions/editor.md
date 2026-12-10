@@ -6,7 +6,7 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 
 ## Architecture
 
-- Pure logic lives in `snip-core::edit`: document model (`doc`), undo
+- Pure logic lives in `gravesnip-core::edit`: document model (`doc`), undo
   snapshots (`history`), ink smoothing and stroke hit testing (`ink`), shape
   and text-box adorner geometry (`shape`), zoom/scroll/crop maths (`view`),
   quick redaction matching (`redact`), QR payload classification (`qr`),
@@ -65,14 +65,14 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
   receives a capture: `open_frame`, and `open_file` for files the resident
   saved for a capture (auto-saved screenshot or the temp `capture-N.png`).
   Files opened by the user never get a border.
-- **Edit in Paint** writes a PNG to `%LOCALAPPDATA%\snip-rs\temp` and
+- **Edit in Paint** writes a PNG to `%LOCALAPPDATA%\gravesnip\temp` and
   starts `mspaint.exe` with it.
 - **Share** passes the bitmap and the PNG file (as a storage item) to the
   share sheet, from a temp PNG. The `IIterable<IStorageItem>` is written by
   hand (`editor_cmds::StorageItems`, items held as agile references)
   because COM objects must be `Send + Sync`; this adds `windows-collections`
   (already in the lockfile through `windows`) as a direct dependency of
-  snip-rs. Share title is our app name, not "Snipping Tool".
+  gravesnip. Share title is our app name, not "Snipping Tool".
 - **Print** uses the Win32 print dialog (PrintDlgEx) and GDI, one page,
   scaled to fit and centred. The original uses the WinRT print UI.
 - **Copy as table** (text actions) is not implemented: it needs table
@@ -104,7 +104,7 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 - **Border.** Only the editor draws the "Add border" outline; neither this
   branch nor main draws it in the capture or save path, so there is no
   double border.
-- **Test hooks.** `SNIP_RS_EDITOR_SCRIPT` runs a script of editor ops after
+- **Test hooks.** `GRAVESNIP_EDITOR_SCRIPT` runs a script of editor ops after
   the canvas has its size (used on the hidden desktop). While it is set,
   the editor never writes the clipboard and never opens the browser;
   `cmd theme light|dark` and `cmd window W H` exist only for these checks.
@@ -117,11 +117,11 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
   to the text box. Not run on the hidden desktop: it shares the user's
   clipboard.
 - **Harness note.** One hidden-desktop run (after the share change) was
-  started while another `snip-rs.exe` (pid 67368, not ours, gone a minute
+  started while another `gravesnip.exe` (pid 67368, not ours, gone a minute
   later) was running; the run's window did show on the hidden desktop, so
   the file was most likely not forwarded to that process. The runner now
-  refuses to start while any snip-rs is running.
-- **Process note.** During the first reference capture a `snip-rs.exe` that
+  refuses to start while any gravesnip is running.
+- **Process note.** During the first reference capture a `gravesnip.exe` that
   was not started by this agent was terminated with taskkill (before the
   coordinator asked us to stop using the visible desktop).
 
@@ -132,9 +132,9 @@ lives in the same window as the editor: `home.rs` has a `View` (landing,
 editor, player) and three more hosts (`PlayerMiddle`, `PlayerRight`,
 `PlayerBody`). `ui/player.rs` holds the per-window state, `player_xaml.rs`
 the markup, `player_media.rs` the blocking media work (probe, trim, file
-drop), `snip_core::play` the trim and GIF arithmetic with tests.
+drop), `gravesnip_core::play` the trim and GIF arithmetic with tests.
 
-- **Playback.** A system-XAML `MediaPlayerElement`. The snip-xaml
+- **Playback.** A system-XAML `MediaPlayerElement`. The gravesnip-xaml
   bindings have no typed `Source`/`MediaPlayer` setters (their signatures
   name types outside the filters), so properties go through
   `IDependencyObject::SetValue`. Setting `MediaPlayerProperty` to our own
@@ -192,8 +192,8 @@ drop), `snip_core::play` the trim and GIF arithmetic with tests.
   and "Couldn't play this video" are ours.
 - **windows features.** `Media_Core`, `Media_Editing`,
   `Media_MediaProperties`, `Media_Playback`, `Media_Transcoding` were added
-  to snip-rs's windows crate features.
-- **Tests.** In scripted runs (`SNIP_RS_EDITOR_SCRIPT`) the player is
+  to gravesnip's windows crate features.
+- **Tests.** In scripted runs (`GRAVESNIP_EDITOR_SCRIPT`) the player is
   muted right after the element creates it (AutoPlay off, so before any
   playback), and Copy, GIF copy and Share do nothing,
   so hidden-desktop tests never reach the user's speakers or clipboard.
@@ -229,8 +229,8 @@ drop), `snip_core::play` the trim and GIF arithmetic with tests.
   pauses, M toggles mute, Ctrl+E starts trimming, Esc cancels. The Create
   GIF dialog shows both qualities and its size line (4 s, 1280x960,
   estimate in MB). At 600x500 the top bar and transport bar fit.
-- **Test isolation.** Every launch of snip-rs.exe from our runners now
-  sets `SNIP_RS_INSTANCE=editor-test` (own mutex and pipe, no handler
+- **Test isolation.** Every launch of gravesnip.exe from our runners now
+  sets `GRAVESNIP_INSTANCE=editor-test` (own mutex and pipe, no handler
   registration), and the runners refuse to start only while our own test
   exe is running. Before this, a run launched without it took the user's
   single-instance lock and re-registered ms-screenclip to the test build
@@ -298,8 +298,8 @@ glyph:
 ## Visual checks pending
 
 Checks queued while the visible desktop is off limits; run them on the
-hidden desktop harness when possible. Test scripts (`SNIP_RS_EDITOR_SCRIPT`,
-see `snip_core::edit::tool::parse_script`) drive the controller there,
+hidden desktop harness when possible. Test scripts (`GRAVESNIP_EDITOR_SCRIPT`,
+see `gravesnip_core::edit::tool::parse_script`) drive the controller there,
 since the hidden desktop has no mouse.
 
 - Done on the hidden desktop: editor opens from a file argument; toolbar,

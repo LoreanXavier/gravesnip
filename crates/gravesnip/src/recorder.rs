@@ -20,7 +20,7 @@ pub use engine::{encoder_report, encoders_available, EncoderInfo, Recording, Sta
 pub use gif::export_gif;
 
 use crate::capture::Monitor;
-use snip_core::geometry::Rect;
+use gravesnip_core::geometry::Rect;
 
 /// Called by the app when the user picked a region to record and pressed
 /// Start: countdown, then recording with the control bar. `audio` is the

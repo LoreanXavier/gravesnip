@@ -16,9 +16,9 @@ use windows::Win32::UI::Shell::{
 
 /// Asks where to save, starting in `dir` with `name`, and saves `frame`
 /// there in the format of the chosen extension. Returns the path saved.
-/// Test hook: `SNIP_RS_TEST_SAVE_TO=<path>` skips the dialog.
+/// Test hook: `GRAVESNIP_TEST_SAVE_TO=<path>` skips the dialog.
 pub fn save_as(frame: &Frame, dir: &Path, name: &str) -> Option<PathBuf> {
-    let path = match std::env::var_os("SNIP_RS_TEST_SAVE_TO") {
+    let path = match std::env::var_os("GRAVESNIP_TEST_SAVE_TO") {
         Some(p) => PathBuf::from(p),
         None => ask(dir, name)?,
     };

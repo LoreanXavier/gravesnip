@@ -2,7 +2,7 @@
 //!
 //! Windows.UI.Xaml metadata ships with windows-bindgen. Microsoft.UI.Xaml
 //! metadata is read from, in order:
-//!   1. the SNIP_RS_MUX_WINMD environment variable,
+//!   1. the GRAVESNIP_MUX_WINMD environment variable,
 //!   2. the installed Microsoft.UI.Xaml.2.8 framework package,
 //!   3. a Microsoft.UI.Xaml 2.8 NuGet package in the NuGet cache (CI).
 //!
@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 fn find_winmd() -> PathBuf {
-    if let Ok(p) = std::env::var("SNIP_RS_MUX_WINMD") {
+    if let Ok(p) = std::env::var("GRAVESNIP_MUX_WINMD") {
         return PathBuf::from(p);
     }
     let mut found: Vec<PathBuf> = Vec::new();
@@ -59,13 +59,13 @@ fn find_winmd() -> PathBuf {
         }
     }
     found.sort();
-    found.pop().expect("Microsoft.UI.Xaml.winmd not found: install the Microsoft.UI.Xaml 2.8 NuGet package or set SNIP_RS_MUX_WINMD")
+    found.pop().expect("Microsoft.UI.Xaml.winmd not found: install the Microsoft.UI.Xaml 2.8 NuGet package or set GRAVESNIP_MUX_WINMD")
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=filters.txt");
-    println!("cargo:rerun-if-env-changed=SNIP_RS_MUX_WINMD");
+    println!("cargo:rerun-if-env-changed=GRAVESNIP_MUX_WINMD");
     let winmd = find_winmd();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("bindings.rs");
     windows_bindgen::builder()

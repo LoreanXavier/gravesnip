@@ -1,5 +1,5 @@
 #include <winver.h>
-1 24 "snip-rs.manifest"
+1 24 "gravesnip.manifest"
 1 ICON "app.ico"
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,0,0,0
@@ -10,11 +10,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "LoreanXavier"
-      VALUE "FileDescription", "snip-rs"
+      VALUE "FileDescription", "gravesnip"
       VALUE "FileVersion", "1.0.0"
-      VALUE "ProductName", "snip-rs"
+      VALUE "ProductName", "gravesnip"
       VALUE "ProductVersion", "1.0.0"
-      VALUE "OriginalFilename", "snip-rs.exe"
+      VALUE "OriginalFilename", "gravesnip.exe"
       VALUE "LegalCopyright", "MIT License"
     END
   END

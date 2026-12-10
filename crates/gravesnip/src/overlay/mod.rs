@@ -37,10 +37,10 @@ use crate::design::Overlay as D;
 use crate::glyphs;
 use crate::strings::{tr, S};
 use draw::{rf, Ctx, Look};
+use gravesnip_core::geometry::{self, Grip, Point, Rect};
+use gravesnip_core::uri::{Mode, ModeSet};
 use ink::{Align, ShapeKind, Stroke, TextStyle, Tool as InkTool};
 use layout::Id;
-use snip_core::geometry::{self, Grip, Point, Rect};
-use snip_core::uri::{Mode, ModeSet};
 use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -61,11 +61,11 @@ const TIMER_HINT: usize = 9;
 /// Text extractor: the OCR worker finished scan `wparam`.
 const WM_APP_OCR: u32 = WM_APP + 78;
 /// Test hook: renders every overlay window offscreen into
-/// `$SNIP_RS_TEST_DUMP/state-<wparam>-<monitor>.png`.
+/// `$GRAVESNIP_TEST_DUMP/state-<wparam>-<monitor>.png`.
 pub const WM_APP_TEST_DUMP: u32 = WM_APP + 77;
 
 fn dump_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("SNIP_RS_TEST_DUMP").map(std::path::PathBuf::from)
+    std::env::var_os("GRAVESNIP_TEST_DUMP").map(std::path::PathBuf::from)
 }
 
 /// Area the capture animation flashes, in virtual desktop pixels.
@@ -410,7 +410,7 @@ fn is_animating() -> bool {
 }
 
 fn class() -> PCWSTR {
-    w!("snip-rs.overlay")
+    w!("gravesnip.overlay")
 }
 
 pub fn register_class() {
@@ -431,9 +431,9 @@ pub fn register_class() {
 
 /// Visible top level windows in z-order, for window mode hit testing.
 fn top_windows(exclude: &[HWND]) -> Vec<(HWND, Rect)> {
-    // Test hook: `SNIP_RS_TEST_WINDOWS="x,y,w,h;..."` (top first) stands in
+    // Test hook: `GRAVESNIP_TEST_WINDOWS="x,y,w,h;..."` (top first) stands in
     // for the desktop's windows; a hidden test desktop has almost none.
-    if let Ok(s) = std::env::var("SNIP_RS_TEST_WINDOWS") {
+    if let Ok(s) = std::env::var("GRAVESNIP_TEST_WINDOWS") {
         return s
             .split(';')
             .filter_map(|p| {
@@ -495,7 +495,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 class(),
-                w!("snip-rs overlay"),
+                w!("gravesnip overlay"),
                 WS_POPUP,
                 m.rect.left,
                 m.rect.top,
@@ -510,7 +510,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         let Ok(hwnd) = hwnd else { continue };
         unsafe {
             // Keep our own overlay out of any capture, including our own.
-            if std::env::var_os("SNIP_RS_TEST_CAPTURABLE").is_none() {
+            if std::env::var_os("GRAVESNIP_TEST_CAPTURABLE").is_none() {
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             }
             let off: u32 = 1;
@@ -591,7 +591,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
     st.windows.retain(|(h, _)| !hwnds.contains(h));
     st.tip = !st.prefs.markup_tip_done
         && st.kind == Kind::Snip
-        && std::env::var_os("SNIP_RS_NO_TIPS").is_none();
+        && std::env::var_os("GRAVESNIP_NO_TIPS").is_none();
     start_aux(&mut st);
     STATE.with(|s| *s.borrow_mut() = Some(st));
     for h in &hwnds {
@@ -2431,9 +2431,9 @@ fn done(notify: HWND, o: Outcome) {
     }
 }
 
-/// `SNIP_RS_NO_ANIM=1` closes the overlay at once, like before.
+/// `GRAVESNIP_NO_ANIM=1` closes the overlay at once, like before.
 fn anim_disabled() -> bool {
-    std::env::var_os("SNIP_RS_NO_ANIM").is_some()
+    std::env::var_os("GRAVESNIP_NO_ANIM").is_some()
 }
 
 fn start_anim(kind: anim::Kind, area: Area) {
@@ -2570,7 +2570,7 @@ fn show_toast(st: &mut State, text: &'static str, kind: ToastKind) {
 /// `copied.txt` in the dump folder instead (the clipboard is shared with
 /// the user's desktop).
 fn put_text(st: &State, text: &str) -> bool {
-    if std::env::var_os("SNIP_RS_TEST_QUIET").is_some() {
+    if std::env::var_os("GRAVESNIP_TEST_QUIET").is_some() {
         if let Some(d) = dump_dir() {
             let _ = std::fs::create_dir_all(&d);
             let _ = std::fs::write(d.join("copied.txt"), text);
@@ -3182,7 +3182,7 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
     None
 }
 
-/// Test dump (SNIP_RS_TEST_DUMP): the state a check can assert on, one
+/// Test dump (GRAVESNIP_TEST_DUMP): the state a check can assert on, one
 /// `key value` per line, one `stroke` line per committed stroke.
 fn dump_text(st: &State) -> String {
     let mut o = format!(

@@ -6,9 +6,9 @@ use serde::Deserialize;
 use std::cmp::Ordering;
 
 /// The only URL the update check talks to.
-pub const LATEST_URL: &str = "https://api.github.com/repos/LoreanXavier/snip-rs/releases/latest";
+pub const LATEST_URL: &str = "https://api.github.com/repos/LoreanXavier/gravesnip/releases/latest";
 /// Release pages we are willing to open from a notification.
-pub const RELEASES_PREFIX: &str = "https://github.com/LoreanXavier/snip-rs/releases/";
+pub const RELEASES_PREFIX: &str = "https://github.com/LoreanXavier/gravesnip/releases/";
 
 /// Seconds between two checks.
 pub const INTERVAL_SECS: u64 = 24 * 60 * 60;
@@ -230,7 +230,7 @@ mod tests {
                 r#"{{"tag_name":"{tag}","html_url":"{url}","draft":false,"prerelease":{pre},"name":"x","assets":[]}}"#
             )
         };
-        let ok = "https://github.com/LoreanXavier/snip-rs/releases/tag/v1.2.0";
+        let ok = "https://github.com/LoreanXavier/gravesnip/releases/tag/v1.2.0";
         assert_eq!(
             newer_release(&j("v1.2.0", ok, false), "1.0.0"),
             Some(Release {

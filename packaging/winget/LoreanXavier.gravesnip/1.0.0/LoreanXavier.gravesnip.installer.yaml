@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
 # InstallerSha256 is a placeholder: scripts/package.ps1 writes the real
 # manifests (version, URL and hash filled in) to dist/winget/<version>/.
-PackageIdentifier: LoreanXavier.snip-rs
+PackageIdentifier: LoreanXavier.gravesnip
 PackageVersion: 1.0.0
 MinimumOSVersion: 10.0.22000.0
 InstallerType: exe
@@ -15,17 +15,17 @@ InstallerSwitches:
   SilentWithProgress: --install --quiet
   Interactive: --install
 UpgradeBehavior: install
-ProductCode: snip-rs
+ProductCode: gravesnip
 Dependencies:
   PackageDependencies:
   - PackageIdentifier: Microsoft.UI.Xaml.2.8
 AppsAndFeaturesEntries:
-- DisplayName: snip-rs
+- DisplayName: gravesnip
   Publisher: LoreanXavier
-  ProductCode: snip-rs
+  ProductCode: gravesnip
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/LoreanXavier/snip-rs/releases/download/v1.0.0/snip-rs-1.0.0-x64-setup.exe
+  InstallerUrl: https://github.com/LoreanXavier/gravesnip/releases/download/v1.0.0/gravesnip-1.0.0-x64-setup.exe
   InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
 ManifestType: installer
 ManifestVersion: 1.9.0

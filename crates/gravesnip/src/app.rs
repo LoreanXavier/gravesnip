@@ -8,8 +8,8 @@ use crate::metrics;
 use crate::overlay::{self, Kind, Outcome, Post, WM_APP_OVERLAY_DONE};
 use crate::registration;
 use crate::toast::{self, WM_APP_TOAST_CLICK};
-use snip_core::settings::{Settings, Theme};
-use snip_core::uri::{self, Mode, ModeSet, Request, Status};
+use gravesnip_core::settings::{Settings, Theme};
+use gravesnip_core::uri::{self, Mode, ModeSet, Request, Status};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -70,14 +70,14 @@ pub fn local_app_data() -> PathBuf {
 }
 
 /// Root for everything we write (settings, temp, share, metrics, prefs).
-/// `SNIP_RS_DATA_DIR`, then a portable.txt next to the exe, then
-/// `%LOCALAPPDATA%\snip-rs`. Resolved once per process.
+/// `GRAVESNIP_DATA_DIR`, then a portable.txt next to the exe, then
+/// `%LOCALAPPDATA%\gravesnip`. Resolved once per process.
 pub fn data_dir() -> PathBuf {
     static D: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     D.get_or_init(|| {
         let exe = std::env::current_exe().ok();
-        snip_core::settings::data_dir(
-            std::env::var_os("SNIP_RS_DATA_DIR")
+        gravesnip_core::settings::data_dir(
+            std::env::var_os("GRAVESNIP_DATA_DIR")
                 .map(PathBuf::from)
                 .as_deref(),
             exe.as_deref().and_then(std::path::Path::parent),
@@ -138,9 +138,9 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     apply_theme(&settings);
     // Keep the handler keys pointing at this exe (it may have moved or been
     // updated) and the sign-in entry in line with the setting.
-    // A test resident (SNIP_RS_INSTANCE) must not repoint the user's
+    // A test resident (GRAVESNIP_INSTANCE) must not repoint the user's
     // handler registration at a test build.
-    let test_instance = std::env::var_os("SNIP_RS_INSTANCE").is_some();
+    let test_instance = std::env::var_os("GRAVESNIP_INSTANCE").is_some();
     if !test_instance {
         // Repair a missing or dangling registration, but never take it
         // over from another copy that still exists (dev and test builds
@@ -159,7 +159,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
-            lpszClassName: w!("snip-rs.resident"),
+            lpszClassName: w!("gravesnip.resident"),
             ..Default::default()
         };
         RegisterClassExW(&wc);
@@ -167,8 +167,8 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         crate::editor::register_class();
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            w!("snip-rs.resident"),
-            w!("snip-rs"),
+            w!("gravesnip.resident"),
+            w!("gravesnip"),
             WS_OVERLAPPED,
             0,
             0,
@@ -519,10 +519,10 @@ fn on_overlay_done() {
         } => {
             let hwnd = with_app(|a| a.hwnd).unwrap();
             // Bug fix 2: clipboard first, before anything else runs.
-            // SNIP_RS_TEST_QUIET: hidden-desktop tests leave the user's
+            // GRAVESNIP_TEST_QUIET: hidden-desktop tests leave the user's
             // clipboard (shared by the window station), screenshots folder
             // and notifications alone.
-            let quiet = std::env::var_os("SNIP_RS_TEST_QUIET").is_some();
+            let quiet = std::env::var_os("GRAVESNIP_TEST_QUIET").is_some();
             // "Save to" from quick markup asks for a file instead.
             let copied = quiet
                 || matches!(post, Post::SaveTo | Post::Share)
@@ -571,7 +571,7 @@ fn on_overlay_done() {
             let api_corr = api.map(|c| (c.redirect, c.correlation));
             let h = hwnd.0 as isize;
             if post == Post::SaveTo
-                && (!quiet || std::env::var_os("SNIP_RS_TEST_SAVE_TO").is_some())
+                && (!quiet || std::env::var_os("GRAVESNIP_TEST_SAVE_TO").is_some())
             {
                 let (f, d, name) = (
                     frame.clone(),
@@ -580,7 +580,7 @@ fn on_overlay_done() {
                 );
                 std::thread::spawn(move || overlay::save::save_as(&f, &d, &name));
             }
-            let share_on = !quiet || std::env::var_os("SNIP_RS_TEST_SHARE").is_some();
+            let share_on = !quiet || std::env::var_os("GRAVESNIP_TEST_SHARE").is_some();
             // No share sheet: do not lose the snip, take the normal path.
             if post == Post::Share
                 && share_on
@@ -609,7 +609,7 @@ fn on_overlay_done() {
         } => {
             // Hidden-desktop tests stop here: recording would capture the
             // user's real screen.
-            if std::env::var_os("SNIP_RS_TEST_QUIET").is_some() {
+            if std::env::var_os("GRAVESNIP_TEST_QUIET").is_some() {
                 metrics::event(
                     "test_record_region",
                     &[

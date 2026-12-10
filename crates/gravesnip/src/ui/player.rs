@@ -12,8 +12,8 @@ use super::markup::{find, load};
 use super::player_media as media;
 use super::player_xaml as px;
 use crate::strings::{tr, S};
-use snip_core::play::{self, Handle, Quality, Trim};
-use snip_xaml as x;
+use gravesnip_core::play::{self, Handle, Quality, Trim};
+use gravesnip_xaml as x;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -270,7 +270,7 @@ fn create(hwnd: HWND, path: &Path, info: media::Info) -> windows::core::Result<(
         busy: false,
         toast_seq: 0,
         share_token: None,
-        script: std::env::var("SNIP_RS_EDITOR_SCRIPT").ok(),
+        script: std::env::var("GRAVESNIP_EDITOR_SCRIPT").ok(),
         last: None,
     };
     wire(&w);

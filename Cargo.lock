@@ -85,6 +85,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
 
 [[package]]
+name = "gravesnip"
+version = "1.0.0"
+dependencies = [
+ "embed-resource",
+ "gravesnip-core",
+ "gravesnip-xaml",
+ "rqrr",
+ "serde",
+ "serde_json",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-numerics",
+]
+
+[[package]]
+name = "gravesnip-core"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "gravesnip-xaml"
+version = "1.0.0"
+dependencies = [
+ "windows-bindgen",
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
+ "windows-reference",
+ "windows-time",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -238,43 +275,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "snip-core"
-version = "1.0.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "snip-rs"
-version = "1.0.0"
-dependencies = [
- "embed-resource",
- "rqrr",
- "serde",
- "serde_json",
- "snip-core",
- "snip-xaml",
- "windows",
- "windows-collections",
- "windows-core",
- "windows-numerics",
-]
-
-[[package]]
-name = "snip-xaml"
-version = "1.0.0"
-dependencies = [
- "windows-bindgen",
- "windows-collections",
- "windows-core",
- "windows-future",
- "windows-numerics",
- "windows-reference",
- "windows-time",
-]
 
 [[package]]
 name = "syn"

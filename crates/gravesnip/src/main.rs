@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! snip-rs: screen capture and recording for Windows.
+//! gravesnip: screen capture and recording for Windows.
 
 mod app;
 mod benchclip;

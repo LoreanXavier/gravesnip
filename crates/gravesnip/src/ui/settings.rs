@@ -6,9 +6,9 @@ use super::markup::{
     set_on, set_text, set_visible, NS,
 };
 use crate::strings::{tr, S};
-use snip_core::recording::{Codec, Quality, Resolution};
-use snip_core::settings::{Settings, Theme};
-use snip_xaml as x;
+use gravesnip_core::recording::{Codec, Quality, Resolution};
+use gravesnip_core::settings::{Settings, Theme};
+use gravesnip_xaml as x;
 
 // Sizes measured on the original (effective pixels).
 const PAGE_MARGIN: i32 = 56;
@@ -346,7 +346,7 @@ pub fn page_xaml(s: &Settings) -> String {
     o += &format!(
         r#"<StackPanel Margin="{SUB_INDENT},24,0,0" Spacing="0">
 <TextBlock Text="{}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,13"/>
-<TextBlock Text="snip-rs {}" FontSize="14" Margin="0,0,0,13"/>
+<TextBlock Text="gravesnip {}" FontSize="14" Margin="0,0,0,13"/>
 <TextBlock Text="{}" FontSize="14" Margin="0,0,0,12"/>
 <HyperlinkButton x:Name="SourceLink" Content="{}" Margin="0,0,0,13"/>
 <HyperlinkButton x:Name="LicenseLink" Content="{}" Margin="0,0,0,24"/>
@@ -363,7 +363,7 @@ pub fn page_xaml(s: &Settings) -> String {
     o
 }
 
-pub const REPO: &str = "https://github.com/LoreanXavier/snip-rs";
+pub const REPO: &str = "https://github.com/LoreanXavier/gravesnip";
 
 fn folder_text(p: &std::path::Path) -> String {
     p.display().to_string()
@@ -414,11 +414,11 @@ pub fn refresh(root: &x::FrameworkElement) {
     set_on(root, "AutoCopy", s.auto_copy_changes);
 }
 
-/// Test hook (parity captures): SNIP_RS_TEST_SCROLL=<px> scrolls the page
+/// Test hook (parity captures): GRAVESNIP_TEST_SCROLL=<px> scrolls the page
 /// to that offset once it is laid out.
 fn test_scroll(root: &x::FrameworkElement) {
     use windows_core::Interface;
-    let Some(y) = std::env::var("SNIP_RS_TEST_SCROLL")
+    let Some(y) = std::env::var("GRAVESNIP_TEST_SCROLL")
         .ok()
         .and_then(|v| v.parse::<f64>().ok())
     else {
@@ -545,7 +545,9 @@ pub fn build(
             .rgb()
             .unwrap_or((232, 17, 35));
         if let Some((r, g, b)) = crate::dialogs::pick_color(super::home::main_hwnd(), cur) {
-            up(|s| s.outline_color = snip_core::settings::Color(format!("#{r:02X}{g:02X}{b:02X}")));
+            up(|s| {
+                s.outline_color = gravesnip_core::settings::Color(format!("#{r:02X}{g:02X}{b:02X}"))
+            });
             super::home::refresh_settings();
         }
     });

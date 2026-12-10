@@ -1,8 +1,8 @@
-# Runs a test resident of snip-rs on the hidden desktop with a fixed frozen
+# Runs a test resident of gravesnip on the hidden desktop with a fixed frozen
 # frame, drives the overlay with posted mouse/key messages, and saves
 # PrintWindow captures plus the capture animation frames. Never touches the
 # visible desktop, the clipboard, the screenshots folder or notifications.
-# usage: hidden-snip.ps1 -Exe <snip-rs.exe> -Frame <png> -Out <dir>
+# usage: hidden-snip.ps1 -Exe <gravesnip.exe> -Frame <png> -Out <dir>
 #        [-Uri ms-screenclip:///?source=HotKey] [-Script "down,400,300;move,800,600;dump,1;up,800,600"]
 # -Tips keeps first-use teaching tips (off by default).
 # Steps: down/move/hover/up,x,y (client px) | vdown/vmove/vhover/vup,x,y (virtual px) | key,vk | keyup,vk | type,text (WM_CHAR) | msg,id (posts message id, wParam/lParam 0) | refind (new overlay window after a reopen) | dump,n (offscreen render
@@ -11,22 +11,22 @@ param([string]$Exe, [string]$Frame, [string]$Out, [string]$Uri = 'ms-screenclip:
       [string]$Script = 'grab,idle;down,400,300;move,600,450;move,800,600;grab,drag;up,800,600;wait,600', [switch]$Tips)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../harness/HiddenDesktop.ps1"
-$desk = 'snip-rs-test'
+$desk = 'gravesnip-test'
 New-Item -ItemType Directory -Force $Out | Out-Null
-$env:SNIP_RS_INSTANCE = 'hidden-test'
+$env:GRAVESNIP_INSTANCE = 'hidden-test'
 # Own data folder (settings, overlay prefs, metrics, temp files), so the
-# user's %LOCALAPPDATA%\snip-rs is never read or written. A caller may set it.
-if (-not $env:SNIP_RS_DATA_DIR) { $env:SNIP_RS_DATA_DIR = Join-Path $env:TEMP 'snip-rs-hidden\snip-rs' }
-New-Item -ItemType Directory -Force $env:SNIP_RS_DATA_DIR | Out-Null
-$env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
-$env:SNIP_RS_TEST_QUIET = '1'
+# user's %LOCALAPPDATA%\gravesnip is never read or written. A caller may set it.
+if (-not $env:GRAVESNIP_DATA_DIR) { $env:GRAVESNIP_DATA_DIR = Join-Path $env:TEMP 'gravesnip-hidden\gravesnip' }
+New-Item -ItemType Directory -Force $env:GRAVESNIP_DATA_DIR | Out-Null
+$env:GRAVESNIP_TEST_FRAME = (Resolve-Path $Frame).Path
+$env:GRAVESNIP_TEST_QUIET = '1'
 # First-use teaching tips cover part of the screen; -Tips keeps them.
-if ($Tips) { Remove-Item Env:SNIP_RS_NO_TIPS -ErrorAction SilentlyContinue } else { $env:SNIP_RS_NO_TIPS = '1' }
-$env:SNIP_RS_TEST_DUMP = (Resolve-Path $Out).Path
+if ($Tips) { Remove-Item Env:GRAVESNIP_NO_TIPS -ErrorAction SilentlyContinue } else { $env:GRAVESNIP_NO_TIPS = '1' }
+$env:GRAVESNIP_TEST_DUMP = (Resolve-Path $Out).Path
 [void][HD]::Open($desk)
 $p = [HD]::Start($desk, $Exe, $Uri, (Split-Path $Exe))
 "pid $p"
-function Get-Overlay { foreach ($l in [HD]::List($desk)) { $f = $l.Split("`t"); if ($f[1] -eq "$p" -and $f[2] -eq 'snip-rs.overlay') { return [IntPtr][long]$f[0] } }; return [IntPtr]::Zero }
+function Get-Overlay { foreach ($l in [HD]::List($desk)) { $f = $l.Split("`t"); if ($f[1] -eq "$p" -and $f[2] -eq 'gravesnip.overlay') { return [IntPtr][long]$f[0] } }; return [IntPtr]::Zero }
 $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; $h = Get-Overlay }
 if ($h -eq [IntPtr]::Zero) { 'overlay not found'; Stop-Process -Id $p -Force; exit 1 }
@@ -54,7 +54,7 @@ foreach ($s in $Script.Split(';')) {
     # After the overlay closed and opened again: wait for the new window.
     'refind' { $old = $h; $h = [IntPtr]::Zero; for ($i = 0; $i -lt 100 -and ($h -eq [IntPtr]::Zero -or $h -eq $old); $i++) { Start-Sleep -Milliseconds 50; $h = Get-Overlay }; "refind $old -> $h" }
     'wait'  { Start-Sleep -Milliseconds ([int]$a[1]) }
-    'grab'  { Start-Sleep -Milliseconds 150; [HD]::Capture($desk, 'snip-rs.overlay', 0, 0, (Join-Path (Resolve-Path $Out).Path "$($a[1]).png")) }
+    'grab'  { Start-Sleep -Milliseconds 150; [HD]::Capture($desk, 'gravesnip.overlay', 0, 0, (Join-Path (Resolve-Path $Out).Path "$($a[1]).png")) }
   }
 }
 "windows left:"; [HD]::List($desk) | Where-Object { $_ -match "`t$p`t" }

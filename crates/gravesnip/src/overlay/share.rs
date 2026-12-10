@@ -8,7 +8,7 @@
 //! until the next share (the sheet calls back into it while open).
 
 use crate::capture::Frame;
-use snip_core::geometry::Rect;
+use gravesnip_core::geometry::Rect;
 use std::cell::RefCell;
 use windows::core::{w, HSTRING};
 use windows::ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager};
@@ -67,7 +67,7 @@ pub fn share(frame: &Frame, rect: Rect, name: &str) -> windows::core::Result<()>
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc_),
             hInstance: inst.into(),
-            lpszClassName: w!("snip-rs.share"),
+            lpszClassName: w!("gravesnip.share"),
             ..Default::default()
         };
         RegisterClassW(&wc);
@@ -75,7 +75,7 @@ pub fn share(frame: &Frame, rect: Rect, name: &str) -> windows::core::Result<()>
         let cy = (rect.top + rect.bottom) / 2;
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST,
-            w!("snip-rs.share"),
+            w!("gravesnip.share"),
             w!("Share"),
             WS_POPUP,
             cx,
@@ -112,7 +112,7 @@ pub fn share(frame: &Frame, rect: Rect, name: &str) -> windows::core::Result<()>
         ANCHOR.with(|x| *x.borrow_mut() = Some(Anchor { hwnd, dtm, token }));
         // Test hook: the sheet is shell UI that may show on the interactive
         // desktop, so tests stop here and record the file instead.
-        if let Some(rec) = std::env::var_os("SNIP_RS_TEST_SHARE") {
+        if let Some(rec) = std::env::var_os("GRAVESNIP_TEST_SHARE") {
             let _ = std::fs::write(rec, path.to_string_lossy().as_bytes());
             return Ok(());
         }

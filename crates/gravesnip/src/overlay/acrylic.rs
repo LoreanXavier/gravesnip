@@ -5,7 +5,7 @@
 //! first shown.
 
 use crate::capture::Frame;
-use snip_core::geometry::Rect;
+use gravesnip_core::geometry::Rect;
 
 pub const DOWNSCALE: u32 = 4;
 /// Box blur radius in downscaled pixels; three passes approximate a

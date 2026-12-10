@@ -1,5 +1,5 @@
 //! Timing numbers for tests and `--diagnose`. Written as JSON lines to
-//! `%LOCALAPPDATA%\snip-rs\metrics.jsonl`. Only timings, never content.
+//! `%LOCALAPPDATA%\gravesnip\metrics.jsonl`. Only timings, never content.
 
 use std::io::Write;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};

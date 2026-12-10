@@ -1,9 +1,9 @@
 {
-  "title": "snip-rs",
+  "title": "gravesnip",
   "subtitle": "Measured against the installed Snipping Tool",
-  "ours": "snip-rs",
+  "ours": "gravesnip",
   "theirs": "Snipping Tool",
-  "footer": "Ryzen 7 7800X3D \u00b7 RTX 3090 \u00b7 2560x1440 @ 100% \u00b7 Windows 11 26200 \u00b7 Snipping Tool 11.2610.23.0 \u00b7 snip-rs 1.0.0 release",
+  "footer": "Ryzen 7 7800X3D \u00b7 RTX 3090 \u00b7 2560x1440 @ 100% \u00b7 Windows 11 26200 \u00b7 Snipping Tool 11.2610.23.0 \u00b7 gravesnip 1.0.0 release",
   "metrics": [
     {
       "id": "hotkey_to_overlay",
@@ -33,7 +33,7 @@
       "ours": 2.45,
       "theirs": 584.5,
       "better": "lower",
-      "source": "snip-rs.exe release; Get-AppxPackage Microsoft.ScreenSketch InstallLocation"
+      "source": "gravesnip.exe release; Get-AppxPackage Microsoft.ScreenSketch InstallLocation"
     }
   ]
 }

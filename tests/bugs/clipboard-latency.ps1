@@ -17,7 +17,7 @@ for ($r = 0; $r -lt $Runs; $r++) {
   # ms-screenclip default; the original is targeted by package family name.
   if ($Target -eq 'ours') {
     Start-ScreenClip
-    $t = [H]::WaitWindow('snip-rs.overlay', 0, $sw, 5000)
+    $t = [H]::WaitWindow('gravesnip.overlay', 0, $sw, 5000)
   } else {
     Start-ScreenClip 'Microsoft.ScreenSketch_8wekyb3d8bbwe'
     $t = -1

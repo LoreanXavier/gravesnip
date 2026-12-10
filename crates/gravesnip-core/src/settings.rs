@@ -1,4 +1,4 @@
-//! User settings, stored as JSON in `%LOCALAPPDATA%\snip-rs\settings.json`.
+//! User settings, stored as JSON in `%LOCALAPPDATA%\gravesnip\settings.json`.
 //!
 //! Every field has a default so old files keep loading after we add new
 //! fields. Unknown fields are ignored for the same reason.
@@ -12,8 +12,8 @@ pub const PORTABLE_MARKER: &str = "portable.txt";
 
 /// Root for everything the app writes (settings.json, temp, share,
 /// metrics, overlay prefs). In order: an explicit override (the
-/// `SNIP_RS_DATA_DIR` environment variable, for tests), `data\` next to
-/// the exe when a `portable.txt` is there, `%LOCALAPPDATA%\snip-rs`.
+/// `GRAVESNIP_DATA_DIR` environment variable, for tests), `data\` next to
+/// the exe when a `portable.txt` is there, `%LOCALAPPDATA%\gravesnip`.
 pub fn data_dir(
     env_override: Option<&Path>,
     exe_dir: Option<&Path>,
@@ -24,7 +24,7 @@ pub fn data_dir(
     }
     match exe_dir {
         Some(d) if d.join(PORTABLE_MARKER).is_file() => d.join("data"),
-        _ => local_app_data.join("snip-rs"),
+        _ => local_app_data.join("gravesnip"),
     }
 }
 
@@ -130,7 +130,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn default_path(local_app_data: &Path) -> PathBuf {
-        local_app_data.join("snip-rs").join("settings.json")
+        local_app_data.join("gravesnip").join("settings.json")
     }
 
     /// Loads settings. A missing or broken file gives defaults; a broken
@@ -172,7 +172,8 @@ mod tests {
     use super::*;
 
     fn tmpdir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("snip-core-test-{name}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("gravesnip-core-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -210,8 +211,8 @@ mod tests {
         let d = tmpdir("datadir");
         let (exe, local, over) = (d.join("app"), d.join("local"), d.join("override"));
         std::fs::create_dir_all(&exe).unwrap();
-        assert_eq!(data_dir(None, Some(&exe), &local), local.join("snip-rs"));
-        assert_eq!(data_dir(None, None, &local), local.join("snip-rs"));
+        assert_eq!(data_dir(None, Some(&exe), &local), local.join("gravesnip"));
+        assert_eq!(data_dir(None, None, &local), local.join("gravesnip"));
         assert_eq!(
             Settings::default_path(&local),
             data_dir(None, None, &local).join("settings.json")

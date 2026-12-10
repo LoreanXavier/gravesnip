@@ -1,4 +1,4 @@
-# Synthetic input and window helpers for the snip-rs test harness.
+# Synthetic input and window helpers for the gravesnip test harness.
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
 public static class H {

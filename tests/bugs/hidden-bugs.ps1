@@ -1,38 +1,38 @@
 # Bugs 1 and 2 measured on the hidden desktop, for when the visible one is
 # off-limits (repeat-activation.ps1 and clipboard-latency.ps1 drive it with
-# SendInput). Runs a test resident (SNIP_RS_INSTANCE=hidden-test) with a
+# SendInput). Runs a test resident (GRAVESNIP_INSTANCE=hidden-test) with a
 # fixed frozen frame; activations are new processes on the hidden desktop,
 # input is posted to the overlay window. The user's clipboard is never
-# touched (SNIP_RS_TEST_QUIET): the app logs a `test_clipboard_point` metric
+# touched (GRAVESNIP_TEST_QUIET): the app logs a `test_clipboard_point` metric
 # with its QPC time where it would set the clipboard, and this script
 # compares that with the QPC time it posted the mouse-up. The clipboard
-# write itself is measured by `snip-rs --bench-clipboard` in a private
+# write itself is measured by `gravesnip --bench-clipboard` in a private
 # window station; add the two for mouse-up -> pasteable image.
-# usage: hidden-bugs.ps1 -Exe <snip-rs.exe> -Frame <png> [-Runs 10] [-Count 100]
+# usage: hidden-bugs.ps1 -Exe <gravesnip.exe> -Frame <png> [-Runs 10] [-Count 100]
 param([string]$Exe, [string]$Frame, [int]$Runs = 10, [int]$Count = 100,
       [double]$OverlayBudgetMs = 150, [double]$ClipBudgetMs = 50)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../harness/HiddenDesktop.ps1"
-$desk = 'snip-rs-test'
+$desk = 'gravesnip-test'
 $Exe = (Resolve-Path $Exe).Path
-$env:SNIP_RS_INSTANCE = 'hidden-test'
+$env:GRAVESNIP_INSTANCE = 'hidden-test'
 # Own data folder (settings, overlay prefs, metrics, temp files), so the
-# user's %LOCALAPPDATA%\snip-rs is never read or written. A caller may set it.
-if (-not $env:SNIP_RS_DATA_DIR) { $env:SNIP_RS_DATA_DIR = Join-Path $env:TEMP 'snip-rs-hidden\snip-rs' }
-New-Item -ItemType Directory -Force $env:SNIP_RS_DATA_DIR | Out-Null
-$env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
-$env:SNIP_RS_TEST_QUIET = '1'
-$env:SNIP_RS_NO_TIPS = '1'
+# user's %LOCALAPPDATA%\gravesnip is never read or written. A caller may set it.
+if (-not $env:GRAVESNIP_DATA_DIR) { $env:GRAVESNIP_DATA_DIR = Join-Path $env:TEMP 'gravesnip-hidden\gravesnip' }
+New-Item -ItemType Directory -Force $env:GRAVESNIP_DATA_DIR | Out-Null
+$env:GRAVESNIP_TEST_FRAME = (Resolve-Path $Frame).Path
+$env:GRAVESNIP_TEST_QUIET = '1'
+$env:GRAVESNIP_NO_TIPS = '1'
 # The capture animation stays on: the clipboard must not wait for it.
-Remove-Item Env:SNIP_RS_NO_ANIM, Env:SNIP_RS_TEST_DUMP, Env:SNIP_RS_TEST_MONITORS -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $env:SNIP_RS_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
+Remove-Item Env:GRAVESNIP_NO_ANIM, Env:GRAVESNIP_TEST_DUMP, Env:GRAVESNIP_TEST_MONITORS -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $env:GRAVESNIP_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
 $uri = 'ms-screenclip:///?source=HotKey'
-$metrics = Join-Path $env:SNIP_RS_DATA_DIR 'metrics.jsonl'
+$metrics = Join-Path $env:GRAVESNIP_DATA_DIR 'metrics.jsonl'
 [void][HD]::Open($desk)
 
 function Now-Ms { [Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / [Diagnostics.Stopwatch]::Frequency }
-function Ours { @(Get-Process snip-rs -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe }) }
-function Overlays { @([HD]::List($desk) | Where-Object { $_.Split("`t")[2] -eq 'snip-rs.overlay' }) }
+function Ours { @(Get-Process gravesnip -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe }) }
+function Overlays { @([HD]::List($desk) | Where-Object { $_.Split("`t")[2] -eq 'gravesnip.overlay' }) }
 function First-Overlay { $o = @(Overlays); if ($o.Count) { [IntPtr][long]$o[0].Split("`t")[0] } else { [IntPtr]::Zero } }
 function Make-LParam($x, $y) { [IntPtr](([int]$y -shl 16) -bor ([int]$x -band 0xFFFF)) }
 # Shared read: the resident may be appending at the same moment.

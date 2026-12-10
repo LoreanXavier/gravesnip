@@ -9,8 +9,8 @@
 //! `SNIP_TEST_GIF=1` also exports `<out>.gif` (15 fps, 640 px wide).
 
 use super::engine::{Recording, Stats};
-use snip_core::geometry::Rect;
-use snip_core::recording::{Codec, RecordingSettings, Resolution};
+use gravesnip_core::geometry::Rect;
+use gravesnip_core::recording::{Codec, RecordingSettings, Resolution};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::core::w;
@@ -262,15 +262,15 @@ pub fn run(args: &[String]) -> i32 {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
-            lpszClassName: w!("snip-rs.testpattern"),
+            lpszClassName: w!("gravesnip.testpattern"),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             ..Default::default()
         };
         RegisterClassExW(&wc);
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-            w!("snip-rs.testpattern"),
-            w!("snip-rs test pattern"),
+            w!("gravesnip.testpattern"),
+            w!("gravesnip test pattern"),
             WS_POPUP,
             x,
             y,

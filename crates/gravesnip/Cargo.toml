@@ -1,17 +1,17 @@
 [package]
-name = "snip-rs"
+name = "gravesnip"
 description = "Screen capture and recording for Windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "snip-rs"
+name = "gravesnip"
 path = "src/main.rs"
 
 [dependencies]
-snip-core = { path = "../snip-core" }
-snip-xaml = { path = "../snip-xaml" }
+gravesnip-core = { path = "../gravesnip-core" }
+gravesnip-xaml = { path = "../gravesnip-xaml" }
 serde.workspace = true
 serde_json.workspace = true
 windows-core = "0.101"

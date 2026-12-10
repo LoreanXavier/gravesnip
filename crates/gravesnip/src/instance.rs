@@ -34,10 +34,10 @@ fn session_id() -> u32 {
     s
 }
 
-/// Test hook: `SNIP_RS_INSTANCE=<name>` runs a separate resident (for
+/// Test hook: `GRAVESNIP_INSTANCE=<name>` runs a separate resident (for
 /// tests on a hidden desktop next to a real one).
 fn test_suffix() -> String {
-    std::env::var("SNIP_RS_INSTANCE")
+    std::env::var("GRAVESNIP_INSTANCE")
         .map(|s| format!(".{s}"))
         .unwrap_or_default()
 }
@@ -45,12 +45,12 @@ fn test_suffix() -> String {
 pub fn mutex_name() -> HSTRING {
     // Local\ is already per session; the version suffix lets a future
     // incompatible protocol run side by side during an update.
-    HSTRING::from(format!("Local\\snip-rs.resident.v1{}", test_suffix()))
+    HSTRING::from(format!("Local\\gravesnip.resident.v1{}", test_suffix()))
 }
 
 pub fn pipe_name() -> HSTRING {
     HSTRING::from(format!(
-        "\\\\.\\pipe\\snip-rs.v1.{}{}",
+        "\\\\.\\pipe\\gravesnip.v1.{}{}",
         session_id(),
         test_suffix()
     ))
@@ -121,7 +121,7 @@ pub fn forward(msg: &Forwarded) -> windows::core::Result<()> {
 /// thread for every complete message.
 pub fn serve(on_message: impl Fn(Forwarded) + Send + 'static) {
     std::thread::Builder::new()
-        .name("snip-rs pipe".into())
+        .name("gravesnip pipe".into())
         .spawn(move || {
             let name = pipe_name();
             loop {

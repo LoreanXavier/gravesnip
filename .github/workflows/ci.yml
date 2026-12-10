@@ -23,8 +23,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # crates/snip-xaml/build.rs reads the WinUI 2.8 metadata from
-      # SNIP_RS_MUX_WINMD. The runner has no Microsoft.UI.Xaml.2.8 framework
+      # crates/gravesnip-xaml/build.rs reads the WinUI 2.8 metadata from
+      # GRAVESNIP_MUX_WINMD. The runner has no Microsoft.UI.Xaml.2.8 framework
       # package, so take the winmd from the NuGet package (MIT licensed).
       - name: WinUI 2.8 metadata
         shell: pwsh
@@ -43,9 +43,9 @@ jobs:
           }
           if (-not $winmd) { throw 'Microsoft.UI.Xaml.winmd not in the package' }
           Write-Host "Microsoft.UI.Xaml $ver -> $winmd"
-          "SNIP_RS_MUX_WINMD=$winmd" >> $env:GITHUB_ENV
+          "GRAVESNIP_MUX_WINMD=$winmd" >> $env:GITHUB_ENV
 
-      # crates/snip-rs/build.rs looks for makepri.exe in the Windows SDK.
+      # crates/gravesnip/build.rs looks for makepri.exe in the Windows SDK.
       - name: Check makepri
         shell: pwsh
         run: |
@@ -63,4 +63,4 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build release
-        run: cargo build --release -p snip-rs --locked
+        run: cargo build --release -p gravesnip --locked

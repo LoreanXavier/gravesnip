@@ -22,7 +22,7 @@ pub mod player_media;
 mod player_xaml;
 pub mod settings;
 
-use snip_xaml as x;
+use gravesnip_xaml as x;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, AtomicU8, Ordering};
 use std::sync::mpsc;
@@ -124,7 +124,7 @@ fn thread_main(rx: mpsc::Receiver<Job>, ready: mpsc::Sender<()>) {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(msg_proc),
             hInstance: hinst.into(),
-            lpszClassName: w!("snip-rs.ui.msg"),
+            lpszClassName: w!("gravesnip.ui.msg"),
             ..Default::default()
         };
         RegisterClassExW(&wc);
@@ -134,13 +134,13 @@ fn thread_main(rx: mpsc::Receiver<Job>, ready: mpsc::Sender<()>) {
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hIcon: LoadIconW(Some(hinst.into()), PCWSTR(1 as _)).unwrap_or_default(),
-            lpszClassName: w!("snip-rs.window"),
+            lpszClassName: w!("gravesnip.window"),
             ..Default::default()
         };
         RegisterClassExW(&wc);
         let h = CreateWindowExW(
             Default::default(),
-            w!("snip-rs.ui.msg"),
+            w!("gravesnip.ui.msg"),
             w!(""),
             Default::default(),
             0,
@@ -262,7 +262,7 @@ fn add_winui_dependency() -> windows_core::Result<()> {
 }
 
 fn init_xaml() -> windows_core::Result<Core> {
-    if std::env::var_os("SNIP_RS_NO_XAML").is_some() {
+    if std::env::var_os("GRAVESNIP_NO_XAML").is_some() {
         return Err(windows_core::Error::from_hresult(HRESULT(
             0x80070490u32 as i32,
         )));
@@ -304,9 +304,9 @@ pub fn set_theme(e: &x::FrameworkElement, dark: bool) {
 
 pub fn is_dark() -> bool {
     match crate::app::settings().theme {
-        snip_core::settings::Theme::Dark => true,
-        snip_core::settings::Theme::Light => false,
-        snip_core::settings::Theme::System => crate::theme::is_dark(),
+        gravesnip_core::settings::Theme::Dark => true,
+        gravesnip_core::settings::Theme::Light => false,
+        gravesnip_core::settings::Theme::System => crate::theme::is_dark(),
     }
 }
 
@@ -324,7 +324,7 @@ pub fn create_window(
         let s = |v: i32| v * dpi / 96;
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP,
-            w!("snip-rs.window"),
+            w!("gravesnip.window"),
             &HSTRING::from(title),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,

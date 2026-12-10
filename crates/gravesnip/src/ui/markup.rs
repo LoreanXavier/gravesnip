@@ -2,7 +2,7 @@
 //! elements and wiring their events. Event handlers must be Send + Sync, so
 //! they capture plain data and look UI objects up again when they run.
 
-use snip_xaml as x;
+use gravesnip_xaml as x;
 use windows_core::Interface;
 
 pub const NS: &str = r#"xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:muxc="using:Microsoft.UI.Xaml.Controls""#;

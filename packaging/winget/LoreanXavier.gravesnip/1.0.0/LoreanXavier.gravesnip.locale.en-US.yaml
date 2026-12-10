@@ -1,21 +1,21 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
-PackageIdentifier: LoreanXavier.snip-rs
+PackageIdentifier: LoreanXavier.gravesnip
 PackageVersion: 1.0.0
 PackageLocale: en-US
 Publisher: LoreanXavier
 PublisherUrl: https://github.com/LoreanXavier
-PublisherSupportUrl: https://github.com/LoreanXavier/snip-rs/issues
-PackageName: snip-rs
-PackageUrl: https://github.com/LoreanXavier/snip-rs
+PublisherSupportUrl: https://github.com/LoreanXavier/gravesnip/issues
+PackageName: gravesnip
+PackageUrl: https://github.com/LoreanXavier/gravesnip
 License: MIT
-LicenseUrl: https://github.com/LoreanXavier/snip-rs/blob/main/LICENSE
+LicenseUrl: https://github.com/LoreanXavier/gravesnip/blob/main/LICENSE
 Copyright: Copyright (c) 2026 LoreanXavier
 ShortDescription: Screen capture and screen recording for Windows 11, written in Rust.
 Description: |-
-  snip-rs is a screen capture and screen recording tool for Windows 11, written from scratch in Rust.
+  gravesnip is a screen capture and screen recording tool for Windows 11, written from scratch in Rust.
   It registers as a handler for the ms-screenclip protocol, so Win+Shift+S and Print Screen open it
   once you pick it in Settings > Apps > Default apps. Not affiliated with Microsoft.
-Moniker: snip-rs
+Moniker: gravesnip
 Tags:
 - screenshot
 - screen-capture
@@ -25,10 +25,10 @@ Tags:
 # Icons is only accepted from verified publishers on winget-pkgs
 # ("Field usage requires verified publishers"). Uncomment once verified.
 # Icons:
-# - IconUrl: https://raw.githubusercontent.com/LoreanXavier/snip-rs/main/docs/media/icon-256.png
+# - IconUrl: https://raw.githubusercontent.com/LoreanXavier/gravesnip/main/docs/media/icon-256.png
 #   IconFileType: png
 #   IconResolution: 256x256
 #   IconTheme: default
-ReleaseNotesUrl: https://github.com/LoreanXavier/snip-rs/releases/tag/v1.0.0
+ReleaseNotesUrl: https://github.com/LoreanXavier/gravesnip/releases/tag/v1.0.0
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0

@@ -4,7 +4,7 @@
 
 use super::markup::{esc, find, glyph, load, on_click, set_visible, NS};
 use crate::strings::{tr, S};
-use snip_xaml as x;
+use gravesnip_xaml as x;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::HWND;
@@ -474,7 +474,7 @@ pub fn open() {
     if ensure_window() {
         show_home();
         // Test hook (parity captures): start in the record half of the switch.
-        if std::env::var("SNIP_RS_TEST_HOME").as_deref() == Ok("record") {
+        if std::env::var("GRAVESNIP_TEST_HOME").as_deref() == Ok("record") {
             set_kind(true);
         }
         super::show(main_hwnd());

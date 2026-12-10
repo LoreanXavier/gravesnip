@@ -1,4 +1,4 @@
-//! `snip-rs --diagnose`: handler status, versions and recent timings, so a
+//! `gravesnip --diagnose`: handler status, versions and recent timings, so a
 //! bug report has what we need. Prints to a console if there is one,
 //! otherwise to diagnose.txt next to the settings.
 
@@ -12,7 +12,7 @@ pub fn run() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     let mut s = String::new();
-    let _ = writeln!(s, "snip-rs {}", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(s, "gravesnip {}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(
         s,
         "exe: {}",
@@ -31,7 +31,7 @@ pub fn run() {
     }
     let _ = writeln!(
         s,
-        "default handler is snip-rs: {}",
+        "default handler is gravesnip: {}",
         registration::is_default_handler()
     );
     let _ = writeln!(s, "start at login: {}", registration::starts_at_login());

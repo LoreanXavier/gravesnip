@@ -14,7 +14,7 @@ pub enum Lang {
 pub fn lang() -> Lang {
     static L: OnceLock<Lang> = OnceLock::new();
     *L.get_or_init(|| {
-        if let Ok(v) = std::env::var("SNIP_RS_LANG") {
+        if let Ok(v) = std::env::var("GRAVESNIP_LANG") {
             return if v.starts_with("tr") {
                 Lang::Tr
             } else {
@@ -45,7 +45,7 @@ macro_rules! strings {
 }
 
 strings! {
-    AppName => "snip-rs", "snip-rs";
+    AppName => "gravesnip", "gravesnip";
     On => "On", "Açık";
     Off => "Off", "Kapalı";
     Back => "Back", "Geri";
@@ -84,7 +84,7 @@ strings! {
     MicDefault => "Include microphone input by default when a screen recording starts", "Ekran kaydı başladığında mikrofon girişini varsayılan olarak dahil et";
     SysAudioDefault => "Include system audio by default when a screen recording starts", "Ekran kaydı başladığında sistem sesini varsayılan olarak dahil et";
     SecShortcuts => "Shortcuts", "Kısayollar";
-    PrintScreen => "Use the Print screen key to open snip-rs", "snip-rs'i açmak için Print Screen tuşunu kullan";
+    PrintScreen => "Use the Print screen key to open gravesnip", "gravesnip'i açmak için Print Screen tuşunu kullan";
     ChangeInWindows => "Change in Windows settings", "Windows ayarlarında değiştir";
     SecAppearance => "Appearance", "Görünüm";
     AppTheme => "App theme", "Uygulama teması";
@@ -117,11 +117,11 @@ strings! {
     // Our additions: app behaviour
     SecStartup => "Startup and updates", "Başlangıç ve güncellemeler";
     StartAtLogin => "Start when I sign in", "Oturum açtığımda başlat";
-    StartAtLoginSub => "Keeps the shortcut fast by having snip-rs ready in the background", "snip-rs arka planda hazır beklediği için kısayol hızlı açılır";
+    StartAtLoginSub => "Keeps the shortcut fast by having gravesnip ready in the background", "gravesnip arka planda hazır beklediği için kısayol hızlı açılır";
     CheckUpdates => "Check for updates", "Güncellemeleri denetle";
     CheckUpdatesSub => "Once a day, asks GitHub for a newer release. Nothing else is sent.", "Günde bir kez GitHub'dan yeni sürüm olup olmadığını sorar. Başka hiçbir şey gönderilmez.";
-    DefaultHandler => "Open snip-rs with Windows + Shift + S", "Windows + Shift + S ile snip-rs'i aç";
-    DefaultHandlerYes => "snip-rs is the screen snipping app", "Ekran alıntısı uygulaması snip-rs";
+    DefaultHandler => "Open gravesnip with Windows + Shift + S", "Windows + Shift + S ile gravesnip'i aç";
+    DefaultHandlerYes => "gravesnip is the screen snipping app", "Ekran alıntısı uygulaması gravesnip";
     DefaultHandlerNo => "Another app handles screen snipping", "Ekran alıntısını başka bir uygulama açıyor";
     SetDefault => "Set as default", "Varsayılan yap";
 
@@ -147,9 +147,9 @@ strings! {
     OpenFile => "Open file", "Dosya aç";
 
     // First run (ours)
-    FirstRunTitle => "Open snip-rs with Windows + Shift + S", "Windows + Shift + S ile snip-rs'i açın";
-    FirstRunBody => "Windows decides which app opens when you press Windows + Shift + S or Print Screen. Only you can change that choice; snip-rs can't change it for you.", "Windows + Shift + S veya Print Screen tuşuna bastığınızda hangi uygulamanın açılacağına Windows karar verir. Bu seçimi yalnızca siz değiştirebilirsiniz; snip-rs bunu sizin yerinize yapamaz.";
-    FirstRunSteps => "On the next page, select MS-SCREENCLIP and choose snip-rs. You can switch back to Snipping Tool the same way at any time.", "Sonraki sayfada MS-SCREENCLIP öğesini seçin ve snip-rs'i seçin. Aynı yoldan istediğiniz zaman Ekran Alıntısı Aracı'na geri dönebilirsiniz.";
+    FirstRunTitle => "Open gravesnip with Windows + Shift + S", "Windows + Shift + S ile gravesnip'i açın";
+    FirstRunBody => "Windows decides which app opens when you press Windows + Shift + S or Print Screen. Only you can change that choice; gravesnip can't change it for you.", "Windows + Shift + S veya Print Screen tuşuna bastığınızda hangi uygulamanın açılacağına Windows karar verir. Bu seçimi yalnızca siz değiştirebilirsiniz; gravesnip bunu sizin yerinize yapamaz.";
+    FirstRunSteps => "On the next page, select MS-SCREENCLIP and choose gravesnip. You can switch back to Snipping Tool the same way at any time.", "Sonraki sayfada MS-SCREENCLIP öğesini seçin ve gravesnip'i seçin. Aynı yoldan istediğiniz zaman Ekran Alıntısı Aracı'na geri dönebilirsiniz.";
     FirstRunOpen => "Open Settings", "Ayarları aç";
     FirstRunLater => "Not now", "Şimdi değil";
 
@@ -433,11 +433,11 @@ strings! {
     OvRecCancelTip => "Cancel recording (Esc)", "Kaydı iptal et (Esc)";
 
     // --- packaging (installer, updates) ---
-    UpdateTitle => "snip-rs {v} is available", "snip-rs {v} kullanıma sunuldu";
+    UpdateTitle => "gravesnip {v} is available", "gravesnip {v} kullanıma sunuldu";
     UpdateBody => "Select here to open the release page.", "Sürüm sayfasını açmak için burayı seçin.";
-    InstallFailed => "snip-rs couldn't be installed.", "snip-rs yüklenemedi.";
-    UninstallFailed => "snip-rs couldn't be removed completely.", "snip-rs tamamen kaldırılamadı.";
-    UninstallDone => "snip-rs was removed. Win+Shift+S and Print Screen go back to the app Windows picks next, usually Snipping Tool. If Windows asks which app to use, choose Snipping Tool.", "snip-rs kaldırıldı. Win+Shift+S ve Print Screen, Windows'un seçtiği sonraki uygulamaya, genellikle Ekran Alıntısı Aracı'na geri döner. Windows hangi uygulamanın kullanılacağını sorarsa Ekran Alıntısı Aracı'nı seçin.";
-    XamlFailed => "snip-rs can't open this window: the Microsoft.UI.Xaml 2.8 framework package is missing or failed to load. Win+Shift+S still works.\n\nOpen the instructions?", "snip-rs bu pencereyi açamıyor: Microsoft.UI.Xaml 2.8 çerçeve paketi eksik ya da yüklenemedi. Win+Shift+S yine de çalışır.\n\nYönergeler açılsın mı?";
-    WinUiMissing => "snip-rs is installed, but the Microsoft.UI.Xaml 2.8 framework package was not found. Win+Shift+S works without it; the main window, editor and settings do not.\n\nOpen the instructions?", "snip-rs yüklendi, ancak Microsoft.UI.Xaml 2.8 çerçeve paketi bulunamadı. Win+Shift+S bu paket olmadan da çalışır; ana pencere, düzenleyici ve ayarlar çalışmaz.\n\nYönergeler açılsın mı?";
+    InstallFailed => "gravesnip couldn't be installed.", "gravesnip yüklenemedi.";
+    UninstallFailed => "gravesnip couldn't be removed completely.", "gravesnip tamamen kaldırılamadı.";
+    UninstallDone => "gravesnip was removed. Win+Shift+S and Print Screen go back to the app Windows picks next, usually Snipping Tool. If Windows asks which app to use, choose Snipping Tool.", "gravesnip kaldırıldı. Win+Shift+S ve Print Screen, Windows'un seçtiği sonraki uygulamaya, genellikle Ekran Alıntısı Aracı'na geri döner. Windows hangi uygulamanın kullanılacağını sorarsa Ekran Alıntısı Aracı'nı seçin.";
+    XamlFailed => "gravesnip can't open this window: the Microsoft.UI.Xaml 2.8 framework package is missing or failed to load. Win+Shift+S still works.\n\nOpen the instructions?", "gravesnip bu pencereyi açamıyor: Microsoft.UI.Xaml 2.8 çerçeve paketi eksik ya da yüklenemedi. Win+Shift+S yine de çalışır.\n\nYönergeler açılsın mı?";
+    WinUiMissing => "gravesnip is installed, but the Microsoft.UI.Xaml 2.8 framework package was not found. Win+Shift+S works without it; the main window, editor and settings do not.\n\nOpen the instructions?", "gravesnip yüklendi, ancak Microsoft.UI.Xaml 2.8 çerçeve paketi bulunamadı. Win+Shift+S bu paket olmadan da çalışır; ana pencere, düzenleyici ve ayarlar çalışmaz.\n\nYönergeler açılsın mı?";
 }

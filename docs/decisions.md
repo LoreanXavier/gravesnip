@@ -15,14 +15,14 @@ One line per decision, newest at the bottom.
 
 ## 2026-12-10: app name, tr-TR strings, XAML thread
 
-- **Display name.** The app calls itself "snip-rs" in its title bar, settings and toasts. It never calls itself "Snipping Tool", because it is not Microsoft's app.
+- **Display name.** The app calls itself "gravesnip" in its title bar, settings and toasts. It never calls itself "Snipping Tool", because it is not Microsoft's app.
 - **tr-TR wording.** The reference machine has no tr-TR resource pack for Snipping Tool: the resource index holds en-US and en-GB only, and `Get-AppxPackage -PackageTypeFilter Resource` lists only the scale pack. We could not copy the original's Turkish wording, so we translated by hand using Microsoft's usual Turkish terms ("Ekran alıntısı", "pano", "Açık/Kapalı"). This is our own wording, not a verified match. Recheck on a Turkish Windows install.
 - **XAML on its own thread, started lazily.**
   - System XAML and WinUI 2.8 run on a dedicated STA thread ("snip-ui"). That thread starts the first time a window is needed, or from `ui::prewarm`.
-  - The capture path (resident thread, overlay, clipboard, auto-save, toast) never touches it. If the WinUI 2.8 framework package is missing or XAML fails to start, Win+Shift+S still works, and only the main and settings windows are unavailable. `SNIP_RS_NO_XAML=1` forces that failure, for testing.
+  - The capture path (resident thread, overlay, clipboard, auto-save, toast) never touches it. If the WinUI 2.8 framework package is missing or XAML fails to start, Win+Shift+S still works, and only the main and settings windows are unavailable. `GRAVESNIP_NO_XAML=1` forces that failure, for testing.
   - Measured: 36 ms from thread start to XAML ready (debug build, warm).
 - **WinUI 2.8 dependency lifetime.** We create the dependency with process lifetime, because it is the least invasive option. If a future Snipping Tool stops depending on WinUI 2.8 and Windows removes the framework, XAML init fails and the fallback above applies. A file-lifetime dependency would pin the framework, but it registers state that our uninstaller would also have to clean up. Revisit if this happens.
-- **Bindings.** `snip-xaml` generates bindings at build time from the installed framework's (MIT licensed) Microsoft.UI.Xaml.winmd, or from the NuGet package on CI. It uses a curated list of types: 3 MB of source, about 10 s to build. The winmd is never committed. The two XAML native interop interfaces are not in windows 0.101, so we declare them ourselves.
+- **Bindings.** `gravesnip-xaml` generates bindings at build time from the installed framework's (MIT licensed) Microsoft.UI.Xaml.winmd, or from the NuGet package on CI. It uses a curated list of types: 3 MB of source, about 10 s to build. The winmd is never committed. The two XAML native interop interfaces are not in windows 0.101, so we declare them ourselves.
 - **Glyphs.** Every icon comes from Segoe Fluent Icons, loaded at runtime. Where the original uses its private icon font, we pick the nearest Segoe Fluent glyph. These choices are listed in docs/parity.md.
 - **Our settings.** The settings page has three additions to the original's groups, each marked as ours in docs/feature-matrix.md:
   - a "Recording quality" expander under Screen recording;

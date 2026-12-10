@@ -1,5 +1,5 @@
 //! Per-user installer built into the exe. No admin rights: files go to
-//! `%LOCALAPPDATA%\Programs\snip-rs`, everything else under HKCU.
+//! `%LOCALAPPDATA%\Programs\gravesnip`, everything else under HKCU.
 //!
 //! - `--install [--quiet]` copies the exe, writes the resources it carries
 //!   (resources.pri, app.png), registers the handler, adds a Start menu
@@ -10,14 +10,14 @@
 //! - An exe whose name ends in `-setup` (the release download) installs
 //!   itself when started without arguments.
 //!
-//! Tests: `SNIP_RS_INSTALL_ROOT=<dir>` stands in for `%LOCALAPPDATA%` and
-//! the Start menu, and `SNIP_RS_REG_ROOT=<subkey of HKCU>` takes the place
-//! of HKCU (default `Software\snip-rs-test` whenever the install root is
+//! Tests: `GRAVESNIP_INSTALL_ROOT=<dir>` stands in for `%LOCALAPPDATA%` and
+//! the Start menu, and `GRAVESNIP_REG_ROOT=<subkey of HKCU>` takes the place
+//! of HKCU (default `Software\gravesnip-test` whenever the install root is
 //! overridden), so nothing touches the real profile.
 
 use crate::registration::{self, APP_NAME};
 use crate::strings::{tr, S};
-use snip_core::settings::{Settings, PORTABLE_MARKER};
+use gravesnip_core::settings::{Settings, PORTABLE_MARKER};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use windows::core::{Interface, HSTRING};
@@ -26,8 +26,9 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub const EXE_NAME: &str = "snip-rs.exe";
-pub const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\snip-rs";
+pub const EXE_NAME: &str = "gravesnip.exe";
+pub const UNINSTALL_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\gravesnip";
 const PUBLISHER: &str = "LoreanXavier";
 const WINUI_FAMILY: &str = "Microsoft.UI.Xaml.2.8_8wekyb3d8bbwe";
 
@@ -37,11 +38,11 @@ const PRI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/resources.pri"));
 const ICON_PNG: &[u8] = include_bytes!("../res/app-256.png");
 
 /// Where an installation lives. Built from the environment in `main`, or
-/// by hand in tests. `SNIP_RS_DATA_DIR` replaces `data_dir`, as in the app.
+/// by hand in tests. `GRAVESNIP_DATA_DIR` replaces `data_dir`, as in the app.
 pub struct Layout {
     pub install_dir: PathBuf,
     pub start_menu_dir: PathBuf,
-    /// Settings and temp files (`%LOCALAPPDATA%\snip-rs`).
+    /// Settings and temp files (`%LOCALAPPDATA%\gravesnip`).
     pub data_dir: PathBuf,
     pub root: HKEY,
     owns_root: bool,
@@ -91,18 +92,18 @@ impl Layout {
     pub fn from_env() -> windows::core::Result<Layout> {
         let mut l = Self::from_env_roots()?;
         // Same override the app uses, so --purge removes what tests wrote.
-        if let Some(d) = std::env::var_os("SNIP_RS_DATA_DIR") {
+        if let Some(d) = std::env::var_os("GRAVESNIP_DATA_DIR") {
             l.data_dir = PathBuf::from(d);
         }
         Ok(l)
     }
 
     fn from_env_roots() -> windows::core::Result<Layout> {
-        match std::env::var_os("SNIP_RS_INSTALL_ROOT") {
+        match std::env::var_os("GRAVESNIP_INSTALL_ROOT") {
             Some(r) => {
                 let r = PathBuf::from(r);
-                let key = std::env::var("SNIP_RS_REG_ROOT")
-                    .unwrap_or_else(|_| "Software\\snip-rs-test".into());
+                let key = std::env::var("GRAVESNIP_REG_ROOT")
+                    .unwrap_or_else(|_| "Software\\gravesnip-test".into());
                 let root = open_test_root(&key)?;
                 Ok(Layout::new(
                     &r,
@@ -150,7 +151,7 @@ impl Layout {
     }
 }
 
-/// The release download is named `snip-rs-<ver>-x64-setup.exe`.
+/// The release download is named `gravesnip-<ver>-x64-setup.exe`.
 pub fn is_setup_name(exe: &Path) -> bool {
     exe.file_stem()
         .map(|s| s.to_string_lossy().to_ascii_lowercase())
@@ -289,12 +290,12 @@ pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, Str
     }
     registration::delete_tree(l.root, UNINSTALL_KEY);
     let _ = std::fs::remove_file(l.shortcut());
-    // Only a folder named snip-rs, whatever SNIP_RS_DATA_DIR says, so a
+    // Only a folder named gravesnip, whatever GRAVESNIP_DATA_DIR says, so a
     // stray override (say, %TEMP%) is never wiped.
     if purge && l.data_dir.file_name().is_some_and(|n| n == APP_NAME) {
         let _ = std::fs::remove_dir_all(&l.data_dir);
     } else if purge {
-        l.log("--purge skipped: the data folder is not named snip-rs");
+        l.log("--purge skipped: the data folder is not named gravesnip");
     } else {
         l.log("uninstalled; settings kept");
     }
@@ -385,10 +386,10 @@ pub fn unless_xaml_failed(open: fn()) {
 
 /// Stops a running resident so its exe can be replaced or deleted.
 fn stop_resident() {
-    // A test install (SNIP_RS_INSTALL_ROOT) without its own instance name
+    // A test install (GRAVESNIP_INSTALL_ROOT) without its own instance name
     // would otherwise quit the user's real copy.
-    if std::env::var_os("SNIP_RS_INSTALL_ROOT").is_some()
-        && std::env::var_os("SNIP_RS_INSTANCE").is_none()
+    if std::env::var_os("GRAVESNIP_INSTALL_ROOT").is_some()
+        && std::env::var_os("GRAVESNIP_INSTANCE").is_none()
     {
         return;
     }
@@ -443,7 +444,7 @@ pub fn from_args(args: &[String]) -> Option<i32> {
             return Some(1);
         }
     };
-    let test_root = std::env::var_os("SNIP_RS_INSTALL_ROOT").is_some();
+    let test_root = std::env::var_os("GRAVESNIP_INSTALL_ROOT").is_some();
     stop_resident();
     if do_uninstall {
         return Some(match uninstall(&layout, has("--purge"), &exe) {
@@ -501,13 +502,15 @@ mod tests {
 
     impl TestRoot {
         fn new(name: &str) -> TestRoot {
-            let dir = std::env::temp_dir()
-                .join(format!("snip-rs-install-ut-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "gravesnip-install-ut-{name}-{}",
+                std::process::id()
+            ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             TestRoot {
                 dir,
-                key: format!("Software\\snip-rs-test\\ut-{name}-{}", std::process::id()),
+                key: format!("Software\\gravesnip-test\\ut-{name}-{}", std::process::id()),
             }
         }
         fn layout(&self) -> Layout {
@@ -532,7 +535,7 @@ mod tests {
     }
 
     fn fake_exe(t: &TestRoot) -> PathBuf {
-        let p = t.dir.join("download").join("snip-rs-9.9.9-x64-setup.exe");
+        let p = t.dir.join("download").join("gravesnip-9.9.9-x64-setup.exe");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, b"MZ not really an exe").unwrap();
         p
@@ -541,13 +544,13 @@ mod tests {
     #[test]
     fn setup_name() {
         assert!(is_setup_name(Path::new(
-            r"C:\d\snip-rs-1.0.0-x64-setup.exe"
+            r"C:\d\gravesnip-1.0.0-x64-setup.exe"
         )));
         assert!(is_setup_name(Path::new(
-            r"C:\d\SNIP-RS-1.0.0-X64-SETUP.EXE"
+            r"C:\d\GRAVESNIP-1.0.0-X64-SETUP.EXE"
         )));
-        assert!(!is_setup_name(Path::new(r"C:\d\snip-rs.exe")));
-        assert!(!is_setup_name(Path::new(r"C:\d\setup-snip-rs.exe")));
+        assert!(!is_setup_name(Path::new(r"C:\d\gravesnip.exe")));
+        assert!(!is_setup_name(Path::new(r"C:\d\setup-gravesnip.exe")));
     }
 
     #[test]
@@ -570,7 +573,7 @@ mod tests {
         assert_eq!(
             registration::read_str(
                 l.root,
-                "Software\\Classes\\snip-rs.screenclip\\shell\\open\\command",
+                "Software\\Classes\\gravesnip.screenclip\\shell\\open\\command",
                 None
             ),
             Some(format!("\"{exe}\" \"%1\""))
@@ -603,7 +606,7 @@ mod tests {
         assert!(l.settings_path().is_file(), "settings must survive");
         for (path, name) in [
             (
-                "Software\\Classes\\snip-rs.screenclip\\shell\\open\\command",
+                "Software\\Classes\\gravesnip.screenclip\\shell\\open\\command",
                 None,
             ),
             (UNINSTALL_KEY, Some("DisplayName")),

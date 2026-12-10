@@ -7,12 +7,12 @@
 //! what is shown.
 
 use crate::capture::Frame;
-use snip_core::edit::doc::{Align, Doc, Item, TextBox};
-use snip_core::edit::ink::{Stroke, Tip};
-pub use snip_core::edit::ruler::Ruler;
-use snip_core::edit::shape::{self, Frame as BoxFrame, Kind, Shape};
-use snip_core::edit::view::View;
-use snip_core::edit::{Pt, RectF, Rgba};
+use gravesnip_core::edit::doc::{Align, Doc, Item, TextBox};
+use gravesnip_core::edit::ink::{Stroke, Tip};
+pub use gravesnip_core::edit::ruler::Ruler;
+use gravesnip_core::edit::shape::{self, Frame as BoxFrame, Kind, Shape};
+use gravesnip_core::edit::view::View;
+use gravesnip_core::edit::{Pt, RectF, Rgba};
 use std::cell::RefCell;
 use std::rc::Rc;
 use windows::core::{w, Interface, HSTRING, PCWSTR};
@@ -1066,8 +1066,8 @@ pub fn text_layout(dw: &IDWriteFactory, t: &TextBox) -> Result<IDWriteTextLayout
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snip_core::edit::doc::TextStyle;
-    use snip_core::edit::shape::Frame as BF;
+    use gravesnip_core::edit::doc::TextStyle;
+    use gravesnip_core::edit::shape::Frame as BF;
 
     fn checker(w: u32, h: u32) -> Frame {
         let mut px = Vec::with_capacity((w * h * 4) as usize);
@@ -1091,7 +1091,7 @@ mod tests {
     }
 
     /// Renders a document with every kind of annotation offscreen and
-    /// writes it to the scratch folder (path in SNIP_RS_RENDER_OUT) so it
+    /// writes it to the scratch folder (path in GRAVESNIP_RENDER_OUT) so it
     /// can be looked at; checks a few pixels.
     #[test]
     fn offscreen_render() {
@@ -1187,7 +1187,7 @@ mod tests {
         // Cropped export.
         let c = s.export(RectF::new(10.0, 10.0, 50.0, 40.0)).unwrap();
         assert_eq!((c.width, c.height), (50, 40));
-        if let Ok(p) = std::env::var("SNIP_RS_RENDER_OUT") {
+        if let Ok(p) = std::env::var("GRAVESNIP_RENDER_OUT") {
             crate::imaging::save(&out, std::path::Path::new(&p)).unwrap();
         }
     }

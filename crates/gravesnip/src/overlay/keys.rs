@@ -6,7 +6,7 @@
 //! recording) arrows move it and Shift+arrows resize it. Ctrl moves 10 px
 //! instead of 1 (our choice; the original's step is not documented).
 
-use snip_core::geometry::{Point, Rect};
+use gravesnip_core::geometry::{Point, Rect};
 
 pub const VK_LEFT: u16 = 0x25;
 pub const VK_UP: u16 = 0x26;

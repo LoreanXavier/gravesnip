@@ -6,7 +6,7 @@
 //! buttons are 32x32 (40x40 on the quick markup bar); separators are 1x24
 //! with 4 px margins; the snip/record switch is 80 wide.
 
-use snip_core::geometry::{to_px, Rect};
+use gravesnip_core::geometry::{to_px, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Id {
@@ -339,7 +339,9 @@ pub fn floating_origin(sel: &Rect, mon: &Rect, bar_w: i32, bar_h: i32, dpi: u32)
 pub fn hit(items: &[(Id, Rect)], x: i32, y: i32) -> Option<Id> {
     items
         .iter()
-        .find(|(id, r)| !id.is_separator() && r.contains(snip_core::geometry::Point::new(x, y)))
+        .find(|(id, r)| {
+            !id.is_separator() && r.contains(gravesnip_core::geometry::Point::new(x, y))
+        })
         .map(|(id, _)| *id)
 }
 

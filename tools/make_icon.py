@@ -1,4 +1,4 @@
-"""Draws the snip-rs app icon (our own design) and writes a multi-size ICO.
+"""Draws the gravesnip app icon (our own design) and writes a multi-size ICO.
 
 Rounded tile with a blue to teal diagonal gradient, four white corner
 brackets (a selection) and a solid rounded block in the middle (the snip).

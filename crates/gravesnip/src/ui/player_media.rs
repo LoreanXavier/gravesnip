@@ -212,22 +212,22 @@ mod tests {
     use super::*;
 
     /// Needs a recording from the rec engine; skipped when the sample is
-    /// missing. `SNIP_RS_SAMPLE_MP4` points at one.
+    /// missing. `GRAVESNIP_SAMPLE_MP4` points at one.
     #[test]
     fn trim_keeps_size_and_cuts_duration() {
-        let Some(src) = std::env::var_os("SNIP_RS_SAMPLE_MP4") else {
+        let Some(src) = std::env::var_os("GRAVESNIP_SAMPLE_MP4") else {
             return;
         };
         let src = std::path::PathBuf::from(src);
         let before = probe(&src).unwrap();
         // Expected picture size, when given (HEVC samples code 720 as 736).
-        if let Some(h) = std::env::var("SNIP_RS_SAMPLE_HEIGHT")
+        if let Some(h) = std::env::var("GRAVESNIP_SAMPLE_HEIGHT")
             .ok()
             .and_then(|h| h.parse::<u32>().ok())
         {
             assert_eq!(before.height, h);
         }
-        let out = std::env::temp_dir().join("snip-rs-trim-test.mp4");
+        let out = std::env::temp_dir().join("gravesnip-trim-test.mp4");
         trim(
             &src,
             &out,
@@ -239,7 +239,7 @@ mod tests {
         assert_eq!((after.width, after.height), (before.width, before.height));
         let d = after.duration.as_secs_f64();
         assert!((d - 2.0).abs() < 0.15, "trimmed to {d} s");
-        if let Ok(keep) = std::env::var("SNIP_RS_SAMPLE_KEEP") {
+        if let Ok(keep) = std::env::var("GRAVESNIP_SAMPLE_KEEP") {
             let _ = std::fs::rename(&out, keep);
         }
         let _ = std::fs::remove_file(out);

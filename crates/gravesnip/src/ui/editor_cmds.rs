@@ -6,10 +6,10 @@ use super::editor_xaml as ex;
 use super::markup::{find, load};
 use crate::capture::Frame;
 use crate::strings::{tr, S};
-use snip_core::edit::qr::Payload;
-use snip_core::edit::redact::{self, Category};
-use snip_core::edit::RectF;
-use snip_xaml as x;
+use gravesnip_core::edit::qr::Payload;
+use gravesnip_core::edit::redact::{self, Category};
+use gravesnip_core::edit::RectF;
+use gravesnip_xaml as x;
 use std::path::{Path, PathBuf};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::HWND;
@@ -28,7 +28,7 @@ pub(super) fn temp_dir() -> PathBuf {
 /// Test scripts run on a hidden desktop of the same session, whose
 /// clipboard is the user's: they never touch it.
 pub(super) fn scripted() -> bool {
-    std::env::var_os("SNIP_RS_EDITOR_SCRIPT").is_some()
+    std::env::var_os("GRAVESNIP_EDITOR_SCRIPT").is_some()
 }
 
 fn put_image(owner: HWND, f: Frame) -> bool {
@@ -407,7 +407,7 @@ fn print_frame(owner: HWND, f: &Frame) -> windows::core::Result<()> {
         let (dw, dh) = ((f.width as f32 * s) as i32, (f.height as f32 * s) as i32);
         let doc = DOCINFOW {
             cbSize: std::mem::size_of::<DOCINFOW>() as i32,
-            lpszDocName: w!("snip-rs"),
+            lpszDocName: w!("gravesnip"),
             ..Default::default()
         };
         let mut ok = StartDocW(dc, &doc) > 0 && StartPage(dc) > 0;
@@ -645,7 +645,10 @@ fn show_qr(w: &mut Win, found: Vec<String>) {
             Payload::Phone(_) => (tr(S::EdCallPhone), tr(S::EdCopyPhone)),
             Payload::Text(_) => (tr(S::EdCopyText), tr(S::EdCopyText)),
         };
-        let label = format!("{open}: {}", snip_core::edit::qr::preview(p.text(), 40));
+        let label = format!(
+            "{open}: {}",
+            gravesnip_core::edit::qr::preview(p.text(), 40)
+        );
         let Ok(el) = load(&ex::qr_button(i, &label, copy)) else {
             continue;
         };
@@ -686,7 +689,7 @@ fn show_qr(w: &mut Win, found: Vec<String>) {
     w.vis("EdQrBar", true);
 }
 
-/// Script commands (SNIP_RS_EDITOR_SCRIPT), named like the UI actions.
+/// Script commands (GRAVESNIP_EDITOR_SCRIPT), named like the UI actions.
 pub fn command(h: isize, c: &str) {
     let (name, arg) = c.split_once(' ').unwrap_or((c, ""));
     match name {
@@ -791,7 +794,7 @@ mod tests {
     #[test]
     fn storage_items_iterate() {
         use windows::Storage::StorageFile;
-        let p = std::env::temp_dir().join("snip-rs-share-test.txt");
+        let p = std::env::temp_dir().join("gravesnip-share-test.txt");
         std::fs::write(&p, b"x").unwrap();
         let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(p.as_os_str()))
             .unwrap()
@@ -801,7 +804,7 @@ mod tests {
         let it = items.First().unwrap();
         assert!(it.HasCurrent().unwrap());
         let name = it.Current().unwrap().Name().unwrap();
-        assert_eq!(name, HSTRING::from("snip-rs-share-test.txt"));
+        assert_eq!(name, HSTRING::from("gravesnip-share-test.txt"));
         assert!(!it.MoveNext().unwrap());
         assert!(!it.HasCurrent().unwrap());
         let mut out = [None, None];

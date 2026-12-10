@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 pub fn start() {
     std::thread::Builder::new()
-        .name("snip-rs watchdog".into())
+        .name("gravesnip watchdog".into())
         .spawn(|| loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
             if !OVERLAY_OPEN.load(Ordering::SeqCst) {

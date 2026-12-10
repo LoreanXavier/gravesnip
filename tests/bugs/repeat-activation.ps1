@@ -5,7 +5,7 @@
 # Bug 1: repeated Win+Shift+S must never leave stuck instances.
 # Fires the capture activation 100 times within ~2 s, mixed with Esc presses,
 # then checks: one process, no overlay windows left, and a capture still works.
-# -Target ours     : launches snip-rs.exe with the same URI Windows sends
+# -Target ours     : launches gravesnip.exe with the same URI Windows sends
 # -Target original : launches the protocol through the shell while the
 #                    original Snipping Tool is the default handler
 param([ValidateSet('ours','original')] [string]$Target = 'ours', [string]$Exe, [int]$Count = 100)
@@ -13,9 +13,9 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\harness\Input.ps1"
 $uri = 'ms-screenclip:///?source=HotKey'
 
-function Get-Procs { if ($Target -eq 'ours') { @(Get-Process snip-rs -ErrorAction SilentlyContinue) } else { @(Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue) } }
+function Get-Procs { if ($Target -eq 'ours') { @(Get-Process gravesnip -ErrorAction SilentlyContinue) } else { @(Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue) } }
 function Get-OverlayCount {
-  if ($Target -eq 'ours') { return [H]::CountWindows('snip-rs.overlay') }
+  if ($Target -eq 'ours') { return [H]::CountWindows('gravesnip.overlay') }
   # The original's overlay is a full screen topmost window of its process.
   $n = 0
   foreach ($p in Get-Procs) { $n += [H]::CountFullscreenWindowsOf($p.Id) }

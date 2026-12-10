@@ -3,7 +3,7 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo:rerun-if-changed=res");
     println!("cargo:rerun-if-changed=pri");
-    embed_resource::compile("res/snip-rs.rc", embed_resource::NONE)
+    embed_resource::compile("res/gravesnip.rc", embed_resource::NONE)
         .manifest_optional()
         .unwrap();
 
@@ -28,7 +28,7 @@ fn main() {
             "/cf",
             "priconfig.xml",
             "/in",
-            "snip-rs",
+            "gravesnip",
             "/o",
             "/of",
         ])

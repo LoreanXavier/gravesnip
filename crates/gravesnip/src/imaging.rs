@@ -139,7 +139,7 @@ pub fn save(frame: &Frame, path: &Path) -> windows::core::Result<()> {
         .and_then(Format::from_ext)
         .unwrap_or(Format::Png);
     let bytes = encode(frame, fmt)?;
-    let tmp = path.with_extension("snip-rs-tmp");
+    let tmp = path.with_extension("gravesnip-tmp");
     std::fs::write(&tmp, &bytes).map_err(|_| windows::core::Error::from(E_FAIL))?;
     std::fs::rename(&tmp, path).map_err(|_| windows::core::Error::from(E_FAIL))?;
     Ok(())

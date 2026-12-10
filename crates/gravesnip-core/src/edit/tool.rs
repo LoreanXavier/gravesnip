@@ -1015,7 +1015,7 @@ impl Editor {
     }
 }
 
-/// One line of an editor test script (SNIP_RS_EDITOR_SCRIPT): drives the
+/// One line of an editor test script (GRAVESNIP_EDITOR_SCRIPT): drives the
 /// controller without a mouse. Coordinates are image pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {

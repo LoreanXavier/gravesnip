@@ -39,7 +39,7 @@ Q 4.15 279.7 4.15 267.3
 L 4.15 15.4 
 Q 4.15 3 16.55 3 
 z
-" clip-path="url(#p1470588340)" style="fill: #0a0c10; stroke: #222730; stroke-width: 0.8; stroke-linejoin: miter"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #0a0c10; stroke: #222730; stroke-width: 0.8; stroke-linejoin: miter"/>
    </g>
    <g id="patch_3">
     <path d="M 476.9 27.7 
@@ -47,7 +47,7 @@ L 492.1 27.7
 L 492.1 35.9 
 L 476.9 35.9 
 z
-" clip-path="url(#p1470588340)" style="fill: #f0f4f8"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #f0f4f8"/>
    </g>
    <g id="patch_4">
     <path d="M 566.8 27.7 
@@ -55,7 +55,7 @@ L 582 27.7
 L 582 35.9 
 L 566.8 35.9 
 z
-" clip-path="url(#p1470588340)" style="fill: #2b313c"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #2b313c"/>
    </g>
    <g id="patch_5">
     <path d="M 31.1 97 
@@ -63,7 +63,7 @@ L 487.3 97
 L 487.3 112.7 
 L 31.1 112.7 
 z
-" clip-path="url(#p1470588340)" style="fill: #12161d"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #12161d"/>
    </g>
    <g id="patch_6">
     <path d="M 31.1 97 
@@ -71,7 +71,7 @@ L 304.522801 97
 L 304.522801 112.7 
 L 31.1 112.7 
 z
-" clip-path="url(#p1470588340)" style="fill: #f0f4f8"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #f0f4f8"/>
    </g>
    <g id="patch_7">
     <path d="M 31.1 118.7 
@@ -79,7 +79,7 @@ L 487.3 118.7
 L 487.3 134.4 
 L 31.1 134.4 
 z
-" clip-path="url(#p1470588340)" style="fill: #12161d"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #12161d"/>
    </g>
    <g id="patch_8">
     <path d="M 31.1 118.7 
@@ -87,7 +87,7 @@ L 487.3 118.7
 L 487.3 134.4 
 L 31.1 134.4 
 z
-" clip-path="url(#p1470588340)" style="fill: #2b313c"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #2b313c"/>
    </g>
    <g id="patch_9">
     <path d="M 31.1 188.7 
@@ -95,7 +95,7 @@ L 487.3 188.7
 L 487.3 204.4 
 L 31.1 204.4 
 z
-" clip-path="url(#p1470588340)" style="fill: #12161d"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #12161d"/>
    </g>
    <g id="patch_10">
     <path d="M 31.1 188.7 
@@ -103,7 +103,7 @@ L 33.012216 188.7
 L 33.012216 204.4 
 L 31.1 204.4 
 z
-" clip-path="url(#p1470588340)" style="fill: #f0f4f8"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #f0f4f8"/>
    </g>
    <g id="patch_11">
     <path d="M 31.1 210.4 
@@ -111,7 +111,7 @@ L 487.3 210.4
 L 487.3 226.1 
 L 31.1 226.1 
 z
-" clip-path="url(#p1470588340)" style="fill: #12161d"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #12161d"/>
    </g>
    <g id="patch_12">
     <path d="M 31.1 210.4 
@@ -119,22 +119,131 @@ L 487.3 210.4
 L 487.3 226.1 
 L 31.1 226.1 
 z
-" clip-path="url(#p1470588340)" style="fill: #2b313c"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: #2b313c"/>
    </g>
    <g id="line2d_1">
     <path d="M 31.1 53 
 L 660 53 
-" clip-path="url(#p1470588340)" style="fill: none; stroke: #222730; stroke-width: 0.8; stroke-linecap: square"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: none; stroke: #222730; stroke-width: 0.8; stroke-linecap: square"/>
    </g>
    <g id="line2d_2">
     <path d="M 31.1 244.3 
 L 660 244.3 
-" clip-path="url(#p1470588340)" style="fill: none; stroke: #222730; stroke-width: 0.8; stroke-linecap: square"/>
+" clip-path="url(#p6cdb9fd477)" style="fill: none; stroke: #222730; stroke-width: 0.8; stroke-linecap: square"/>
    </g>
    <g id="text_1">
-    <!-- snip-rs -->
-    <g style="fill: #f0f4f8" transform="translate(31.1 34.427734) scale(0.135 -0.135)">
+    <!-- gravesnip -->
+    <g style="fill: #f0f4f8" transform="translate(31.1 34.395039) scale(0.135 -0.135)">
      <defs>
+      <path id="SegoeUI-Bold-4a" d="M 3553 366 
+Q 3553 -525 3037 -1014 
+Q 2522 -1503 1544 -1503 
+Q 897 -1503 519 -1319 
+L 519 -488 
+Q 1013 -775 1516 -775 
+Q 2016 -775 2291 -511 
+Q 2566 -247 2566 206 
+L 2566 459 
+L 2553 459 
+Q 2216 -78 1556 -78 
+Q 944 -78 584 353 
+Q 225 784 225 1509 
+Q 225 2322 625 2800 
+Q 1025 3278 1678 3278 
+Q 2263 3278 2553 2828 
+L 2566 2828 
+L 2566 3200 
+L 3553 3200 
+L 3553 366 
+z
+M 2578 1538 
+L 2578 1791 
+Q 2578 2094 2398 2308 
+Q 2219 2522 1931 2522 
+Q 1603 2522 1415 2265 
+Q 1228 2009 1228 1544 
+Q 1228 1144 1406 911 
+Q 1584 678 1894 678 
+Q 2200 678 2389 914 
+Q 2578 1150 2578 1538 
+z
+" transform="scale(0.015625)"/>
+      <path id="SegoeUI-Bold-55" d="M 2503 2309 
+Q 2325 2406 2088 2406 
+Q 1766 2406 1584 2170 
+Q 1403 1934 1403 1528 
+L 1403 0 
+L 416 0 
+L 416 3200 
+L 1403 3200 
+L 1403 2606 
+L 1416 2606 
+Q 1650 3256 2259 3256 
+Q 2416 3256 2503 3219 
+L 2503 2309 
+z
+" transform="scale(0.015625)"/>
+      <path id="SegoeUI-Bold-44" d="M 3078 0 
+L 2144 0 
+L 2144 459 
+L 2131 459 
+Q 1809 -78 1178 -78 
+Q 713 -78 445 186 
+Q 178 450 178 891 
+Q 178 1822 1281 1966 
+L 2150 2081 
+Q 2150 2606 1581 2606 
+Q 1009 2606 494 2266 
+L 494 3009 
+Q 700 3116 1058 3197 
+Q 1416 3278 1709 3278 
+Q 3078 3278 3078 1913 
+L 3078 0 
+z
+M 2150 1300 
+L 2150 1516 
+L 1569 1441 
+Q 1088 1378 1088 1006 
+Q 1088 838 1205 730 
+Q 1322 622 1522 622 
+Q 1800 622 1975 814 
+Q 2150 1006 2150 1300 
+z
+" transform="scale(0.015625)"/>
+      <path id="SegoeUI-Bold-59" d="M 3463 3200 
+L 2272 0 
+L 1147 0 
+L 13 3200 
+L 1069 3200 
+L 1625 1228 
+Q 1719 894 1734 659 
+L 1747 659 
+Q 1769 881 1863 1209 
+L 2431 3200 
+L 3463 3200 
+z
+" transform="scale(0.015625)"/>
+      <path id="SegoeUI-Bold-48" d="M 3291 1319 
+L 1203 1319 
+Q 1253 622 2081 622 
+Q 2609 622 3009 872 
+L 3009 159 
+Q 2566 -78 1856 -78 
+Q 1081 -78 653 351 
+Q 225 781 225 1550 
+Q 225 2347 687 2812 
+Q 1150 3278 1825 3278 
+Q 2525 3278 2908 2862 
+Q 3291 2447 3291 1734 
+L 3291 1319 
+z
+M 2375 1925 
+Q 2375 2613 1819 2613 
+Q 1581 2613 1407 2416 
+Q 1234 2219 1197 1925 
+L 2375 1925 
+z
+" transform="scale(0.015625)"/>
       <path id="SegoeUI-Bold-56" d="M 206 84 
 L 206 884 
 Q 450 738 692 666 
@@ -237,36 +346,16 @@ Q 1772 2522 1580 2292
 Q 1388 2063 1388 1684 
 z
 " transform="scale(0.015625)"/>
-      <path id="SegoeUI-Bold-10" d="M 2156 1363 
-L 447 1363 
-L 447 2053 
-L 2156 2053 
-L 2156 1363 
-z
-" transform="scale(0.015625)"/>
-      <path id="SegoeUI-Bold-55" d="M 2503 2309 
-Q 2325 2406 2088 2406 
-Q 1766 2406 1584 2170 
-Q 1403 1934 1403 1528 
-L 1403 0 
-L 416 0 
-L 416 3200 
-L 1403 3200 
-L 1403 2606 
-L 1416 2606 
-Q 1650 3256 2259 3256 
-Q 2416 3256 2503 3219 
-L 2503 2309 
-z
-" transform="scale(0.015625)"/>
      </defs>
-     <use xlink:href="#SegoeUI-Bold-56"/>
-     <use xlink:href="#SegoeUI-Bold-51" transform="translate(44 0)"/>
-     <use xlink:href="#SegoeUI-Bold-4c" transform="translate(104.5 0)"/>
-     <use xlink:href="#SegoeUI-Bold-53" transform="translate(132.921875 0)"/>
-     <use xlink:href="#SegoeUI-Bold-10" transform="translate(194.9375 0)"/>
-     <use xlink:href="#SegoeUI-Bold-55" transform="translate(235.375 0)"/>
-     <use xlink:href="#SegoeUI-Bold-56" transform="translate(275.765625 0)"/>
+     <use xlink:href="#SegoeUI-Bold-4a"/>
+     <use xlink:href="#SegoeUI-Bold-55" transform="translate(61.921875 0)"/>
+     <use xlink:href="#SegoeUI-Bold-44" transform="translate(101.71875 0)"/>
+     <use xlink:href="#SegoeUI-Bold-59" transform="translate(155.53125 0)"/>
+     <use xlink:href="#SegoeUI-Bold-48" transform="translate(208.765625 0)"/>
+     <use xlink:href="#SegoeUI-Bold-56" transform="translate(262.875 0)"/>
+     <use xlink:href="#SegoeUI-Bold-51" transform="translate(306.875 0)"/>
+     <use xlink:href="#SegoeUI-Bold-4c" transform="translate(367.375 0)"/>
+     <use xlink:href="#SegoeUI-Bold-53" transform="translate(395.796875 0)"/>
     </g>
    </g>
    <g id="text_2">
@@ -709,24 +798,32 @@ z
     </g>
    </g>
    <g id="text_3">
-    <!-- snip-rs -->
-    <g style="fill: #8b949e" transform="translate(498 33.50375) scale(0.08 -0.08)">
+    <!-- gravesnip -->
+    <g style="fill: #8b949e" transform="translate(498 33.4825) scale(0.08 -0.08)">
      <defs>
-      <path id="SegoeUI-10" d="M 2156 1581 
-L 450 1581 
-L 450 1984 
-L 2156 1984 
-L 2156 1581 
+      <path id="SegoeUI-59" d="M 3034 3200 
+L 1759 0 
+L 1256 0 
+L 44 3200 
+L 606 3200 
+L 1419 875 
+Q 1509 619 1531 428 
+L 1544 428 
+Q 1575 669 1644 863 
+L 2494 3200 
+L 3034 3200 
 z
 " transform="scale(0.015625)"/>
      </defs>
-     <use xlink:href="#SegoeUI-56"/>
-     <use xlink:href="#SegoeUI-51" transform="translate(42.4375 0)"/>
-     <use xlink:href="#SegoeUI-4c" transform="translate(99.03125 0)"/>
-     <use xlink:href="#SegoeUI-53" transform="translate(123.25 0)"/>
-     <use xlink:href="#SegoeUI-10" transform="translate(182.046875 0)"/>
-     <use xlink:href="#SegoeUI-55" transform="translate(222.03125 0)"/>
-     <use xlink:href="#SegoeUI-56" transform="translate(256.796875 0)"/>
+     <use xlink:href="#SegoeUI-4a"/>
+     <use xlink:href="#SegoeUI-55" transform="translate(58.890625 0)"/>
+     <use xlink:href="#SegoeUI-44" transform="translate(93.65625 0)"/>
+     <use xlink:href="#SegoeUI-59" transform="translate(144.53125 0)"/>
+     <use xlink:href="#SegoeUI-48" transform="translate(192.4375 0)"/>
+     <use xlink:href="#SegoeUI-56" transform="translate(244.734375 0)"/>
+     <use xlink:href="#SegoeUI-51" transform="translate(287.171875 0)"/>
+     <use xlink:href="#SegoeUI-4c" transform="translate(343.765625 0)"/>
+     <use xlink:href="#SegoeUI-53" transform="translate(367.984375 0)"/>
     </g>
    </g>
    <g id="text_4">
@@ -800,19 +897,6 @@ L 2534 3200
 L 3066 3200 
 z
 " transform="scale(0.015625)"/>
-      <path id="SegoeUI-59" d="M 3034 3200 
-L 1759 0 
-L 1256 0 
-L 44 3200 
-L 606 3200 
-L 1419 875 
-Q 1509 619 1531 428 
-L 1544 428 
-Q 1575 669 1644 863 
-L 2494 3200 
-L 3034 3200 
-z
-" transform="scale(0.015625)"/>
      </defs>
      <use xlink:href="#SegoeUI-2b"/>
      <use xlink:href="#SegoeUI-52" transform="translate(71 0)"/>
@@ -862,6 +946,13 @@ Q 2853 2909 2944 2613
 Q 3300 3275 4006 3275 
 Q 5063 3275 5063 1972 
 L 5063 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="SegoeUI-10" d="M 2156 1581 
+L 450 1581 
+L 450 1984 
+L 2156 1984 
+L 2156 1581 
 z
 " transform="scale(0.015625)"/>
       <path id="SegoeUI-46" d="M 2700 147 
@@ -2121,7 +2212,7 @@ z
     </g>
    </g>
    <g id="text_15">
-    <!-- Ryzen 7 7800X3D · RTX 3090 · 2560x1440 @ 100% · Windows 11 26200 · Snipping Tool 11.2610.23.0 · snip-rs 1.0.0 release -->
+    <!-- Ryzen 7 7800X3D · RTX 3090 · 2560x1440 @ 100% · Windows 11 26200 · Snipping Tool 11.2610.23.0 · gravesnip 1.0.0 release -->
     <g style="fill: #5c6570" transform="translate(31.1 262.99873) scale(0.07 -0.07)">
      <defs>
       <path id="Consolas-15" d="M 3284 0 
@@ -2980,13 +3071,6 @@ Q 1438 903 1531 943
 Q 1625 984 1734 984 
 z
 " transform="scale(0.015625)"/>
-      <path id="Consolas-15e" d="M 2694 1447 
-L 825 1447 
-L 825 1959 
-L 2694 1959 
-L 2694 1447 
-z
-" transform="scale(0.015625)"/>
       <path id="Consolas-94" d="M 628 3138 
 L 1125 3138 
 L 1141 2559 
@@ -3047,6 +3131,18 @@ Q 1372 397 1516 397
 Q 1703 397 1945 511 
 Q 2188 625 2456 872 
 L 2456 1428 
+z
+" transform="scale(0.015625)"/>
+      <path id="Consolas-98" d="M 206 3138 
+L 825 3138 
+L 1594 1063 
+L 1759 556 
+L 1931 1075 
+L 2694 3138 
+L 3291 3138 
+L 2059 0 
+L 1434 0 
+L 206 3138 
 z
 " transform="scale(0.015625)"/>
      </defs>
@@ -3146,33 +3242,35 @@ z
      <use xlink:href="#Consolas-3" transform="translate(5113.546875 0)"/>
      <use xlink:href="#Consolas-17d" transform="translate(5168.53125 0)"/>
      <use xlink:href="#Consolas-3" transform="translate(5223.515625 0)"/>
-     <use xlink:href="#Consolas-95" transform="translate(5278.5 0)"/>
-     <use xlink:href="#Consolas-90" transform="translate(5333.484375 0)"/>
-     <use xlink:href="#Consolas-8b" transform="translate(5388.46875 0)"/>
-     <use xlink:href="#Consolas-92" transform="translate(5443.453125 0)"/>
-     <use xlink:href="#Consolas-15e" transform="translate(5498.4375 0)"/>
-     <use xlink:href="#Consolas-94" transform="translate(5553.421875 0)"/>
-     <use xlink:href="#Consolas-95" transform="translate(5608.40625 0)"/>
-     <use xlink:href="#Consolas-3" transform="translate(5663.390625 0)"/>
-     <use xlink:href="#Consolas-268" transform="translate(5718.375 0)"/>
-     <use xlink:href="#Consolas-15c" transform="translate(5773.359375 0)"/>
-     <use xlink:href="#Consolas-265" transform="translate(5828.34375 0)"/>
+     <use xlink:href="#Consolas-89" transform="translate(5278.5 0)"/>
+     <use xlink:href="#Consolas-94" transform="translate(5333.484375 0)"/>
+     <use xlink:href="#Consolas-83" transform="translate(5388.46875 0)"/>
+     <use xlink:href="#Consolas-98" transform="translate(5443.453125 0)"/>
+     <use xlink:href="#Consolas-87" transform="translate(5498.4375 0)"/>
+     <use xlink:href="#Consolas-95" transform="translate(5553.421875 0)"/>
+     <use xlink:href="#Consolas-90" transform="translate(5608.40625 0)"/>
+     <use xlink:href="#Consolas-8b" transform="translate(5663.390625 0)"/>
+     <use xlink:href="#Consolas-92" transform="translate(5718.375 0)"/>
+     <use xlink:href="#Consolas-3" transform="translate(5773.359375 0)"/>
+     <use xlink:href="#Consolas-268" transform="translate(5828.34375 0)"/>
      <use xlink:href="#Consolas-15c" transform="translate(5883.328125 0)"/>
      <use xlink:href="#Consolas-265" transform="translate(5938.3125 0)"/>
-     <use xlink:href="#Consolas-3" transform="translate(5993.296875 0)"/>
-     <use xlink:href="#Consolas-94" transform="translate(6048.28125 0)"/>
-     <use xlink:href="#Consolas-87" transform="translate(6103.265625 0)"/>
-     <use xlink:href="#Consolas-8e" transform="translate(6158.25 0)"/>
+     <use xlink:href="#Consolas-15c" transform="translate(5993.296875 0)"/>
+     <use xlink:href="#Consolas-265" transform="translate(6048.28125 0)"/>
+     <use xlink:href="#Consolas-3" transform="translate(6103.265625 0)"/>
+     <use xlink:href="#Consolas-94" transform="translate(6158.25 0)"/>
      <use xlink:href="#Consolas-87" transform="translate(6213.234375 0)"/>
-     <use xlink:href="#Consolas-83" transform="translate(6268.21875 0)"/>
-     <use xlink:href="#Consolas-95" transform="translate(6323.203125 0)"/>
-     <use xlink:href="#Consolas-87" transform="translate(6378.1875 0)"/>
+     <use xlink:href="#Consolas-8e" transform="translate(6268.21875 0)"/>
+     <use xlink:href="#Consolas-87" transform="translate(6323.203125 0)"/>
+     <use xlink:href="#Consolas-83" transform="translate(6378.1875 0)"/>
+     <use xlink:href="#Consolas-95" transform="translate(6433.171875 0)"/>
+     <use xlink:href="#Consolas-87" transform="translate(6488.15625 0)"/>
     </g>
    </g>
   </g>
  </g>
  <defs>
-  <clipPath id="p1470588340">
+  <clipPath id="p6cdb9fd477">
    <rect x="0" y="0" width="691.2" height="282.7"/>
   </clipPath>
  </defs>

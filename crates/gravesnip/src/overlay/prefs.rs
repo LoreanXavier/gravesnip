@@ -115,8 +115,8 @@ impl Prefs {
 }
 
 fn path() -> std::path::PathBuf {
-    // A test resident (SNIP_RS_INSTANCE) keeps its own file.
-    let name = match std::env::var("SNIP_RS_INSTANCE") {
+    // A test resident (GRAVESNIP_INSTANCE) keeps its own file.
+    let name = match std::env::var("GRAVESNIP_INSTANCE") {
         Ok(i) if !i.is_empty() => format!("overlay.{i}.json"),
         _ => "overlay.json".into(),
     };

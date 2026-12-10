@@ -1,7 +1,7 @@
 # Feature matrix
 
 - Implemented: y = the current code covers the row, n = not yet or only partly (the note says which part), external = needs a private Microsoft service or system-only AI; the row says what we do instead.
-- Test: the test that proves the row, as area::name; names containing ::tests:: are snip-core unit tests and bugs::* are the scripts in tests/bugs, everything else is planned.
+- Test: the test that proves the row, as area::name; names containing ::tests:: are gravesnip-core unit tests and bugs::* are the scripts in tests/bugs, everything else is planned.
 - Passing: y only when that test exists today and passes on our build.
 
 Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e445d67. Reference build: Snipping Tool 11.2610.23.0 (see docs/environment.md).
@@ -277,7 +277,7 @@ Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e4
 | IN-04 | Start at login | Ours, sign-in | A Run entry starts the resident process in the background at sign-in, on by default. The resident and the installer both write it from the setting; uninstall removes it. | y | `install::tests::install_then_uninstall_keeps_settings` | y |
 | IN-05 | Clean uninstall | Ours | `--uninstall` stops the running copy and removes every key, the Start menu entry, the Uninstall entry and the program folder; settings stay unless `--purge`. Windows then falls back to another handler; that fallback is not verified on the real default (see docs/decisions/packaging.md). | y | `install::tests::install_then_uninstall_keeps_settings` | y |
 | IN-06 | Coexistence with the original | Installed Snipping Tool | We never touch the original package, and our handler choice should survive its re-registration or a store update. Untested. | y | `coexist::survives_original_reregister` | n |
-| IN-07 | Installer and Start entry | Ours | `snip-rs.exe --install` (or the release's `-setup.exe` run without arguments) installs per user without admin rights into %LOCALAPPDATA%\Programs\snip-rs, with a Start menu entry, our own icon and an Installed apps entry; a portable zip keeps its data next to the exe. | y | `tests/install.rs::install_then_self_uninstall_in_temp_root` | y |
+| IN-07 | Installer and Start entry | Ours | `gravesnip.exe --install` (or the release's `-setup.exe` run without arguments) installs per user without admin rights into %LOCALAPPDATA%\Programs\gravesnip, with a Start menu entry, our own icon and an Installed apps entry; a portable zip keeps its data next to the exe. | y | `tests/install.rs::install_then_self_uninstall_in_temp_root` | y |
 | IN-08 | Releases and winget | Ours | Builds published as GitHub Releases by Actions (ci.yml, release.yml), plus a winget manifest in packaging/winget. The workflows have not run yet. | y | `release::artifacts` | n |
 | IN-09 | No telemetry | Ours | No network traffic except the update check; timing numbers stay in a local file. | y | `privacy::no_network` | n |
 | IN-10 | Toast service for Windows components | Background service of the original | Only allow-listed Windows components can ask the original to show its toast, and it needs package identity. We show our own toast instead. | external | `coexist::toast_service` | n |

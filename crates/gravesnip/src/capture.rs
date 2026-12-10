@@ -3,7 +3,7 @@
 //! Order of preference: Windows.Graphics.Capture, then DXGI Desktop
 //! Duplication, then GDI BitBlt. The D3D device is created once and kept.
 
-use snip_core::geometry::Rect;
+use gravesnip_core::geometry::Rect;
 use std::time::{Duration, Instant};
 use windows::core::{Interface, BOOL};
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem};
@@ -111,12 +111,12 @@ pub fn monitors() -> Vec<Monitor> {
     v
 }
 
-/// Test hook: `SNIP_RS_TEST_MONITORS="x,y,w,h,dpi;..."` replaces the
+/// Test hook: `GRAVESNIP_TEST_MONITORS="x,y,w,h,dpi;..."` replaces the
 /// monitor list (physical px; the first is primary), so hidden-desktop
 /// tests can try layouts and scale factors this machine does not have.
-/// Only meant together with `SNIP_RS_TEST_FRAME` (nothing real to capture).
+/// Only meant together with `GRAVESNIP_TEST_FRAME` (nothing real to capture).
 fn test_monitors() -> Option<Vec<Monitor>> {
-    let s = std::env::var("SNIP_RS_TEST_MONITORS").ok()?;
+    let s = std::env::var("GRAVESNIP_TEST_MONITORS").ok()?;
     let v: Vec<Monitor> = s
         .split(';')
         .filter(|p| !p.trim().is_empty())
@@ -375,14 +375,14 @@ impl Capturer {
     }
 }
 
-/// Test hook: `SNIP_RS_TEST_FRAME=<image>` replaces the screen with that
+/// Test hook: `GRAVESNIP_TEST_FRAME=<image>` replaces the screen with that
 /// image (top-left at the virtual desktop origin, black where it does not
 /// reach). Screen capture sees nothing on a hidden test desktop.
 pub fn test_frames(ms: &[Monitor]) -> Option<Vec<Frame>> {
     static CACHE: std::sync::OnceLock<Option<Frame>> = std::sync::OnceLock::new();
     let img = CACHE
         .get_or_init(|| {
-            let p = std::env::var_os("SNIP_RS_TEST_FRAME")?;
+            let p = std::env::var_os("GRAVESNIP_TEST_FRAME")?;
             crate::imaging::load(std::path::Path::new(&p)).ok()
         })
         .as_ref()?;

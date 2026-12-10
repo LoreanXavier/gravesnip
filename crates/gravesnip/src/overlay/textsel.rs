@@ -2,7 +2,7 @@
 //! order with their boxes in virtual-desktop pixels, and a selection range
 //! the user drags across. Pure and unit tested; OCR itself is crate::ocr.
 
-use snip_core::geometry::{Point, Rect};
+use gravesnip_core::geometry::{Point, Rect};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {

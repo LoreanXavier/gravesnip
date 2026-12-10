@@ -5,7 +5,7 @@
 
 use super::engine::{Recording, Stats};
 use crate::capture::Monitor;
-use snip_core::geometry::{to_px, Rect};
+use gravesnip_core::geometry::{to_px, Rect};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use windows::core::{w, HSTRING};
@@ -22,7 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: windows::core::PCWSTR = w!("snip-rs.recording");
+const CLASS: windows::core::PCWSTR = w!("gravesnip.recording");
 const TIMER_COUNT: usize = 1;
 const TIMER_TICK: usize = 2;
 const WM_APP_STARTED: u32 = WM_APP + 60;
@@ -128,7 +128,7 @@ fn make_window(x: i32, y: i32, w: i32, h: i32) -> HWND {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             CLASS,
-            w!("snip-rs recording"),
+            w!("gravesnip recording"),
             WS_POPUP,
             x,
             y,

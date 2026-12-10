@@ -3,13 +3,13 @@
 # flyout AND draws from that same press, with the colour just picked; a
 # press on another bar button closes it and acts in the same click.
 # Reads the state dumps (state-n.txt) and the snip (outcome.png).
-# usage: markup-flyouts.ps1 -Exe <snip-rs.exe> -Out <dir> [-Frame <png>]
+# usage: markup-flyouts.ps1 -Exe <gravesnip.exe> -Out <dir> [-Frame <png>]
 param([string]$Exe, [string]$Out, [string]$Frame)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 New-Item -ItemType Directory -Force $Out | Out-Null
-if (-not $env:SNIP_RS_DATA_DIR) { $env:SNIP_RS_DATA_DIR = Join-Path $env:TEMP 'snip-rs-hidden\snip-rs' }
-New-Item -ItemType Directory -Force $env:SNIP_RS_DATA_DIR | Out-Null
+if (-not $env:GRAVESNIP_DATA_DIR) { $env:GRAVESNIP_DATA_DIR = Join-Path $env:TEMP 'gravesnip-hidden\gravesnip' }
+New-Item -ItemType Directory -Force $env:GRAVESNIP_DATA_DIR | Out-Null
 if (-not $Frame) {
   # A plain dark frame, so stroke colours read back exactly.
   $Frame = Join-Path $Out 'flat-frame.png'
@@ -54,7 +54,7 @@ function Run-Check($name, $script, [scriptblock]$verify) {
   New-Item -ItemType Directory -Force $dir | Out-Null
   # The previous instance must be gone (single instance), prefs fresh.
   Start-Sleep -Milliseconds 1500
-  Remove-Item (Join-Path $env:SNIP_RS_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $env:GRAVESNIP_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
   & "$PSScriptRoot/hidden-snip.ps1" -Exe $Exe -Frame $Frame -Out $dir -Script $script | Out-Null
   $r = & $verify $dir
   if ($r -eq 'ok') { "PASS $name" } else { "FAIL $name : $r"; $script:fails++ }

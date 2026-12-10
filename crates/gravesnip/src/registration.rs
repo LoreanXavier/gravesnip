@@ -10,12 +10,12 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
 
-pub const APP_NAME: &str = "snip-rs";
-pub const PROGID_CLIP: &str = "snip-rs.screenclip";
-pub const PROGID_SKETCH: &str = "snip-rs.screensketch";
-pub const PROGID_IMAGE: &str = "snip-rs.image";
-pub const CAPS: &str = "Software\\LoreanXavier\\snip-rs\\Capabilities";
-pub const AUMID: &str = "LoreanXavier.snip-rs";
+pub const APP_NAME: &str = "gravesnip";
+pub const PROGID_CLIP: &str = "gravesnip.screenclip";
+pub const PROGID_SKETCH: &str = "gravesnip.screensketch";
+pub const PROGID_IMAGE: &str = "gravesnip.image";
+pub const CAPS: &str = "Software\\LoreanXavier\\gravesnip\\Capabilities";
+pub const AUMID: &str = "LoreanXavier.gravesnip";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 pub(crate) fn set_str(
@@ -174,15 +174,21 @@ pub fn register() -> windows::core::Result<()> {
 pub fn register_at(root: HKEY, exe_path: &std::path::Path) -> windows::core::Result<()> {
     let exe = exe_path.display().to_string();
     let exe = exe.as_str();
-    progid(root, PROGID_CLIP, "URL:ms-screenclip (snip-rs)", exe, true)?;
     progid(
         root,
-        PROGID_SKETCH,
-        "URL:ms-screensketch (snip-rs)",
+        PROGID_CLIP,
+        "URL:ms-screenclip (gravesnip)",
         exe,
         true,
     )?;
-    progid(root, PROGID_IMAGE, "Image (snip-rs)", exe, false)?;
+    progid(
+        root,
+        PROGID_SKETCH,
+        "URL:ms-screensketch (gravesnip)",
+        exe,
+        true,
+    )?;
+    progid(root, PROGID_IMAGE, "Image (gravesnip)", exe, false)?;
     set_str(root, CAPS, Some("ApplicationName"), APP_NAME)?;
     set_str(
         root,
@@ -253,7 +259,7 @@ pub fn unregister_at(root: HKEY) {
             PROGID_IMAGE,
         );
     }
-    delete_tree(root, "Software\\LoreanXavier\\snip-rs");
+    delete_tree(root, "Software\\LoreanXavier\\gravesnip");
     delete_value(root, "Software\\RegisteredApplications", APP_NAME);
     delete_tree(root, &format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
     set_start_at_login_at(root, "", false);
@@ -273,7 +279,7 @@ pub fn registration_is_dangling() -> bool {
     }
 }
 
-/// The exe path out of a `"C:\path\snip-rs.exe" "%1"` command line.
+/// The exe path out of a `"C:\path\gravesnip.exe" "%1"` command line.
 fn registered_exe(cmd: &str) -> Option<String> {
     let rest = cmd.trim().strip_prefix('"')?;
     Some(rest[..rest.find('"')?].to_string())
@@ -354,8 +360,8 @@ mod tests {
     #[test]
     fn parses_registered_exe() {
         assert_eq!(
-            super::registered_exe(r#""C:\a b\snip-rs.exe" "%1""#).as_deref(),
-            Some(r"C:\a b\snip-rs.exe")
+            super::registered_exe(r#""C:\a b\gravesnip.exe" "%1""#).as_deref(),
+            Some(r"C:\a b\gravesnip.exe")
         );
         assert_eq!(super::registered_exe("garbage"), None);
     }

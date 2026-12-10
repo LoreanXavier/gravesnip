@@ -3,7 +3,7 @@
 //! the command bar on its right, and the canvas below.
 //!
 //! All state lives on the XAML thread, one `Win` per window. The drawing
-//! logic is in `snip_core::edit::tool::Editor`; this file turns XAML input
+//! logic is in `gravesnip_core::edit::tool::Editor`; this file turns XAML input
 //! into calls on it and redraws according to the effects it returns.
 
 use super::canvas::{Overlay, Surface};
@@ -11,11 +11,11 @@ use super::editor_xaml as ex;
 use super::markup::{find, load, set_visible};
 use crate::capture::Frame;
 use crate::strings::{tr, S};
-use snip_core::edit::doc::{Align, Item};
-use snip_core::edit::shape::Kind;
-use snip_core::edit::tool::{Button, Editor, Fx, Key, Mods, Op, Tool};
-use snip_core::edit::{Pt, RectF, Rgba};
-use snip_xaml as x;
+use gravesnip_core::edit::doc::{Align, Item};
+use gravesnip_core::edit::shape::Kind;
+use gravesnip_core::edit::tool::{Button, Editor, Fx, Key, Mods, Op, Tool};
+use gravesnip_core::edit::{Pt, RectF, Rgba};
+use gravesnip_xaml as x;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::HWND;
@@ -35,7 +35,7 @@ mod native {
 
     /// Shows `chain` in a SwapChainPanel.
     pub fn set_swap_chain(
-        panel: &snip_xaml::SwapChainPanel,
+        panel: &gravesnip_xaml::SwapChainPanel,
         chain: &windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
     ) -> windows_core::Result<()> {
         use windows_core::Interface;
@@ -674,8 +674,8 @@ impl Win {
 /// Shows the tool's cursor over the canvas. XAML islands have no cursor
 /// API for system XAML, so the Win32 cursor is set after each pointer
 /// event; XAML resets it on the next WM_SETCURSOR, before the next move.
-fn set_cursor(c: snip_core::edit::tool::Cursor) {
-    use snip_core::edit::tool::Cursor as C;
+fn set_cursor(c: gravesnip_core::edit::tool::Cursor) {
+    use gravesnip_core::edit::tool::Cursor as C;
     use windows::Win32::UI::WindowsAndMessaging::{
         LoadCursorW, SetCursor, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL,
         IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
@@ -1614,7 +1614,7 @@ pub(super) fn load_into(hwnd: HWND, frame: Frame, path: Option<PathBuf>) {
                 super::editor_cmds::start_qr(w);
                 w.dirty = true;
             });
-            if let Ok(s) = std::env::var("SNIP_RS_EDITOR_SCRIPT") {
+            if let Ok(s) = std::env::var("GRAVESNIP_EDITOR_SCRIPT") {
                 // Runs once the canvas has its size (see panel_resized).
                 with(h, |w| w.script = Some(s));
             }
@@ -1788,14 +1788,14 @@ pub fn add_border(mut f: Frame, c: Rgba, t: u32) -> Frame {
     f
 }
 
-/// Test hook: runs an editor script (SNIP_RS_EDITOR_SCRIPT) against the
+/// Test hook: runs an editor script (GRAVESNIP_EDITOR_SCRIPT) against the
 /// controller, for checks on the hidden test desktop where there is no
 /// mouse. Coordinates are image pixels.
 fn run_script(h: isize, path: &str) {
     let Ok(src) = std::fs::read_to_string(path) else {
         return;
     };
-    let ops = snip_core::edit::tool::parse_script(&src);
+    let ops = gravesnip_core::edit::tool::parse_script(&src);
     run_ops(h, ops, false);
 }
 

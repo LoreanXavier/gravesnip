@@ -12,8 +12,8 @@
 //! positions come from the same clock, so pause leaves no gap in either.
 
 use super::audio::{self, Mixer, SourceKind};
-use snip_core::geometry::Rect;
-use snip_core::recording::{Codec, EncoderConfig};
+use gravesnip_core::geometry::Rect;
+use gravesnip_core::recording::{Codec, EncoderConfig};
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};

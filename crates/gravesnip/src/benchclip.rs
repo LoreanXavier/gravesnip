@@ -101,13 +101,13 @@ pub fn run() -> i32 {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc_),
             hInstance: inst.into(),
-            lpszClassName: w!("snip-rs.benchclip"),
+            lpszClassName: w!("gravesnip.benchclip"),
             ..Default::default()
         };
         RegisterClassW(&wc);
         let Ok(owner) = CreateWindowExW(
             Default::default(),
-            w!("snip-rs.benchclip"),
+            w!("gravesnip.benchclip"),
             None,
             WS_OVERLAPPED,
             0,

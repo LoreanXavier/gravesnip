@@ -1,7 +1,7 @@
 # Multi-monitor and mixed-DPI checks of the overlay on the hidden desktop.
-# Fakes three monitors with SNIP_RS_TEST_MONITORS (no real displays needed)
+# Fakes three monitors with GRAVESNIP_TEST_MONITORS (no real displays needed)
 # and a matching frozen frame, then checks the snips that come out.
-# usage: multimon.ps1 -Exe <snip-rs.exe> -Out <dir>
+# usage: multimon.ps1 -Exe <gravesnip.exe> -Out <dir>
 param([string]$Exe, [string]$Out)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -26,19 +26,19 @@ foreach ($m in $mons) {
 $g.Dispose(); $bmp.Save($frame, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 
 # Own data folder (settings, overlay prefs, metrics, temp files), so the
-# user's %LOCALAPPDATA%\snip-rs is never read or written. hidden-snip.ps1 uses the same one.
-if (-not $env:SNIP_RS_DATA_DIR) { $env:SNIP_RS_DATA_DIR = Join-Path $env:TEMP 'snip-rs-hidden\snip-rs' }
-New-Item -ItemType Directory -Force $env:SNIP_RS_DATA_DIR | Out-Null
+# user's %LOCALAPPDATA%\gravesnip is never read or written. hidden-snip.ps1 uses the same one.
+if (-not $env:GRAVESNIP_DATA_DIR) { $env:GRAVESNIP_DATA_DIR = Join-Path $env:TEMP 'gravesnip-hidden\gravesnip' }
+New-Item -ItemType Directory -Force $env:GRAVESNIP_DATA_DIR | Out-Null
 $fails = 0
 function Test-Snip($name, $layout, $script, $w, $h, $checks) {
   $dir = Join-Path $Out $name
   Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
-  $env:SNIP_RS_TEST_MONITORS = $layout
+  $env:GRAVESNIP_TEST_MONITORS = $layout
   # The previous run's instance must be gone, or the new one hands its
   # arguments to it and exits (single instance).
   Start-Sleep -Milliseconds 1500
   # Fresh prefs each run (Ctrl+E saves quick markup on).
-  Remove-Item (Join-Path $env:SNIP_RS_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $env:GRAVESNIP_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
   & "$PSScriptRoot/hidden-snip.ps1" -Exe $Exe -Frame $frame -Out $dir -Script $script | Out-Null
   $o = Join-Path $dir 'outcome.png'
   if (-not (Test-Path $o)) { "FAIL $name : no outcome"; $script:fails++; return }
@@ -67,5 +67,5 @@ Test-Snip 'markup150' $mixed 'key,17;key,69;keyup,17;vdown,2800,300;vmove,3600,8
 # gaps outside every monitor are white, as outside a freeform snip).
 Test-Snip 'fullscreen' '0,0,2560,1440,144;2560,180,1920,1080,96;-1280,0,1280,1024,120' 'key,9;key,9;key,13;key,40;key,40;key,13;wait,2500' 5760 1440 @(
   @(10, 10, 50, 130, 70), @(1290, 10, 40, 90, 160), @(5000, 500, 150, 60, 60), @(5000, 10, 255, 255, 255))
-Remove-Item Env:SNIP_RS_TEST_MONITORS
+Remove-Item Env:GRAVESNIP_TEST_MONITORS
 if ($fails) { "$fails failed"; exit 1 } else { 'all passed' }

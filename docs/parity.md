@@ -1,18 +1,18 @@
 # Pixel parity: home window and settings page
 
-How close our main window (`crates/snip-rs/src/ui/home.rs`) and settings page (`ui/settings.rs`) come to the original Snipping Tool 11.2610.23.0, measured pixel by pixel at 100 % scale in the dark theme.
+How close our main window (`crates/gravesnip/src/ui/home.rs`) and settings page (`ui/settings.rs`) come to the original Snipping Tool 11.2610.23.0, measured pixel by pixel at 100 % scale in the dark theme.
 
 ## Method
 
 - **References.** The original's captures are kept in `re/parity/`, which is not committed. These are `main-empty-dark-100.png` (the main window in record mode) and `settings-dark-100-top/-p1/-p2/-p3.png`. Each is the window's visible frame at 1100 x 720.
-- **Our captures.** `tests/parity/run-parity.ps1 -Exe <snip-rs.exe> -Ref <re/parity> -Out <dir>` captures every screen, and `-Only home,top` captures a subset. Each screen goes through `tests/harness/hidden-example.ps1`:
-  - It starts a separate test resident (`SNIP_RS_INSTANCE=parity-test`) on its own hidden desktop (`snip-rs-parity`), with its own data folder `%TEMP%\snip-rs-parity\snip-rs`. Nothing is shown on the user's screen, and the user's resident, settings and clipboard are not touched.
+- **Our captures.** `tests/parity/run-parity.ps1 -Exe <gravesnip.exe> -Ref <re/parity> -Out <dir>` captures every screen, and `-Only home,top` captures a subset. Each screen goes through `tests/harness/hidden-example.ps1`:
+  - It starts a separate test resident (`GRAVESNIP_INSTANCE=parity-test`) on its own hidden desktop (`gravesnip-parity`), with its own data folder `%TEMP%\gravesnip-parity\gravesnip`. Nothing is shown on the user's screen, and the user's resident, settings and clipboard are not touched.
   - The data folder's `settings.json` is reset to the toggle states seen in the references: dark theme, "Ask to save" off. The rest are defaults.
   - `HD.CaptureFrame` sizes the window so that its visible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`) is 1100 x 720. It then prints the window with PrintWindow and crops it to that frame. The invisible resize borders are 7 px left, right and bottom.
   - The old 1116 x 759 capture included those borders, so every element came out 7 px to the right. Its numbers are not comparable, and all numbers here use the cropped frame.
 - **Test hooks**, both read only in tests:
-  - `SNIP_RS_TEST_HOME=record` opens the main window in the record half of the snip/record switch, as in the reference.
-  - `SNIP_RS_TEST_SCROLL=<DIP>` scrolls the settings page to that offset once it is laid out. The offset is clamped to the end of the page.
+  - `GRAVESNIP_TEST_HOME=record` opens the main window in the record half of the snip/record switch, as in the reference.
+  - `GRAVESNIP_TEST_SCROLL=<DIP>` scrolls the settings page to that offset once it is laid out. The offset is clamped to the end of the page.
 - **Scroll offsets.**
   - top: 0.
   - p1: 516. This is the original's own offset, found by matching its p1 against its top capture.
@@ -99,10 +99,10 @@ The nearest glyphs were found by rendering every code point from E700 to F8FF of
 4. **Scroll indicator.** In p1, p2 and p3 the original shows its thin scroll indicator at the right edge, because the pointer was over the page when it was captured. Ours has no pointer on the hidden desktop.
 5. **Content of our own** (most of p1 below the system audio card, and p2/p3):
    - the Recording quality expander;
-   - the "Open snip-rs with Windows + Shift + S" default-handler card;
+   - the "Open gravesnip with Windows + Shift + S" default-handler card;
    - the Startup and updates section (start at sign-in, update check);
-   - the About block's text and links (snip-rs, MIT, Source code, License). The original has its version, a copyright line and four Microsoft links.
-   - "Snipping Tool" in the Print screen card reads "snip-rs".
+   - the About block's text and links (gravesnip, MIT, Source code, License). The original has its version, a copyright line and four Microsoft links.
+   - "Snipping Tool" in the Print screen card reads "gravesnip".
    Because of these cards our page is longer, so p2 and p3 line up only at the end of the page.
 6. **Text antialiasing.** The settings title and back arrow differ by sub-pixel weight only: their positions match, with an error of 5 to 7 grey levels. The landing hint's second half is 1 px to the left, from text width rounding.
 7. **No reference capture** for home in snip mode, home and settings in the light theme, or the editor view (which shares the home command bar). These were checked by eye only, on hidden-desktop captures:

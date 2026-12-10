@@ -35,13 +35,13 @@ jobs:
             $winmd = (Get-ChildItem $dir -Recurse -Filter Microsoft.UI.Xaml.winmd | Select-Object -First 1).FullName
           }
           if (-not $winmd) { throw 'Microsoft.UI.Xaml.winmd not in the package' }
-          "SNIP_RS_MUX_WINMD=$winmd" >> $env:GITHUB_ENV
+          "GRAVESNIP_MUX_WINMD=$winmd" >> $env:GITHUB_ENV
 
       - name: Tag matches the crate version
         shell: pwsh
         run: |
           $meta = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
-          $ver = ($meta.packages | Where-Object name -eq 'snip-rs').version
+          $ver = ($meta.packages | Where-Object name -eq 'gravesnip').version
           if ("v$ver" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME does not match version $ver" }
 
       - name: Test

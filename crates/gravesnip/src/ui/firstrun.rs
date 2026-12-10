@@ -4,7 +4,7 @@
 
 use super::markup::{esc, glyph, load, on_click, NS};
 use crate::strings::{tr, S};
-use snip_xaml as x;
+use gravesnip_xaml as x;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};

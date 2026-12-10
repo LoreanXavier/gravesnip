@@ -1,8 +1,8 @@
 //! Runs the built exe as a user would: `--install --quiet`, then the
 //! installed copy's `--uninstall --quiet`, which has to delete its own
 //! folder after it exits. Everything goes to a temp root and a test
-//! registry key; the user's profile, HKCU and running snip-rs are not
-//! touched (SNIP_RS_INSTANCE gives this run its own pipe and mutex).
+//! registry key; the user's profile, HKCU and running gravesnip are not
+//! touched (GRAVESNIP_INSTANCE gives this run its own pipe and mutex).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,12 +17,12 @@ struct Env {
 impl Env {
     fn new() -> Env {
         let id = std::process::id();
-        let root = std::env::temp_dir().join(format!("snip-rs-install-it-{id}"));
+        let root = std::env::temp_dir().join(format!("gravesnip-install-it-{id}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         Env {
             root,
-            key: format!("Software\\snip-rs-test\\it-{id}"),
+            key: format!("Software\\gravesnip-test\\it-{id}"),
             instance: format!("install-it-{id}"),
         }
     }
@@ -30,11 +30,11 @@ impl Env {
     fn run(&self, exe: &Path, args: &[&str]) -> i32 {
         Command::new(exe)
             .args(args)
-            .env("SNIP_RS_INSTALL_ROOT", &self.root)
-            .env("SNIP_RS_REG_ROOT", &self.key)
-            .env("SNIP_RS_INSTANCE", &self.instance)
+            .env("GRAVESNIP_INSTALL_ROOT", &self.root)
+            .env("GRAVESNIP_REG_ROOT", &self.key)
+            .env("GRAVESNIP_INSTANCE", &self.instance)
             .status()
-            .expect("run snip-rs")
+            .expect("run gravesnip")
             .code()
             .unwrap_or(-1)
     }
@@ -42,19 +42,19 @@ impl Env {
     fn installed(&self) -> PathBuf {
         self.root
             .join("Programs")
-            .join("snip-rs")
-            .join("snip-rs.exe")
+            .join("gravesnip")
+            .join("gravesnip.exe")
     }
 
     fn shortcut(&self) -> PathBuf {
         self.root
             .join("Start Menu")
             .join("Programs")
-            .join("snip-rs.lnk")
+            .join("gravesnip.lnk")
     }
 
     fn settings(&self) -> PathBuf {
-        self.root.join("snip-rs").join("settings.json")
+        self.root.join("gravesnip").join("settings.json")
     }
 
     /// `reg query` on the test key; None if the value or key is missing.
@@ -100,13 +100,13 @@ impl Drop for Env {
     }
 }
 
-const UNINSTALL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\snip-rs";
-const CLIP_CMD: &str = "Software\\Classes\\snip-rs.screenclip\\shell\\open\\command";
+const UNINSTALL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\gravesnip";
+const CLIP_CMD: &str = "Software\\Classes\\gravesnip.screenclip\\shell\\open\\command";
 
 #[test]
 fn install_then_self_uninstall_in_temp_root() {
     let e = Env::new();
-    let built = PathBuf::from(env!("CARGO_BIN_EXE_snip-rs"));
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
 
     assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
     let exe = e.installed();
@@ -133,7 +133,7 @@ fn install_then_self_uninstall_in_temp_root() {
     assert!(e
         .reg(
             "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            Some("snip-rs")
+            Some("gravesnip")
         )
         .is_some());
 
@@ -152,7 +152,7 @@ fn install_then_self_uninstall_in_temp_root() {
     assert_eq!(
         e.reg(
             "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            Some("snip-rs")
+            Some("gravesnip")
         ),
         None
     );

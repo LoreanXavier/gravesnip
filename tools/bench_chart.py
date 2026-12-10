@@ -1,7 +1,7 @@
 """Draws docs/benchmark.svg from docs/benchmarks.json.
 
 Same layout as the benchmark chart in LoreanXavier/WinCompositorGuard:
-dark panel, white bars for snip-rs, grey bars for Snipping Tool, the
+dark panel, white bars for gravesnip, grey bars for Snipping Tool, the
 ratio on the right of each row. Metrics without a measured value for both
 apps are left out (and listed on stderr), so the chart never shows a
 number that was not measured.

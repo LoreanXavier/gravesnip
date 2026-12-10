@@ -5,7 +5,7 @@
 //! against the font's cmap; docs/decisions/overlay.md lists the choices).
 
 use crate::overlay::layout::Id;
-use snip_core::uri::Mode;
+use gravesnip_core::uri::Mode;
 use std::sync::OnceLock;
 
 pub fn font_family() -> &'static str {

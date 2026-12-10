@@ -3,7 +3,7 @@
 # shells. Usage: screen-lock.sh lock <owner> | unlock | who
 # The lock is a directory (mkdir is atomic). A lock older than 5 minutes is
 # treated as stale and taken over.
-L="${SNIP_RS_SCREEN_LOCK:-${TEMP:-/tmp}/gravesnip-screen.lock}"
+L="${GRAVESNIP_SCREEN_LOCK:-${TEMP:-/tmp}/gravesnip-screen.lock}"
 case "$1" in
   lock)
     i=0
