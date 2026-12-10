@@ -115,7 +115,7 @@ fn unique(dir: &std::path::Path, name: &str) -> PathBuf {
 }
 
 pub fn run(first: Forwarded, lock: InstanceLock) {
-    let settings_path = Settings::default_path(&local_app_data());
+    let settings_path = crate::install::settings_path();
     let settings = Settings::load(&settings_path);
     apply_theme(&settings);
     // Keep the handler keys pointing at this exe (it may have moved or been
@@ -173,6 +173,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         });
         let _ = SetTimer(Some(hwnd), TIMER_HEARTBEAT, 500, None);
         crate::watchdog::start();
+        crate::update::start();
         instance::serve(|m| {
             QUEUE.lock().unwrap().push_back(m);
             let h = HWND(RESIDENT.load(Ordering::SeqCst) as _);

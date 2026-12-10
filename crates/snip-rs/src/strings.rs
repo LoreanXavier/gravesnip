@@ -375,4 +375,10 @@ strings! {
     OvNoWindows => "There are no windows to select", "Seçilecek pencere yok";
 
     // --- packaging (installer, updates) ---
+    UpdateTitle => "snip-rs {v} is available", "snip-rs {v} kullanıma sunuldu";
+    UpdateBody => "Select here to open the release page.", "Sürüm sayfasını açmak için burayı seçin.";
+    InstallFailed => "snip-rs couldn't be installed.", "snip-rs yüklenemedi.";
+    UninstallFailed => "snip-rs couldn't be removed completely.", "snip-rs tamamen kaldırılamadı.";
+    UninstallDone => "snip-rs was removed. Win+Shift+S and Print Screen go back to the app Windows picks next, usually Snipping Tool. If Windows asks which app to use, choose Snipping Tool.", "snip-rs kaldırıldı. Win+Shift+S ve Print Screen, Windows'un seçtiği sonraki uygulamaya, genellikle Ekran Alıntısı Aracı'na geri döner. Windows hangi uygulamanın kullanılacağını sorarsa Ekran Alıntısı Aracı'nı seçin.";
+    WinUiMissing => "snip-rs is installed, but the Microsoft.UI.Xaml 2.8 framework package was not found. Win+Shift+S works without it; the main window, editor and settings do not.\n\nOpen the instructions?", "snip-rs yüklendi, ancak Microsoft.UI.Xaml 2.8 çerçeve paketi bulunamadı. Win+Shift+S bu paket olmadan da çalışır; ana pencere, düzenleyici ve ayarlar çalışmaz.\n\nYönergeler açılsın mı?";
 }
