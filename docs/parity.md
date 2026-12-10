@@ -105,4 +105,8 @@ The nearest glyphs were found by rendering every code point from E700 to F8FF of
    - "Snipping Tool" in the Print screen card reads "snip-rs".
    Because of these cards our page is longer, so p2 and p3 line up only at the end of the page.
 6. **Text antialiasing.** The settings title and back arrow differ by sub-pixel weight only: their positions match, with an error of 5 to 7 grey levels. The landing hint's second half is 1 px to the left, from text width rounding.
-7. **Home in snip mode and the light theme** have no reference capture. They were checked by eye only: the selected segment, the borders and the light fills look right.
+7. **No reference capture** for home in snip mode, home and settings in the light theme, or the editor view (which shares the home command bar). These were checked by eye only, on hidden-desktop captures:
+   - the selected segment and its borders;
+   - the light fills;
+   - the light-theme descriptions and paths, which stay readable with the 78 % opacity;
+   - in the editor view, the command bar's bottom line and the editor's own bars, which are in place.
