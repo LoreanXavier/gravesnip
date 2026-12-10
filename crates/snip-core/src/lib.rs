@@ -6,4 +6,5 @@ pub mod geometry;
 pub mod pct;
 pub mod recording;
 pub mod settings;
+pub mod update;
 pub mod uri;
