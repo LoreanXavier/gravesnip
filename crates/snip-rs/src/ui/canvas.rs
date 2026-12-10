@@ -9,6 +9,7 @@
 use crate::capture::Frame;
 use snip_core::edit::doc::{Align, Doc, Item, TextBox};
 use snip_core::edit::ink::{Stroke, Tip};
+pub use snip_core::edit::ruler::Ruler;
 use snip_core::edit::shape::{self, Frame as BoxFrame, Kind, Shape};
 use snip_core::edit::view::View;
 use snip_core::edit::{Pt, RectF, Rgba};
@@ -189,63 +190,6 @@ pub struct Overlay {
     pub dark: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ruler {
-    /// Centre of the ruler or protractor, image space.
-    pub center: Pt,
-    pub angle: f32,
-    pub protractor: bool,
-}
-
-impl Ruler {
-    pub const LENGTH: f32 = 800.0;
-    pub const WIDTH: f32 = 80.0;
-    pub const RADIUS: f32 = 160.0;
-
-    /// The straight edge strokes snap to: the ruler's top edge.
-    pub fn edge(&self) -> (Pt, Pt) {
-        let c = self.center;
-        let h = Ruler::LENGTH / 2.0;
-        let y = c.y - Ruler::WIDTH / 2.0;
-        (
-            Pt::new(c.x - h, y).rotate_around(c, self.angle),
-            Pt::new(c.x + h, y).rotate_around(c, self.angle),
-        )
-    }
-
-    pub fn contains(&self, p: Pt) -> bool {
-        if self.protractor {
-            return p.dist(self.center) <= Ruler::RADIUS;
-        }
-        let l = p.rotate_around(self.center, -self.angle);
-        RectF::new(
-            self.center.x - Ruler::LENGTH / 2.0,
-            self.center.y - Ruler::WIDTH / 2.0,
-            Ruler::LENGTH,
-            Ruler::WIDTH,
-        )
-        .contains(l)
-    }
-
-    /// Moves a pen point that is near the edge onto it; `tol` in image px.
-    pub fn snap(&self, p: Pt, tol: f32) -> Option<Pt> {
-        if self.protractor {
-            let d = p.sub(self.center);
-            let len = d.len();
-            if (len - Ruler::RADIUS).abs() <= tol && len > 0.0 {
-                return Some(self.center.add(d.scale(Ruler::RADIUS / len)));
-            }
-            return None;
-        }
-        let (a, b) = self.edge();
-        let ab = b.sub(a);
-        let l2 = ab.x * ab.x + ab.y * ab.y;
-        let t = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / l2).clamp(0.0, 1.0);
-        let q = a.add(ab.scale(t));
-        (q.dist(p) <= tol).then_some(q)
-    }
-}
-
 struct Swap {
     chain: IDXGISwapChain1,
     target: Option<ID2D1Bitmap1>,
@@ -262,6 +206,10 @@ pub struct Surface {
     pub height: u32,
     composed: ID2D1Bitmap1,
     scratch: Option<ID2D1Bitmap1>,
+    /// Image space to target transform for items (identity when
+    /// composing, the view transform for the live item).
+    base: Matrix3x2,
+    presenting: bool,
     swap: Option<Swap>,
     round: ID2D1StrokeStyle,
     square: ID2D1StrokeStyle,
@@ -280,6 +228,12 @@ impl Surface {
             width: frame.width.max(1),
             height: frame.height.max(1),
         };
+        let max = unsafe { dc.GetMaximumBitmapSize() };
+        if size.width > max || size.height > max {
+            return Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_INVALIDARG,
+            ));
+        }
         let px = premultiply(frame);
         let image = unsafe {
             dc.CreateBitmap(
@@ -321,6 +275,8 @@ impl Surface {
             height: size.height,
             composed,
             scratch: None,
+            base: Matrix3x2::identity(),
+            presenting: false,
             swap: None,
             round,
             square,
@@ -337,8 +293,8 @@ impl Surface {
     }
 
     /// Redraws the document into the composed bitmap. `skip` hides one item
-    /// (the text box being edited); `live` is an item still being drawn.
-    pub fn compose(&mut self, doc: &Doc, skip: Option<usize>, live: Option<&Item>) -> Result<()> {
+    /// (the one being edited or moved, drawn live by `present`).
+    pub fn compose(&mut self, doc: &Doc, skip: Option<usize>) -> Result<()> {
         unsafe {
             self.dc.SetTarget(&self.composed);
             self.dc.BeginDraw();
@@ -360,16 +316,13 @@ impl Surface {
             }
             r = r.and(self.draw_item(it));
         }
-        if let Some(it) = live {
-            r = r.and(self.draw_item(it));
-        }
         let end = unsafe { self.dc.EndDraw(None, None) };
         unsafe { self.dc.SetTarget(None::<&ID2D1Image>) };
         r.and(end)
     }
 
     fn draw_item(&mut self, it: &Item) -> Result<()> {
-        unsafe { self.dc.SetTransform(&Matrix3x2::identity()) };
+        unsafe { self.dc.SetTransform(&self.base) };
         match it {
             Item::Stroke(s) => self.draw_stroke(s),
             Item::Shape(s) => self.draw_shape(s),
@@ -423,21 +376,28 @@ impl Surface {
     /// colour do not build up.
     fn draw_highlighter(&mut self, geom: &ID2D1PathGeometry, s: &Stroke) -> Result<()> {
         unsafe {
-            if self.scratch.is_none() {
-                let size = D2D_SIZE_U {
-                    width: self.width,
-                    height: self.height,
-                };
-                self.scratch = Some(self.dc.CreateBitmap(
-                    size,
-                    None,
-                    0,
-                    &bitmap_props(D2D1_BITMAP_OPTIONS_NONE),
-                )?);
-            }
-            let scratch = self.scratch.as_ref().unwrap();
-            self.dc.Flush(None, None)?;
-            scratch.CopyFromBitmap(None, &self.composed, None)?;
+            // While composing, the target can't be read: snapshot it. While
+            // presenting, the composed bitmap is the background as is.
+            let input: ID2D1Image = if self.presenting {
+                self.composed.cast()?
+            } else {
+                if self.scratch.is_none() {
+                    let size = D2D_SIZE_U {
+                        width: self.width,
+                        height: self.height,
+                    };
+                    self.scratch = Some(self.dc.CreateBitmap(
+                        size,
+                        None,
+                        0,
+                        &bitmap_props(D2D1_BITMAP_OPTIONS_NONE),
+                    )?);
+                }
+                let scratch = self.scratch.as_ref().unwrap();
+                self.dc.Flush(None, None)?;
+                scratch.CopyFromBitmap(None, &self.composed, None)?;
+                scratch.cast()?
+            };
             let flood = self.dc.CreateEffect(&CLSID_D2D1Flood)?;
             let c = color(s.color.with_alpha(255));
             let fc: [f32; 4] = [c.r, c.g, c.b, 1.0];
@@ -447,7 +407,7 @@ impl Surface {
                 bytes(&fc),
             )?;
             let blend = self.dc.CreateEffect(&CLSID_D2D1Blend)?;
-            blend.SetInput(0, &scratch.cast::<ID2D1Image>()?, true);
+            blend.SetInput(0, &input, true);
             blend.SetInput(1, &flood.GetOutput()?, true);
             let mode = D2D1_BLEND_MODE_DARKEN.0 as u32;
             blend.SetValue(
@@ -479,7 +439,7 @@ impl Surface {
         let c = f.center();
         unsafe {
             self.dc
-                .SetTransform(&Matrix3x2::rotation_around(f.rot, v(c)))
+                .SetTransform(&(Matrix3x2::rotation_around(f.rot, v(c)) * self.base))
         };
     }
 
@@ -690,6 +650,23 @@ impl Surface {
         }
     }
 
+    /// The panel shows one buffer pixel per DIP unless told otherwise;
+    /// buffers are in physical pixels, so scale them down.
+    pub fn set_scale(&self, scale: f32) -> Result<()> {
+        let Some(s) = self.swap.as_ref() else {
+            return Ok(());
+        };
+        let s2: IDXGISwapChain2 = s.chain.cast()?;
+        let k = 1.0 / scale.max(0.1);
+        unsafe {
+            s2.SetMatrixTransform(&DXGI_MATRIX_3X2_F {
+                _11: k,
+                _22: k,
+                ..Default::default()
+            })
+        }
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) -> Result<()> {
         let (w, h) = (w.max(1), h.max(1));
         let Some(s) = self.swap.as_mut() else {
@@ -711,7 +688,13 @@ impl Surface {
 
     /// Draws the composed document and the adorners into the swap chain.
     /// `scale` is the panel's composition scale (physical px per DIP).
-    pub fn present(&mut self, view: &View, ov: &Overlay, scale: f32) -> Result<()> {
+    pub fn present(
+        &mut self,
+        view: &View,
+        ov: &Overlay,
+        scale: f32,
+        live: Option<&Item>,
+    ) -> Result<()> {
         let Some(s) = self.swap.as_mut() else {
             return Ok(());
         };
@@ -731,7 +714,7 @@ impl Surface {
             self.dc.BeginDraw();
             self.dc.SetTransform(&Matrix3x2::identity());
             self.dc.Clear(Some(&color(Rgba::TRANSPARENT)));
-            let r = self.draw_view(view, ov, scale);
+            let r = self.draw_view(view, ov, scale, live);
             let end = self.dc.EndDraw(None, None);
             self.dc.SetTarget(None::<&ID2D1Image>);
             r?;
@@ -741,7 +724,13 @@ impl Surface {
         Ok(())
     }
 
-    fn draw_view(&mut self, view: &View, ov: &Overlay, scale: f32) -> Result<()> {
+    fn draw_view(
+        &mut self,
+        view: &View,
+        ov: &Overlay,
+        scale: f32,
+        live: Option<&Item>,
+    ) -> Result<()> {
         let o = view.origin();
         let z = view.zoom;
         // Image space -> physical pixels.
@@ -769,6 +758,18 @@ impl Surface {
                 Some(&rf(shown)),
                 None,
             );
+            if let Some(it) = live {
+                self.dc
+                    .PushAxisAlignedClip(&rf(shown), D2D1_ANTIALIAS_MODE_ALIASED);
+                self.base = m;
+                self.presenting = true;
+                let r = self.draw_item(it);
+                self.presenting = false;
+                self.base = Matrix3x2::identity();
+                self.dc.SetTransform(&m);
+                self.dc.PopAxisAlignedClip();
+                r?;
+            }
             // Line widths below are in view pixels: divide by zoom.
             let px = 1.0 / z;
             if let Some(c) = ov.crop {
@@ -899,8 +900,9 @@ impl Surface {
         unsafe {
             let body = self.brush(Rgba::rgb(0xF3F3F3).with_alpha(0xD8))?;
             let ink = self.brush(Rgba::rgb(0x202020))?;
+            let saved = self.current();
             self.dc
-                .SetTransform(&(Matrix3x2::rotation_around(r.angle, v(r.center)) * self.current()));
+                .SetTransform(&(Matrix3x2::rotation_around(r.angle, v(r.center)) * saved));
             if r.protractor {
                 let e = D2D1_ELLIPSE {
                     point: v(r.center),
@@ -957,10 +959,7 @@ impl Surface {
                     x += 10.0;
                 }
             }
-            let mut m = Matrix3x2::identity();
-            self.dc.GetTransform(&mut m);
-            self.dc
-                .SetTransform(&(Matrix3x2::rotation_around(-r.angle, v(r.center)) * m));
+            self.dc.SetTransform(&saved);
         }
         Ok(())
     }
@@ -1133,7 +1132,7 @@ mod tests {
             },
         }));
         d.add_redactions(&[RectF::new(360.0, 10.0, 30.0, 10.0)], None);
-        s.compose(&d, None, None).unwrap();
+        s.compose(&d, None).unwrap();
         let out = s.export(d.crop).unwrap();
         assert_eq!((out.width, out.height), (400, 300));
         // Redaction is black, opaque.

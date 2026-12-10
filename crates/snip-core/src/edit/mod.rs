@@ -10,7 +10,9 @@ pub mod history;
 pub mod ink;
 pub mod qr;
 pub mod redact;
+pub mod ruler;
 pub mod shape;
+pub mod tool;
 pub mod view;
 
 /// A point in floating point pixels.
@@ -24,9 +26,11 @@ impl Pt {
     pub const fn new(x: f32, y: f32) -> Pt {
         Pt { x, y }
     }
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, o: Pt) -> Pt {
         Pt::new(self.x + o.x, self.y + o.y)
     }
+    #[allow(clippy::should_implement_trait)]
     pub fn sub(self, o: Pt) -> Pt {
         Pt::new(self.x - o.x, self.y - o.y)
     }
