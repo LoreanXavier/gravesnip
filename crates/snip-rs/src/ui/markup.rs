@@ -48,7 +48,11 @@ pub fn on_click(root: &x::FrameworkElement, name: &str, f: impl Fn() + Send + Sy
     }
 }
 
-pub fn on_toggled(root: &x::FrameworkElement, name: &str, f: impl Fn(bool) + Send + Sync + 'static) {
+pub fn on_toggled(
+    root: &x::FrameworkElement,
+    name: &str,
+    f: impl Fn(bool) + Send + Sync + 'static,
+) {
     if let Some(t) = find::<x::ToggleSwitch>(root, name) {
         if let Ok(r) = t.Toggled(move |s, _| {
             if let Some(t) = s.as_ref().and_then(|s| s.cast::<x::ToggleSwitch>().ok()) {
@@ -68,7 +72,11 @@ pub fn on_checked(root: &x::FrameworkElement, name: &str, f: impl Fn() + Send + 
     }
 }
 
-pub fn on_selection(root: &x::FrameworkElement, name: &str, f: impl Fn(i32) + Send + Sync + 'static) {
+pub fn on_selection(
+    root: &x::FrameworkElement,
+    name: &str,
+    f: impl Fn(i32) + Send + Sync + 'static,
+) {
     if let Some(c) = find::<x::Selector>(root, name) {
         if let Ok(r) = c.SelectionChanged(move |s, _| {
             if let Some(c) = s.as_ref().and_then(|s| s.cast::<x::Selector>().ok()) {
@@ -100,7 +108,11 @@ pub fn set_text(root: &x::FrameworkElement, name: &str, text: &str) {
 
 pub fn set_visible(root: &x::FrameworkElement, name: &str, visible: bool) {
     if let Some(e) = find::<x::UIElement>(root, name) {
-        let _ = e.SetVisibility(if visible { x::Visibility::Visible } else { x::Visibility::Collapsed });
+        let _ = e.SetVisibility(if visible {
+            x::Visibility::Visible
+        } else {
+            x::Visibility::Collapsed
+        });
     }
 }
 

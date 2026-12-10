@@ -128,7 +128,10 @@ impl Settings {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
+        )?;
         std::fs::rename(&tmp, path)
     }
 
@@ -153,7 +156,11 @@ mod tests {
         let d = tmpdir("rt");
         let p = Settings::default_path(&d);
         assert_eq!(Settings::load(&p), Settings::default());
-        let s = Settings { multiple_windows: true, theme: Theme::Dark, ..Default::default() };
+        let s = Settings {
+            multiple_windows: true,
+            theme: Theme::Dark,
+            ..Default::default()
+        };
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);
         std::fs::write(&p, r#"{"snip_outline":true,"future_field":42}"#).unwrap();

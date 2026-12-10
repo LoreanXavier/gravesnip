@@ -15,14 +15,21 @@ const FONT: &str = "Segoe Fluent Icons,Segoe MDL2 Assets";
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
-    static ROOT: RefCell<Option<x::FrameworkElement>> = const { RefCell::new(None) };
+    /// Every window built from this page (the main window and extra
+    /// editor windows), keyed by HWND; the capture controls act on all.
+    static ROOT: RefCell<Vec<(isize, x::FrameworkElement)>> = const { RefCell::new(Vec::new()) };
     static SETTINGS: RefCell<Option<x::FrameworkElement>> = const { RefCell::new(None) };
     static RECORD: Cell<bool> = const { Cell::new(false) };
     static MODE: Cell<usize> = const { Cell::new(0) };
     static DELAY: Cell<usize> = const { Cell::new(0) };
 }
 
-pub const MODES: [(&str, u32); 4] = [("rectangle", 0xF407), ("window", 0xF7ED), ("fullscreen", 0xE740), ("freeform", 0xF408)];
+pub const MODES: [(&str, u32); 4] = [
+    ("rectangle", 0xF407),
+    ("window", 0xF7ED),
+    ("fullscreen", 0xE740),
+    ("freeform", 0xF408),
+];
 pub const DELAYS: [u32; 4] = [0, 3, 5, 10];
 
 pub fn main_hwnd() -> HWND {
@@ -46,11 +53,17 @@ fn delay_label(i: usize) -> String {
 }
 
 fn icon(cp: u32, size: u32) -> String {
-    format!(r#"<FontIcon Glyph="{}" FontSize="{size}" FontFamily="{FONT}"/>"#, glyph(cp))
+    format!(
+        r#"<FontIcon Glyph="{}" FontSize="{size}" FontFamily="{FONT}"/>"#,
+        glyph(cp)
+    )
 }
 
 fn tip(text: &str) -> String {
-    format!(r#"ToolTipService.ToolTip="{0}" AutomationProperties.Name="{0}""#, esc(text))
+    format!(
+        r#"ToolTipService.ToolTip="{0}" AutomationProperties.Name="{0}""#,
+        esc(text)
+    )
 }
 
 /// One half of the snip/record switch: the selected half gets a raised
@@ -73,13 +86,20 @@ fn page_xaml() -> String {
     let mode_items: String = (0..MODES.len())
         .map(|i| format!(r#"<MenuFlyoutItem x:Name="Mode{i}" Text="{}"><MenuFlyoutItem.Icon>{}</MenuFlyoutItem.Icon></MenuFlyoutItem>"#, esc(mode_label(i)), icon(MODES[i].1, 16)))
         .collect();
-    let delay_items: String = (0..DELAYS.len()).map(|i| format!(r#"<MenuFlyoutItem x:Name="Delay{i}" Text="{}"/>"#, esc(&delay_label(i)))).collect();
+    let delay_items: String = (0..DELAYS.len())
+        .map(|i| {
+            format!(
+                r#"<MenuFlyoutItem x:Name="Delay{i}" Text="{}"/>"#,
+                esc(&delay_label(i))
+            )
+        })
+        .collect();
     let subtle = r#"Background="Transparent" BorderThickness="0" Padding="0" Height="32" VerticalAlignment="Center""#;
     format!(
         r#"<Grid {NS} x:Name="Shell" Background="Transparent">
 <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 <Grid x:Name="TopBar" BorderThickness="0,0,0,1" BorderBrush="{{ThemeResource CardStrokeColorDefaultBrush}}">
-  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <StackPanel Orientation="Horizontal" Padding="16,0,0,0" Spacing="8" VerticalAlignment="Center">
     <Button x:Name="NewCapture" MinWidth="76" Height="32" Padding="11,0,12,0" {new_tip}>
       <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="{plus}" FontSize="16" FontFamily="{FONT}" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}"/><TextBlock Text="{new}" VerticalAlignment="Center"/></StackPanel>
@@ -100,20 +120,25 @@ fn page_xaml() -> String {
         <FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
       <Button.Flyout><MenuFlyout Placement="Bottom">{delay_items}</MenuFlyout></Button.Flyout>
     </Button>
-    <Border Width="1" Height="32" Margin="2,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
+    <Border x:Name="TextSep" Width="1" Height="32" Margin="2,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
     <Button x:Name="TextExtractor" Width="36" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
   </StackPanel>
-  <Button x:Name="More" Grid.Column="1" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
+  <Grid x:Name="EditorMiddle" Grid.Column="1"/>
+  <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+  <Grid x:Name="EditorRight"/>
+  <Button x:Name="More" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
     {more}
     <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight">
       <MenuFlyoutItem x:Name="OpenFile" Text="{open}"><MenuFlyoutItem.Icon>{openi}</MenuFlyoutItem.Icon><MenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control" Key="O"/></MenuFlyoutItem.KeyboardAccelerators></MenuFlyoutItem>
       <MenuFlyoutItem x:Name="OpenSettings" Text="{settings}"><MenuFlyoutItem.Icon>{gear}</MenuFlyoutItem.Icon></MenuFlyoutItem>
     </MenuFlyout></Button.Flyout>
   </Button>
+  </StackPanel>
 </Grid>
 <Grid x:Name="Landing" Grid.Row="1">
   <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14"/>
 </Grid>
+<Grid x:Name="EditorBody" Grid.Row="1" Visibility="Collapsed"/>
 <Grid x:Name="SettingsHost" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"/>
 </Grid>"#,
         new_tip = tip(tr(S::NewTip)),
@@ -140,10 +165,19 @@ fn page_xaml() -> String {
 
 /// The landing hint: "Press ⊞ + Shift + S to start a snip", keys in bold.
 fn set_hint(root: &x::FrameworkElement) {
-    let Some(t) = find::<x::TextBlock>(root, "Hint") else { return };
+    let Some(t) = find::<x::TextBlock>(root, "Hint") else {
+        return;
+    };
     let rec = RECORD.with(|r| r.get());
     let key = if rec { "R" } else { "S" };
-    let (press, rest) = (tr(S::Press), tr(if rec { S::PressToRecord } else { S::PressToSnip }));
+    let (press, rest) = (
+        tr(S::Press),
+        tr(if rec {
+            S::PressToRecord
+        } else {
+            S::PressToSnip
+        }),
+    );
     // Built as text so the bold runs come out of XAML, not code.
     // The Windows key is drawn as four squares in the text colour.
     let logo = r#"<Grid Width="11" Height="11" Margin="4,1,0,0" VerticalAlignment="Center"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions><Rectangle Margin="0,0,0.5,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Column="1" Margin="0.5,0,0,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Margin="0,0.5,0.5,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Grid.Column="1" Margin="0.5,0.5,0,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/></Grid>"#;
@@ -181,12 +215,73 @@ fn set_kind(record: bool) {
     });
 }
 
-fn with_root(f: impl FnOnce(&x::FrameworkElement)) {
+fn with_root(f: impl Fn(&x::FrameworkElement)) {
+    let roots: Vec<x::FrameworkElement> =
+        ROOT.with(|r| r.borrow().iter().map(|(_, e)| e.clone()).collect());
+    for root in &roots {
+        f(root);
+    }
+}
+
+fn with_main(f: impl FnOnce(&x::FrameworkElement)) {
+    if let Some(root) = page(main_hwnd()) {
+        f(&root);
+    }
+}
+
+/// The page of a window built here (main or extra editor window).
+pub fn page(hwnd: HWND) -> Option<x::FrameworkElement> {
     ROOT.with(|r| {
-        if let Some(root) = r.borrow().as_ref() {
-            f(root)
-        }
-    });
+        r.borrow()
+            .iter()
+            .find(|(h, _)| *h == hwnd.0 as isize)
+            .map(|(_, e)| e.clone())
+    })
+}
+
+/// Makes sure the main window exists; returns it.
+pub fn main_window() -> Option<HWND> {
+    ensure_window().then(main_hwnd)
+}
+
+/// Another window with the same top bar, for "Multiple windows".
+pub fn new_window() -> Option<HWND> {
+    let root = build().ok()?;
+    super::set_theme(&root, super::is_dark());
+    let el = root.cast::<x::UIElement>().ok()?;
+    let h = super::create_window(tr(S::AppName), &el, (1100, 720), (500, 360)).ok()?;
+    ROOT.with(|r| r.borrow_mut().push((h.0 as isize, root)));
+    Some(h)
+}
+
+/// Removes a window's page when the window goes away.
+pub fn forget(hwnd: HWND) {
+    ROOT.with(|r| r.borrow_mut().retain(|(h, _)| *h != hwnd.0 as isize));
+    if hwnd == main_hwnd() {
+        MAIN.store(0, Ordering::SeqCst);
+        SETTINGS.with(|r| *r.borrow_mut() = None);
+    }
+}
+
+/// Switches a window between the landing hint and the editor.
+pub fn show_editor(hwnd: HWND, on: bool) {
+    if let Some(root) = page(hwnd) {
+        set_visible(&root, "SettingsHost", false);
+        set_visible(&root, "TopBar", true);
+        set_visible(&root, "Landing", !on);
+        set_visible(&root, "EditorBody", on);
+        set_visible(&root, "EditorMiddle", on);
+        set_visible(&root, "EditorRight", on);
+        set_visible(&root, "More", !on);
+        // The editor's own Scan text replaces the text extractor button.
+        set_visible(&root, "TextSep", !on);
+        set_visible(&root, "TextExtractor", !on);
+    }
+}
+
+/// Opens the settings page in the main window (from any window).
+pub fn settings_from(_hwnd: HWND) {
+    open_settings();
 }
 
 fn new_capture() {
@@ -202,7 +297,10 @@ fn new_capture() {
 fn build() -> windows_core::Result<x::FrameworkElement> {
     let root = load(&page_xaml())?;
     let s = crate::app::settings();
-    let m = MODES.iter().position(|(n, _)| Some(*n) == s.last_mode.as_deref()).unwrap_or(0);
+    let m = MODES
+        .iter()
+        .position(|(n, _)| Some(*n) == s.last_mode.as_deref())
+        .unwrap_or(0);
     MODE.with(|c| c.set(m));
     if let Some(i) = find::<x::FontIcon>(&root, "ModeIcon") {
         let _ = i.SetGlyph(&char::from_u32(MODES[m].1).unwrap().to_string());
@@ -210,7 +308,7 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
     on_click(&root, "NewCapture", new_capture);
     on_click(&root, "KindSnip", || set_kind(false));
     on_click(&root, "KindRecord", || set_kind(true));
-    for i in 0..MODES.len() {
+    for (i, _) in MODES.iter().enumerate() {
         on_click(&root, &format!("Mode{i}"), move || {
             MODE.with(|c| c.set(i));
             with_root(|root| {
@@ -226,7 +324,9 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
             with_root(|root| set_visible(root, "DelaySlash", i == 0));
         });
     }
-    on_click(&root, "TextExtractor", || crate::app::post(vec!["--text".into()]));
+    on_click(&root, "TextExtractor", || {
+        crate::app::post(vec!["--text".into()])
+    });
     on_click(&root, "OpenSettings", show_settings);
     on_click(&root, "OpenFile", || {
         if let Some(p) = crate::dialogs::pick_image(main_hwnd()) {
@@ -249,15 +349,18 @@ fn ensure_window() -> bool {
         }
     };
     super::set_theme(&root, super::is_dark());
-    let Ok(el) = root.cast::<x::UIElement>() else { return false };
+    let Ok(el) = root.cast::<x::UIElement>() else {
+        return false;
+    };
     match super::create_window(tr(S::AppName), &el, (1100, 720), (500, 360)) {
         Ok(h) => {
             MAIN.store(h.0 as isize, Ordering::SeqCst);
-            ROOT.with(|r| *r.borrow_mut() = Some(root));
-            super::on_close(h, || {
-                MAIN.store(0, Ordering::SeqCst);
-                ROOT.with(|r| *r.borrow_mut() = None);
-                SETTINGS.with(|r| *r.borrow_mut() = None);
+            ROOT.with(|r| r.borrow_mut().push((h.0 as isize, root)));
+            super::on_close(h, move || {
+                if !super::editor::confirm_close(h) {
+                    return false;
+                }
+                forget(h);
                 true
             });
             true
@@ -284,20 +387,25 @@ pub fn open_settings() {
 }
 
 fn show_home() {
-    with_root(|root| {
+    let editing = super::editor::has_doc(main_hwnd());
+    with_main(|root| {
         set_visible(root, "SettingsHost", false);
         set_visible(root, "TopBar", true);
-        set_visible(root, "Landing", true);
+        set_visible(root, "Landing", !editing);
     });
+    show_editor(main_hwnd(), editing);
 }
 
 fn show_settings() {
     let have = SETTINGS.with(|s| s.borrow().is_some());
     if !have {
-        match super::settings::build(|| show_home()) {
+        match super::settings::build(show_home) {
             Ok(page) => {
-                with_root(|root| {
-                    if let (Some(host), Ok(el)) = (find::<x::Panel>(root, "SettingsHost"), page.cast::<x::UIElement>()) {
+                with_main(|root| {
+                    if let (Some(host), Ok(el)) = (
+                        find::<x::Panel>(root, "SettingsHost"),
+                        page.cast::<x::UIElement>(),
+                    ) {
                         if let Ok(c) = host.Children() {
                             let _ = c.Append(&el);
                         }
@@ -313,9 +421,10 @@ fn show_settings() {
     } else {
         refresh_settings();
     }
-    with_root(|root| {
+    with_main(|root| {
         set_visible(root, "TopBar", false);
         set_visible(root, "Landing", false);
+        set_visible(root, "EditorBody", false);
         set_visible(root, "SettingsHost", true);
     });
 }

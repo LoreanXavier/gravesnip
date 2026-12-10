@@ -21,14 +21,11 @@ pub fn open_settings() {
 }
 
 pub fn open_file(p: &Path) {
-    // The editor canvas lands with the editor module; until then the main
-    // window opens so the request is not lost.
-    let _ = p;
-    open_home();
+    crate::ui::editor::open_path(p);
 }
 
-pub fn open_frame(_f: Frame, _p: Option<&Path>) {
-    open_home();
+pub fn open_frame(f: Frame, p: Option<&Path>) {
+    crate::ui::editor::open_frame(f, p.map(Path::to_path_buf));
 }
 
 pub fn theme_changed() {

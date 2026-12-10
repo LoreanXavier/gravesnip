@@ -50,7 +50,10 @@ fn xaml() -> String {
 /// Shows the prompt if we are not the handler yet and it was never shown.
 pub fn maybe_show() {
     let s = crate::app::settings();
-    if s.handler_prompt_done || crate::registration::is_default_handler() || WIN.load(Ordering::SeqCst) != 0 {
+    if s.handler_prompt_done
+        || crate::registration::is_default_handler()
+        || WIN.load(Ordering::SeqCst) != 0
+    {
         return;
     }
     let Ok(root) = load(&xaml()) else { return };
@@ -64,7 +67,9 @@ pub fn maybe_show() {
         crate::app::update_settings(|s| s.handler_prompt_done = true);
         close();
     });
-    let Ok(el) = root.cast::<x::UIElement>() else { return };
+    let Ok(el) = root.cast::<x::UIElement>() else {
+        return;
+    };
     if let Ok(h) = super::create_window(tr(S::AppName), &el, (520, 300), (420, 260)) {
         WIN.store(h.0 as isize, Ordering::SeqCst);
         super::on_close(h, || {

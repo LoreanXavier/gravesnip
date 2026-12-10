@@ -17,7 +17,10 @@ pub fn start() {
             if beat != 0 && crate::metrics::now_ms().saturating_sub(beat) > 4000 {
                 crate::metrics::event("watchdog_restart", &[]);
                 if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).arg("--background").arg("--after-watchdog").spawn();
+                    let _ = std::process::Command::new(exe)
+                        .arg("--background")
+                        .arg("--after-watchdog")
+                        .spawn();
                 }
                 std::process::exit(3);
             }
