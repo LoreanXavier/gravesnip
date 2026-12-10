@@ -1332,6 +1332,43 @@ pub unsafe fn icon_text_button(cx: &Ctx, r: &Rect, glyph: &str, label: &str, l: 
     focus(cx, r, l, 4.0);
 }
 
+/// AccentButtonStyle with a glyph and a label, centred (8 DIP apart).
+pub unsafe fn accent_button(cx: &Ctx, r: &Rect, glyph: &str, label: &str, l: Look) {
+    let fr = rf(r);
+    let bg = if l.pressed {
+        cx.pal.accent_fill_pressed()
+    } else if l.hover {
+        cx.pal.accent_fill_hover()
+    } else {
+        cx.pal.accent_fill()
+    };
+    fill(cx.rt, fr, cx.pxf(4.0), bg);
+    let fg = cx.pal.text_on_accent();
+    let g = cx.pxf(16.0);
+    let tw = cx.fonts.measure(Face::Text, cx.pxf(14.0), label).0;
+    let x = (fr.left + fr.right - (g + cx.pxf(8.0) + tw)) / 2.0;
+    let gr = D2D_RECT_F {
+        left: x,
+        right: x + g,
+        ..fr
+    };
+    cx.fonts.draw(cx.rt, Face::Icon, g, glyph, gr, fg, true);
+    let tr = D2D_RECT_F {
+        left: x + g + cx.pxf(8.0),
+        right: fr.right,
+        ..fr
+    };
+    cx.fonts
+        .draw(cx.rt, Face::Text, cx.pxf(14.0), label, tr, fg, false);
+    focus(cx, r, l, 4.0);
+}
+
+/// A line of 14 px text centred in `r` (the recording duration timer).
+pub unsafe fn centered_text(cx: &Ctx, r: &Rect, text: &str, argb: u32) {
+    cx.fonts
+        .draw(cx.rt, Face::Text, cx.pxf(14.0), text, rf(r), argb, true);
+}
+
 /// InfoBar-like message centred under `below`: icon and one line of text.
 pub unsafe fn toast(cx: &Ctx, below: &Rect, glyph: &str, icon_argb: u32, text: &str) {
     let size = cx.pxf(14.0);

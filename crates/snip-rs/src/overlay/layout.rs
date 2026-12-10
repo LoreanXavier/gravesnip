@@ -45,6 +45,12 @@ pub enum Id {
     Undo,
     Redo,
     Delete,
+    // Recording bar before recording starts
+    RecStart,
+    RecTimer,
+    RecMic,
+    RecSystem,
+    RecCancel,
     // Not clickable
     Separator,
 }
@@ -159,6 +165,33 @@ pub fn picker_bar(format_w: f64) -> Vec<Item> {
 }
 
 /// Text extractor bar. `copy_w` is the measured "Copy all text" button.
+/// The original's RecordingOverlayToolbar before recording: ContentGrid
+/// MinHeight 50, Padding 5,0,4,0, radius 7.
+pub const RECORD_BAR: BarStyle = BarStyle {
+    border: 1.0,
+    pad_x: 4.0,
+    pad_y: 0.0,
+    min_h: 50.0,
+    min_w: 0.0,
+    spacing: 0.0,
+    radius: 7.0,
+};
+
+/// Start (accent, MinWidth 94, margin 0,0,4,0), the duration timer
+/// (margin 8,0,8,0), microphone and system audio toggles, a 1x24
+/// separator (margin 4,0,4,0) and Cancel. `start_w` and `timer_w` are the
+/// measured widths.
+pub fn record_bar(start_w: f64, timer_w: f64) -> Vec<Item> {
+    vec![
+        item(Id::RecStart, start_w.max(94.0), 32.0, 1.0, 4.0),
+        item(Id::RecTimer, timer_w, 20.0, 8.0, 8.0),
+        item(Id::RecMic, 32.0, 32.0, 0.0, 0.0),
+        item(Id::RecSystem, 32.0, 32.0, 0.0, 0.0),
+        sep(4.0, 4.0),
+        item(Id::RecCancel, 32.0, 32.0, 0.0, 0.0),
+    ]
+}
+
 pub fn text_bar(copy_w: f64) -> Vec<Item> {
     vec![
         item(Id::Back, 32.0, 32.0, 4.0, 0.0),
@@ -314,7 +347,7 @@ pub fn hit(items: &[(Id, Rect)], x: i32, y: i32) -> Option<Id> {
 pub fn focusable(items: &[(Id, Rect)]) -> Vec<Id> {
     items
         .iter()
-        .filter(|(id, _)| !id.is_separator())
+        .filter(|(id, _)| !id.is_separator() && *id != Id::RecTimer)
         .map(|(id, _)| *id)
         .collect()
 }

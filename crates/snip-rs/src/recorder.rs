@@ -22,11 +22,18 @@ pub use gif::export_gif;
 use crate::capture::Monitor;
 use snip_core::geometry::Rect;
 
-/// Called by the app when the user picked a region to record: countdown,
-/// then recording with the control bar. Returns immediately.
-pub fn start(rect: Rect, monitor: Monitor, api: Option<(Option<String>, String)>) {
+/// Called by the app when the user picked a region to record and pressed
+/// Start: countdown, then recording with the control bar. `audio` is the
+/// overlay's (microphone, system audio) choice; None uses the settings
+/// defaults. Returns immediately.
+pub fn start(
+    rect: Rect,
+    monitor: Monitor,
+    api: Option<(Option<String>, String)>,
+    audio: Option<(bool, bool)>,
+) {
     crate::metrics::event("recording_requested", &[]);
-    ui::begin(rect, monitor, api);
+    ui::begin(rect, monitor, api, audio);
 }
 
 /// Hidden CLI `--test-record <seconds> <out.mp4> [codec] [fps] [resolution]`.

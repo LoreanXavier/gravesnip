@@ -59,6 +59,15 @@ pub const ARROW: &str = "\u{EA4F}";
 pub const UNDO: &str = "\u{E7A7}";
 pub const REDO: &str = "\u{E7A6}";
 pub const DELETE: &str = "\u{E74D}";
+/// RecordGlyph E7C8 in the original's font; same code point here.
+pub const RECORD: &str = "\u{E7C8}";
+pub const MIC_ON: &str = "\u{E720}";
+pub const MIC_OFF: &str = "\u{F781}";
+/// SystemAudioOnGlyph E7F3 (a screen with a speaker in Segoe Fluent).
+pub const SYSTEM_AUDIO_ON: &str = "\u{E7F3}";
+/// SystemAudioOffGlyph is E9E4 in the original's font, which Segoe Fluent
+/// Icons lacks; Mute (E74F) is the nearest.
+pub const SYSTEM_AUDIO_OFF: &str = "\u{E74F}";
 pub const SAVE: &str = "\u{E74E}";
 pub const CHECK: &str = "\u{E73E}";
 pub const INFO: &str = "\u{E946}";
@@ -76,7 +85,13 @@ pub fn for_mode(m: Mode) -> &'static str {
 /// Glyph of a bar item; the mode dropdown shows the current mode instead.
 pub fn for_id(id: Id) -> &'static str {
     match id {
-        Id::KindSwitch | Id::Separator | Id::ModeDrop | Id::Format | Id::Capture => "",
+        Id::KindSwitch | Id::Separator | Id::ModeDrop | Id::Format | Id::Capture | Id::RecTimer => {
+            ""
+        }
+        Id::RecStart => RECORD,
+        Id::RecMic => MIC_ON,
+        Id::RecSystem => SYSTEM_AUDIO_ON,
+        Id::RecCancel => CLOSE,
         Id::QuickMarkup => QUICK_MARKUP,
         Id::ColorPicker => EYEDROPPER,
         Id::TextExtractor => TEXT_EXTRACT,
@@ -105,7 +120,12 @@ pub fn for_id(id: Id) -> &'static str {
 }
 
 #[cfg(test)]
-const ALL: [&str; 39] = [
+const ALL: [&str; 44] = [
+    RECORD,
+    MIC_ON,
+    MIC_OFF,
+    SYSTEM_AUDIO_ON,
+    SYSTEM_AUDIO_OFF,
     CAMERA,
     VIDEO,
     RECTANGLE,

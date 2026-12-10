@@ -582,8 +582,34 @@ fn on_overlay_done() {
                 });
             }
         }
-        Outcome::RecordRegion { rect, monitor } => {
-            crate::recorder::start(rect, monitor, api.map(|c| (c.redirect, c.correlation)));
+        Outcome::RecordRegion {
+            rect,
+            monitor,
+            mic,
+            system,
+        } => {
+            // Hidden-desktop tests stop here: recording would capture the
+            // user's real screen.
+            if std::env::var_os("SNIP_RS_TEST_QUIET").is_some() {
+                metrics::event(
+                    "test_record_region",
+                    &[
+                        ("x", rect.left as f64),
+                        ("y", rect.top as f64),
+                        ("w", rect.width() as f64),
+                        ("h", rect.height() as f64),
+                        ("mic", mic as i32 as f64),
+                        ("system", system as i32 as f64),
+                    ],
+                );
+                return;
+            }
+            crate::recorder::start(
+                rect,
+                monitor,
+                api.map(|c| (c.redirect, c.correlation)),
+                Some((mic, system)),
+            );
         }
     }
 }

@@ -135,10 +135,13 @@ pub enum Outcome {
         /// What happens after the clipboard (quick markup's split button).
         post: Post,
     },
-    /// Recording region chosen.
+    /// Recording region chosen and Start pressed, with the microphone and
+    /// system audio toggles of the recording bar.
     RecordRegion {
         rect: Rect,
         monitor: Monitor,
+        mic: bool,
+        system: bool,
     },
 }
 
@@ -353,6 +356,12 @@ struct State {
     focus: Option<Id>,
     /// The keyboard moved the pointer (arrow keys): draw our own crosshair.
     kbd: bool,
+    /// Recording bar toggles before recording (from the settings defaults).
+    rec_mic: bool,
+    rec_sys: bool,
+    /// Whether a microphone exists; looked up when the recording bar first
+    /// shows.
+    mic_ok: Option<bool>,
     /// Window mode: the window the arrow keys picked (index in `windows`).
     win_pick: Option<usize>,
     /// Keyboard focus inside an open colour flyout (a swatch or the slider).
@@ -550,6 +559,9 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         kbd: false,
         win_pick: None,
         fly_focus: None,
+        rec_mic: crate::app::settings().mic_on_by_default,
+        rec_sys: crate::app::settings().system_audio_on_by_default,
+        mic_ok: None,
         shift: false,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
@@ -626,7 +638,37 @@ fn start_aux(st: &mut State) {
     } else {
         st.aux = Aux::None;
         st.toast = None;
+        if st.kind == Kind::Record {
+            show_toast(st, tr(S::OvRecHelper), ToastKind::Info);
+        }
     }
+}
+
+/// The recording bar replaces the capture bar once an area is drawn.
+fn record_ready(st: &State) -> bool {
+    st.kind == Kind::Record && st.aux == Aux::None && st.sel.is_some()
+}
+
+/// Start on the recording bar (or Enter): the area, its monitor and the
+/// audio toggles.
+fn record_outcome(st: &State) -> Option<Outcome> {
+    let r = st.sel?;
+    let monitor = st
+        .wins
+        .iter()
+        .find(|w| w.mon.rect.contains(Point::new(r.left, r.top)))
+        .map(|w| w.mon.clone())?;
+    Some(Outcome::RecordRegion {
+        rect: r,
+        monitor,
+        mic: st.rec_mic && st.mic_ok == Some(true),
+        system: st.rec_sys,
+    })
+}
+
+fn timer_label() -> &'static str {
+    // TimerControl: hours, minutes, seconds split by U+2236 (RATIO).
+    "00\u{2236}00\u{2236}00"
 }
 
 fn reset_selection(st: &mut State) {
@@ -785,6 +827,17 @@ fn bars(st: &State) -> Vec<Bar> {
     let tb = toolbar_win(st);
     let w = &st.wins[tb];
     let (style, items) = match st.aux {
+        Aux::None if record_ready(st) => {
+            let start = st
+                .fonts
+                .measure(draw::Face::Text, 14.0, tr(S::OvRecStart))
+                .0 as f64;
+            let timer = st.fonts.measure(draw::Face::Text, 14.0, timer_label()).0 as f64;
+            (
+                layout::RECORD_BAR,
+                layout::record_bar((11.0 + 16.0 + 8.0 + start + 11.0).ceil(), timer.ceil()),
+            )
+        }
         Aux::None => (
             layout::CAPTURE_BAR,
             layout::main_bar(layout::MainBar {
@@ -1393,6 +1446,41 @@ unsafe fn draw_bar(st: &State, cx: &Ctx, bar: &Bar) {
                     ..l
                 },
             ),
+            Id::RecStart => draw::accent_button(cx, r, glyphs::RECORD, tr(S::OvRecStart), l),
+            Id::RecTimer => {
+                // DurationTimerControlForegroundBrush_Inactive:
+                // SystemBaseMediumColor (60 % of the text colour).
+                let c = if cx.pal.dark {
+                    0x99FF_FFFF
+                } else {
+                    0x9900_0000
+                };
+                draw::centered_text(cx, r, timer_label(), c)
+            }
+            Id::RecMic => draw::subtle_button(
+                cx,
+                r,
+                if st.rec_mic && st.mic_ok == Some(true) {
+                    glyphs::MIC_ON
+                } else {
+                    glyphs::MIC_OFF
+                },
+                Look {
+                    disabled: st.mic_ok != Some(true),
+                    ..l
+                },
+            ),
+            Id::RecSystem => draw::subtle_button(
+                cx,
+                r,
+                if st.rec_sys {
+                    glyphs::SYSTEM_AUDIO_ON
+                } else {
+                    glyphs::SYSTEM_AUDIO_OFF
+                },
+                l,
+            ),
+            Id::RecCancel => draw::subtle_button(cx, r, glyphs::CLOSE, l),
             Id::Capture => {}
             Id::CaptureMenu => {
                 if let Some(m) = capture {
@@ -1527,7 +1615,14 @@ fn hint_text(st: &State, id: Id) -> Option<&'static str> {
         Id::Align => S::OvAlign,
         Id::TextColor => S::OvTextColor,
         Id::TextBg => S::OvTextHighlight,
-        Id::KindSwitch | Id::CaptureMenu | Id::Separator => return None,
+        Id::RecStart => S::OvRecStartTip,
+        Id::RecMic if st.mic_ok != Some(true) => return None,
+        Id::RecMic if st.rec_mic => S::OvMicMute,
+        Id::RecMic => S::OvMicUnmute,
+        Id::RecSystem if st.rec_sys => S::OvSysMute,
+        Id::RecSystem => S::OvSysUnmute,
+        Id::RecCancel => S::OvRecCancelTip,
+        Id::KindSwitch | Id::CaptureMenu | Id::Separator | Id::RecTimer => return None,
     }))
 }
 
@@ -2847,7 +2942,15 @@ fn select_tool(st: &mut State, t: InkTool) {
 fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
     match h {
         Hot::Bar(id) => match id {
-            Id::Close | Id::Delete | Id::Cancel => return Some(Outcome::Cancelled),
+            Id::Close | Id::Delete | Id::Cancel | Id::RecCancel => return Some(Outcome::Cancelled),
+            Id::RecStart => return record_outcome(st),
+            Id::RecMic => {
+                if st.mic_ok == Some(true) {
+                    st.rec_mic = !st.rec_mic;
+                }
+            }
+            Id::RecSystem => st.rec_sys = !st.rec_sys,
+            Id::RecTimer => {}
             Id::KindSwitch => {
                 if st.kind == Kind::Snip {
                     st.kind = Kind::Record;
@@ -2859,6 +2962,7 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
                     }
                 }
                 reset_selection(st);
+                start_aux(st);
             }
             Id::ModeDrop => {
                 if st.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Modes) {
@@ -3370,13 +3474,14 @@ fn release(st: &mut State, p: Point, t_up: std::time::Instant) -> Option<(HWND, 
             if r.width() < 2 || r.height() < 2 {
                 None
             } else if st.kind == Kind::Record {
+                // The area stays, with handles, and the recording bar
+                // takes the capture bar's place; Start records.
                 st.sel = Some(r);
-                let m = st
-                    .wins
-                    .iter()
-                    .find(|w| w.mon.rect.contains(Point::new(r.left, r.top)))
-                    .map(|w| w.mon.clone());
-                m.map(|monitor| Outcome::RecordRegion { rect: r, monitor })
+                st.toast = None;
+                if st.mic_ok.is_none() {
+                    st.mic_ok = Some(!crate::recorder::list_mics().is_empty());
+                }
+                None
             } else if markup {
                 enter_markup(st, r);
                 None
@@ -3577,6 +3682,11 @@ fn nav_key(st: &mut State, vk: u16, ctrl: bool, shift: bool) -> Option<Option<Ou
             return Some(None);
         }
         return None;
+    }
+    if vk == ENTER && record_ready(st) && st.drag == Drag::None {
+        // Enter on a drawn recording area starts the recording (Space
+        // draws a new area, below).
+        return Some(record_outcome(st));
     }
     if (vk == ENTER || vk == SPACE)
         && st.phase == Phase::Select

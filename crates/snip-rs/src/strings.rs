@@ -423,6 +423,14 @@ strings! {
     OvTipSubtitle => "Quick markup lets you draw on your screen in real time.", "Hızlı işaretleme, ekranınızda gerçek zamanlı çizim yapmanızı sağlar.";
     OvGotIt => "Got it", "Anladım";
     OvNoWindows => "There are no windows to select", "Seçilecek pencere yok";
+    OvRecHelper => "Draw a shape to select recording area", "Kayıt alanını seçmek için bir şekil çizin";
+    OvRecStart => "Start", "Başlat";
+    OvRecStartTip => "Start recording", "Kaydı başlat";
+    OvMicMute => "Mute microphone", "Mikrofonu kapat";
+    OvMicUnmute => "Unmute microphone", "Mikrofonu aç";
+    OvSysMute => "Mute system audio", "Sistem sesini kapat";
+    OvSysUnmute => "Unmute system audio", "Sistem sesini aç";
+    OvRecCancelTip => "Cancel recording (Esc)", "Kaydı iptal et (Esc)";
 
     // --- packaging (installer, updates) ---
 }
