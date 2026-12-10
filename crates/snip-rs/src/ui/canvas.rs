@@ -565,6 +565,47 @@ impl Surface {
         Ok(())
     }
 
+    /// What `present` would show, drawn offscreen at `w` x `h` physical
+    /// pixels over `bg` (for checks where the swap chain can't be read).
+    pub fn snapshot(
+        &mut self,
+        view: &View,
+        ov: &Overlay,
+        scale: f32,
+        live: Option<&Item>,
+        w: u32,
+        h: u32,
+        bg: Rgba,
+    ) -> Result<Frame> {
+        let size = D2D_SIZE_U {
+            width: w.max(1),
+            height: h.max(1),
+        };
+        unsafe {
+            let target =
+                self.dc
+                    .CreateBitmap(size, None, 0, &bitmap_props(D2D1_BITMAP_OPTIONS_TARGET))?;
+            self.dc.SetTarget(&target);
+            self.dc.BeginDraw();
+            self.dc.SetTransform(&Matrix3x2::identity());
+            self.dc.Clear(Some(&color(bg)));
+            let r = self.draw_view(view, ov, scale, live);
+            let end = self.dc.EndDraw(None, None);
+            self.dc.SetTarget(None::<&ID2D1Image>);
+            r?;
+            end?;
+            let saved = std::mem::replace(&mut self.composed, target);
+            let (sw, sh) = (self.width, self.height);
+            self.width = size.width;
+            self.height = size.height;
+            let f = self.export(RectF::new(0.0, 0.0, size.width as f32, size.height as f32));
+            self.composed = saved;
+            self.width = sw;
+            self.height = sh;
+            f
+        }
+    }
+
     /// The cropped, composed image as a straight-alpha BGRA frame.
     pub fn export(&mut self, crop: RectF) -> Result<Frame> {
         let x0 = crop.x.round().clamp(0.0, self.width as f32 - 1.0) as u32;

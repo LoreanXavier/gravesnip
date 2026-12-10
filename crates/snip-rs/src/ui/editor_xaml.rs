@@ -543,12 +543,13 @@ pub fn body() -> String {
 </ResourceDictionary.ThemeDictionaries></ResourceDictionary></Grid.Resources>
 <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 <Border Background="{{ThemeResource EdCanvasBg}}" BorderThickness="0,1,0,0" BorderBrush="{{ThemeResource EdSepStroke}}"/>
-<SwapChainPanel x:Name="EdPanel" Background="Transparent">
+<SwapChainPanel x:Name="EdPanel"/>
+<Grid x:Name="EdInput" Background="Transparent">
   <FlyoutBase.AttachedFlyout>{shape_menu}</FlyoutBase.AttachedFlyout>
   <Canvas x:Name="EdOverlay">
     <TextBox x:Name="EdTextBox" Visibility="Collapsed" AcceptsReturn="True" TextWrapping="Wrap" BorderThickness="0" Padding="0" MinHeight="0" MinWidth="0" Background="Transparent" IsSpellCheckEnabled="False"/>
   </Canvas>
-</SwapChainPanel>
+</Grid>
 <Border x:Name="EdMenuAnchor" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"><FlyoutBase.AttachedFlyout>{canvas_menu}</FlyoutBase.AttachedFlyout></Border>
 <ScrollBar x:Name="EdHScroll" Orientation="Horizontal" IndicatorMode="MouseIndicator" VerticalAlignment="Bottom" Margin="0,0,12,0" Visibility="Collapsed"/>
 <ScrollBar x:Name="EdVScroll" Orientation="Vertical" IndicatorMode="MouseIndicator" HorizontalAlignment="Right" Margin="0,0,0,12" Visibility="Collapsed"/>

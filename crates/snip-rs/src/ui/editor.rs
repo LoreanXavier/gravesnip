@@ -26,7 +26,9 @@ use windows_core::Interface;
 mod native {
     use windows_core::{interface, IUnknown, HRESULT};
 
-    #[interface("63aad0b8-7c24-40ff-85a8-640d944cc325")]
+    // System XAML's ISwapChainPanelNative (windows.ui.xaml.media.dxinterop.h).
+    // 63aad0b8-... is the WinUI 3 one, which Windows.UI.Xaml doesn't answer.
+    #[interface("f92f19d2-3ade-45a6-a20c-f6f1ea90554b")]
     pub unsafe trait ISwapChainPanelNative: IUnknown {
         fn SetSwapChain(&self, chain: *mut core::ffi::c_void) -> HRESULT;
     }
@@ -73,6 +75,7 @@ pub(super) struct Win {
     compact: Option<u8>,
     toast_seq: u64,
     pub share_token: Option<i64>,
+    script: Option<String>,
 }
 
 thread_local! {
@@ -437,7 +440,7 @@ impl Win {
             };
         if let (Some(m), Ok(target)) = (
             self.el::<x::MenuFlyout>(name),
-            self.panel.cast::<x::UIElement>(),
+            self.el::<x::UIElement>("EdInput").ok_or(()),
         ) {
             let _ = m.cast::<x::IMenuFlyout2>().map(|m| m.ShowAt(&target, p));
         }
@@ -985,7 +988,7 @@ fn wire(w: &Win) {
 
     // Canvas input.
     let panel = &w.panel;
-    let Ok(ui) = panel.cast::<x::UIElement>() else {
+    let Some(ui) = find::<x::UIElement>(body, "EdInput") else {
         return;
     };
     let _ = ui
@@ -1190,11 +1193,18 @@ impl Win {
         let (pw, ph) = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
         if !self.has_chain {
             match self.surface.create_swap_chain(pw, ph) {
-                Ok(chain) => {
-                    if set_swap_chain(&self.panel, &chain).is_ok() {
+                Ok(chain) => match set_swap_chain(&self.panel, &chain) {
+                    Ok(()) => {
                         self.has_chain = true;
+                        crate::metrics::note(
+                            "editor_swapchain",
+                            &format!("{pw}x{ph} scale {scale}"),
+                        );
                     }
-                }
+                    Err(e) => {
+                        crate::metrics::note("editor_set_swapchain_failed", &format!("{e:?}"))
+                    }
+                },
                 Err(e) => crate::metrics::note("editor_swapchain_failed", &format!("{e:?}")),
             }
         } else {
@@ -1203,6 +1213,12 @@ impl Win {
         let _ = self.surface.set_scale(scale);
         let fx = self.ed.resize(w, h);
         self.apply(fx, None);
+        if self.has_chain {
+            if let Some(path) = self.script.take() {
+                let h = key(self.hwnd);
+                super::run(move || run_script(h, &path));
+            }
+        }
     }
 }
 
@@ -1376,6 +1392,7 @@ fn create(hwnd: HWND, frame: &Frame, path: Option<PathBuf>) -> windows_core::Res
         compact: None,
         toast_seq: 0,
         share_token: None,
+        script: None,
     };
     wire(&w);
     w.sync_tools();
@@ -1454,7 +1471,8 @@ pub(super) fn load_into(hwnd: HWND, frame: Frame, path: Option<PathBuf>) {
                 w.dirty = true;
             });
             if let Ok(s) = std::env::var("SNIP_RS_EDITOR_SCRIPT") {
-                run_script(h, &s);
+                // Runs once the canvas has its size (see panel_resized).
+                with(h, |w| w.script = Some(s));
             }
         } else {
             open_failed(hwnd);
@@ -1686,7 +1704,29 @@ fn run_script(h: isize, path: &str) {
                     }
                 }
                 Op::Command(c) => return Some(c),
-                Op::Capture(_) => {}
+                Op::Capture(p) => {
+                    // The canvas as shown, without the swap chain.
+                    let (pw, ph) = (
+                        (w.ed.view.vw * w.scale) as u32,
+                        (w.ed.view.vh * w.scale) as u32,
+                    );
+                    let bg = if super::is_dark() {
+                        Rgba::rgb(0x272727)
+                    } else {
+                        Rgba::rgb(0xF3F3F3)
+                    };
+                    let (live, ov) = (w.ed.live(), w.overlay());
+                    let want = (w.ed.version, w.ed.skip());
+                    if w.composed != Some(want) && w.surface.compose(&w.ed.doc, want.1).is_ok() {
+                        w.composed = Some(want);
+                    }
+                    if let Ok(f) =
+                        w.surface
+                            .snapshot(&w.ed.view, &ov, w.scale, live.as_ref(), pw, ph, bg)
+                    {
+                        let _ = crate::imaging::save(&f, Path::new(&p));
+                    }
+                }
             }
             w.sync_tools();
             w.dirty = true;
