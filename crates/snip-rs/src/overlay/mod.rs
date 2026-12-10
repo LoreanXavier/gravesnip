@@ -57,6 +57,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const WM_APP_OVERLAY_DONE: u32 = WM_APP + 10;
 const TIMER_ANIM: usize = 7;
 const TIMER_TOAST: usize = 8;
+/// Hover delay before a button's tooltip shows.
+const TIMER_HINT: usize = 9;
 /// Text extractor: the OCR worker finished scan `wparam`.
 const WM_APP_OCR: u32 = WM_APP + 78;
 /// Test hook: renders every overlay window offscreen into
@@ -343,6 +345,8 @@ struct State {
     tip: bool,
     /// Quick markup text box being typed into.
     edit: Option<TextEdit>,
+    /// Button whose tooltip is showing.
+    hint: Option<Id>,
     blur: RefCell<Vec<(usize, Rect, Frame)>>,
     noise: Frame,
     shown_at: std::time::Instant,
@@ -518,6 +522,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         word_anchor: None,
         tip: false,
         edit: None,
+        hint: None,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
         shown_at: std::time::Instant::now(),
@@ -1170,6 +1175,17 @@ fn render(
             };
             draw::toast(&cx, &bar.rect, g, c, t.text);
         }
+        if let Some(id) = st.hint {
+            if let Some((_, r)) = all_bars
+                .iter()
+                .filter(|b| b.win == idx)
+                .find_map(|b| b.items.iter().find(|x| x.0 == id))
+            {
+                if let Some(text) = hint_text(st, id) {
+                    draw::tooltip_below(&cx, r, text, &rf(&full));
+                }
+            }
+        }
         if let Some((_, t)) = tip(st).filter(|(win, _)| *win == idx) {
             let l = Look {
                 hover: st.hover == Some(Hot::TipClose),
@@ -1422,6 +1438,67 @@ unsafe fn draw_bar(st: &State, cx: &Ctx, bar: &Bar) {
                 },
             ),
             _ => draw::subtle_button(cx, r, glyphs::for_id(*id), l),
+        }
+    }
+}
+
+/// Tooltip of a bar button, in the original's wording.
+fn hint_text(st: &State, id: Id) -> Option<&'static str> {
+    Some(tr(match id {
+        Id::ModeDrop if st.kind == Kind::Record => S::OvRecordArea,
+        Id::ModeDrop => S::OvSnipArea,
+        Id::QuickMarkup => S::OvQuickMarkupTip,
+        Id::ColorPicker => S::OvColorPicker,
+        Id::TextExtractor => S::OvTextExtractor,
+        Id::Close => S::OvCloseTip,
+        Id::Back => S::OvBackTip,
+        Id::Format => S::OvFormatTip,
+        Id::CopyAll => S::OvCopyAllTextTip,
+        Id::Options => S::OvMoreOptions,
+        Id::Cancel => S::OvCancelTip,
+        Id::Capture => S::OvCapture,
+        Id::Share => S::OvShare,
+        Id::Pen => S::OvPen,
+        Id::Highlighter => S::OvHighlighter,
+        Id::Eraser => S::OvEraser,
+        Id::Shapes => S::OvShapes,
+        Id::Text => S::OvText,
+        Id::Undo => S::OvUndoTip,
+        Id::Redo => S::OvRedoTip,
+        Id::Delete => S::OvDiscardTip,
+        Id::FontFamily => S::OvFont,
+        Id::FontSize => S::OvFontSize,
+        Id::Bold => S::OvBold,
+        Id::Italic => S::OvItalic,
+        Id::Underline => S::OvUnderline,
+        Id::Align => S::OvAlign,
+        Id::TextColor => S::OvTextColor,
+        Id::TextBg => S::OvTextHighlight,
+        Id::KindSwitch | Id::CaptureMenu | Id::Separator => return None,
+    }))
+}
+
+/// The pointer moved onto something else: hide the tooltip and, over a
+/// button that has one, show it after the system hover time.
+fn hint_hover(st: &mut State) {
+    let Some(w) = st.wins.first() else { return };
+    let hwnd = w.hwnd;
+    st.hint = None;
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_HINT);
+    }
+    if let Some(Hot::Bar(id)) = st.hover {
+        if hint_text(st, id).is_some() && st.pressed.is_none() {
+            let mut ms = 0u32;
+            unsafe {
+                let _ = SystemParametersInfoW(
+                    SPI_GETMOUSEHOVERTIME,
+                    0,
+                    Some(&mut ms as *mut u32 as *mut _),
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                );
+                SetTimer(Some(hwnd), TIMER_HINT, if ms == 0 { 400 } else { ms }, None);
+            }
         }
     }
 }
@@ -2884,6 +2961,7 @@ fn on_down(hwnd: HWND, p: Point) -> Option<(HWND, Outcome)> {
         st.cur = p;
         if let Some(h) = hot_at(st, p) {
             st.pressed = Some(h);
+            st.hint = None;
             if h == Hot::Slider {
                 st.drag = Drag::Slider;
                 set_slider(st, p);
@@ -2993,6 +3071,9 @@ fn on_move(p: Point) {
         } else {
             None
         };
+        if st.hover != prev_hover {
+            hint_hover(st);
+        }
         let moved = p != st.cur;
         st.cur = p;
         match st.drag {
@@ -3315,6 +3396,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if let Some(st) = s.borrow_mut().as_mut() {
                     ocr_done(st);
                     invalidate_all(st);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_HINT => {
+            let _ = KillTimer(Some(hwnd), TIMER_HINT);
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    if let Some(Hot::Bar(id)) = st.hover {
+                        if st.pressed.is_none() {
+                            st.hint = Some(id);
+                            invalidate_all(st);
+                        }
+                    }
                 }
             });
             LRESULT(0)

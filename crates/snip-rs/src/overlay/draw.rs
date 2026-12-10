@@ -1683,3 +1683,19 @@ pub fn family_installed(dw: &IDWriteFactory, family: &str) -> bool {
             && found.as_bool()
     }
 }
+
+/// A button's tooltip (ToolTipService.Placement Bottom): centred under
+/// `item`, 12 DIP below it, or above when it does not fit below.
+pub unsafe fn tooltip_below(cx: &Ctx, item: &Rect, text: &str, bounds: &D2D_RECT_F) {
+    let size = cx.pxf(12.0);
+    let (tw, th) = cx.fonts.measure(Face::Text, size, text);
+    let w = tw.ceil() + 2.0 * cx.pxf(8.0);
+    let h = th.ceil() + 2.0 * cx.pxf(5.0);
+    let gap = cx.pxf(12.0);
+    let x = (item.left + item.right) as f32 / 2.0 - w / 2.0;
+    let mut y = item.bottom as f32 + gap;
+    if y + h > bounds.bottom {
+        y = item.top as f32 - gap - h;
+    }
+    tooltip(cx, (x, y), text, bounds);
+}
