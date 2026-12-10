@@ -6,6 +6,12 @@
 //! posted to the resident window, which handles clipboard, toast and save.
 
 mod anim;
+#[allow(dead_code)]
+mod color;
+#[allow(dead_code)]
+mod layout;
+#[allow(dead_code)]
+mod style;
 
 use crate::capture::{Frame, Monitor};
 use crate::design::Overlay as D;
