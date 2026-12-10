@@ -4,6 +4,8 @@ Branch feat/packaging, 2026-12-10. Newest at the bottom of each section.
 
 ## Installer
 
+Updated by [setup.md](setup.md) (branch feat/setup): how the running copy is stopped, the swap with rollback, what starts after a quiet install, exit codes and the uninstall order changed there.
+
 - **Built into the exe.** `gravesnip.exe --install [--quiet]` and `--uninstall [--quiet] [--purge]` live in `crates/gravesnip/src/install.rs`. No admin rights anywhere: files go to `%LOCALAPPDATA%\Programs\gravesnip`, registry writes go under HKCU only, and `UserChoice` is never written.
 - **Setup trigger is the file name, not the location.** The release file `gravesnip-<ver>-x64-setup.exe` is the plain exe under another name. An exe whose name ends in `-setup` installs itself when started without arguments. Keying this on "started from outside the install folder" was rejected: every dev or test run from `target\` would then install into the real profile.
 - **What it carries.** build.rs now also writes `resources.pri` into `OUT_DIR`, and the exe embeds it with `include_bytes!`, plus `res/app-256.png`. `--install` writes them as `resources.pri` and `app.png` (the toast icon `registration::register_at` looks for). If makepri is missing, the embedded pri is empty: install logs it and skips it, and `package.ps1` refuses to package.

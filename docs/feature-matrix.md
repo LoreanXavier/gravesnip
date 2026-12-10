@@ -4,7 +4,7 @@
 - Test: the test that proves the row, as area::name; names containing ::tests:: are gravesnip-core unit tests and bugs::* are the scripts in tests/bugs, everything else is planned.
 - Passing: y only when that test exists today and passes on our build.
 
-Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e445d67. Reference build: Snipping Tool 11.2610.23.0 (see docs/environment.md).
+Summary: 217 rows, 60 implemented, 8 external, 27 passing (recounted from the table on branch feat/setup). Reference build: Snipping Tool 11.2610.23.0 (see docs/environment.md).
 
 ## Activation and shortcuts
 
@@ -227,7 +227,7 @@ Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e4
 | ST-07 | Border on captures | Settings page, Snipping section | When on, an outline of the chosen colour and thickness is drawn around every capture; the row has a colour dialog with OK and Cancel, a thickness slider and a preview. Ours stores the values but draws nothing. | n | `aftercapture::outline_applied` | n |
 | ST-08 | Audio defaults | Settings page, Screen recording section | Two toggles set whether mic and system audio start on. | n | `record::audio_defaults` | n |
 | ST-09 | Print Screen key row | Settings page, Shortcuts section | Shows whether PrtScn opens the tool and links to the Windows keyboard accessibility page. | n | `settings::printscreen_row` | n |
-| ST-10 | Default handler status | Settings page, Shortcuts section | Shows whether we are the default for Win+Shift+S and links to Default apps. Ours can already query this; there is no page. | n | `settings::handler_status_row` | n |
+| ST-10 | Default handler status | Settings page, Shortcuts section | Shows whether we are the default for Win+Shift+S; "Set as default" opens Windows' dialog and the row says "Not set yet" if it did not take. | y | `registration::tests::default_is_judged_against_the_registered_copy` | y |
 | ST-11 | App theme | Settings page, Appearance | Light, Dark or Use system, applied on the next start. Ours stores the choice; no window uses it yet. | n | `settings::theme_choice` | n |
 | ST-12 | About section | Settings page, About | Version, copyright, legal links, a third-party notices dialog and a feedback button. | n | `settings::about_section` | n |
 | ST-13 | Import the original's settings | Ours, first run | Reads what it can from the original's settings and uses it as our starting values. | n | `settings::first_run_import` | n |
@@ -272,14 +272,16 @@ Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e4
 | ID | Feature | Where in the original | Behaviour | Implemented | Test | Passing |
 |---|---|---|---|---|---|---|
 | IN-01 | Handler registration without admin | Default apps, screen clip and editor protocols | Per-user keys make us a handler for both protocols, list us in Default apps and give our notifications their own name and icon. | y | `install::register_keys` | n |
-| IN-02 | First-run handler prompt | Ours, first run | A small dialog opens Default apps at our entry so the user can pick us; we never write the protected user choice. | n | `install::first_run_handler_prompt` | n |
+| IN-02 | First-run handler prompt | Ours, first run and setup finish | One window at the end of setup and on first run: "Make Win+Shift+S open gravesnip" opens Windows' own "Select a default app for MS-SCREENCLIP links" dialog, then re-checks and says done, or "not set yet" with retry and the Default apps page. We never write the protected user choice. The dialog call itself is not run in tests (docs/decisions/setup.md). | y | `ui::handler::tests::every_state_has_a_way_out_and_the_right_first_button`, `tests/setup/render.ps1` | y |
 | IN-03 | Default handler check | Ours | Reports whether we are the current default for the screen clip protocol. | y | `install::default_handler_query` | n |
-| IN-04 | Start at login | Ours, sign-in | A Run entry starts the resident process in the background at sign-in, on by default. The resident and the installer both write it from the setting; uninstall removes it. | y | `install::tests::install_then_uninstall_keeps_settings` | y |
+| IN-04 | Start at login | Ours, sign-in | A Run entry starts the resident process in the background at sign-in, on by default. It always names the registered copy, never a dev or portable copy that happens to run. Uninstall removes it. | y | `registration::tests::run_entry_names_the_registered_copy` | y |
 | IN-05 | Clean uninstall | Ours | `--uninstall` stops the running copy and removes every key, the Start menu entry, the Uninstall entry and the program folder; settings stay unless `--purge`. Windows then falls back to another handler; that fallback is not verified on the real default (see docs/decisions/packaging.md). | y | `install::tests::install_then_uninstall_keeps_settings` | y |
 | IN-06 | Coexistence with the original | Installed Snipping Tool | We never touch the original package, and our handler choice should survive its re-registration or a store update. Untested. | y | `coexist::survives_original_reregister` | n |
 | IN-07 | Installer and Start entry | Ours | `gravesnip.exe --install` (or the release's `-setup.exe` run without arguments) installs per user without admin rights into %LOCALAPPDATA%\Programs\gravesnip, with a Start menu entry, our own icon and an Installed apps entry; a portable zip keeps its data next to the exe. | y | `tests/install.rs::install_then_self_uninstall_in_temp_root` | y |
 | IN-08 | Releases and winget | Ours | Builds published as GitHub Releases by Actions (ci.yml, release.yml), plus a winget manifest in packaging/winget. The workflows have not run yet. | y | `release::artifacts` | n |
 | IN-09 | No telemetry | Ours | No network traffic except the update check; timing numbers stay in a local file. | y | `privacy::no_network` | n |
+| IN-10 | Update over a running copy | Ours, setup | Setup waits for the resident process to exit, swaps the changed files with rollback on any failure, keeps the registry line for line, and restarts the resident (also under --quiet). Recording or unsaved work makes it wait (exit 2 when quiet). | y | `tests/install.rs::update_over_a_running_resident_restarts_it_and_keeps_the_registry`, `install::tests::a_failed_update_puts_the_old_files_back`, `tests/setup/e2e.ps1` | y |
+| IN-11 | Lost default notice | Ours, resident | When Win+Shift+S stops opening gravesnip, one notification with Fix and Don't ask again; once per loss. Toast delivery is not tested. | y | `handler::tests::one_prompt_per_loss_after_a_second_look` | y |
 | IN-10 | Toast service for Windows components | Background service of the original | Only allow-listed Windows components can ask the original to show its toast, and it needs package identity. We show our own toast instead. | external | `coexist::toast_service` | n |
 
 ## Bug fixes

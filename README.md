@@ -30,29 +30,50 @@ generator: `python -I tools/bench_chart.py`.
 ## Win+Shift+S and Print Screen
 
 Windows sends Win+Shift+S, and Print Screen when "Use the Print screen key to open screen capture" is on, to whichever
-app handles the `ms-screenclip:` protocol. gravesnip registers itself as a handler for your user account, but Windows
-does not let an app make itself the default. You choose it once:
+app handles the `ms-screenclip:` protocol. gravesnip registers itself as a handler for your user account, but only
+you can make it the default: Windows protects that choice, and gravesnip never writes it.
 
-- the first time gravesnip starts, it asks and opens the right Settings page, or
-- go to Settings > Apps > Default apps > gravesnip and set `ms-screenclip` (and `ms-screensketch`) to gravesnip.
+It takes one click. At the end of setup (and the first time gravesnip starts) a window offers **Make Win+Shift+S open
+gravesnip**. That opens Windows' own "Select a default app for MS-SCREENCLIP links" dialog; select gravesnip, then
+**Set default**. The window then checks that Windows took the choice and says so, or offers to try again.
 
-To go back to Snipping Tool, pick Snipping Tool for `ms-screenclip` on the same page. gravesnip never writes the
-protected `UserChoice` registry key.
+The same button is in Settings > Shortcuts > Open gravesnip with Windows + Shift + S. If Windows' dialog cannot open,
+gravesnip opens Settings > Apps > Default apps > gravesnip instead, where you set `MS-SCREENCLIP` to gravesnip.
+
+If something later takes Win+Shift+S back (a Windows update, or another app), gravesnip shows one notification with
+**Fix** and **Don't ask again**. It asks once per change, not again until it has been the default in between.
+
+To go back to Snipping Tool, pick Snipping Tool in the same dialog, or for `MS-SCREENCLIP` under Settings > Apps >
+Default apps.
 
 ## Install
 
 Download `gravesnip-<version>-x64-setup.exe` from the [Releases page](https://github.com/LoreanXavier/gravesnip/releases/latest)
-and run it. It needs no admin rights. It copies itself to `%LOCALAPPDATA%\Programs\gravesnip`, registers the protocol
-handler for your user, adds a Start menu entry and an entry under Settings > Apps > Installed apps, and then starts
-gravesnip, which shows the first-run prompt described above.
+and run it. No admin rights are needed. From the download to a working Win+Shift+S:
 
-For a silent install (no prompt, nothing started afterwards):
+1. Run the setup. Windows may show "Windows protected your PC" (SmartScreen), because the setup is not code-signed and
+   is new. Choose **More info**, then **Run anyway**. Edge or Chrome may also ask you to keep the download first.
+2. Setup copies gravesnip to `%LOCALAPPDATA%\Programs\gravesnip`, registers it for your user, adds a Start menu entry and
+   an entry under Settings > Apps > Installed apps, starts gravesnip and shows its finish window.
+3. Click **Make Win+Shift+S open gravesnip**, select gravesnip in Windows' dialog, then **Set default**.
+
+With winget, once the package is published there: `winget install LoreanXavier.gravesnip` (then step 3, from the
+window or from Settings).
+
+For a silent install (no window, nothing started afterwards unless an update stopped a running copy):
 
 ```
 gravesnip-<version>-x64-setup.exe --install --quiet
 ```
 
-To update, run the setup of the new version. It closes the running copy and replaces it. Settings stay.
+### Updates
+
+Run the setup of the new version, or `winget upgrade LoreanXavier.gravesnip`. Setup closes the running copy, waits for
+it to exit, replaces the files and starts it again; settings, the default choice and the registration stay as they
+are (the same names, paths and commands), so Win+Shift+S keeps working without choosing again. If anything fails, the
+previous version is put back and started. While gravesnip is recording or has an unsaved screenshot open, setup does
+not close it: it asks you to finish first (silent setup exits with code 2). Setup refuses to install an older
+version over a newer one unless `--force` is given.
 
 gravesnip checks GitHub once a day for a newer release and shows a notification if there is one. That request
 (`https://api.github.com/repos/LoreanXavier/gravesnip/releases/latest`) is the only network access the app makes, and it
@@ -66,8 +87,9 @@ Use Settings > Apps > Installed apps > gravesnip > Uninstall, or run:
 "%LOCALAPPDATA%\Programs\gravesnip\gravesnip.exe" --uninstall
 ```
 
-This removes the protocol handler registration, the Start menu entry, the start-at-sign-in entry, the Installed apps
-entry and the program folder. Your settings in `%LOCALAPPDATA%\gravesnip` are kept; add `--purge` to delete them as well.
+This closes gravesnip and removes the program folder, the protocol handler registration, the Start menu entry, the
+start-at-sign-in entry and the Installed apps entry. If a file cannot be removed, nothing is unregistered and you are
+told why. Your settings in `%LOCALAPPDATA%\gravesnip` are kept; add `--purge` to delete them as well.
 
 gravesnip cannot hand Win+Shift+S back by itself, for the same reason it cannot take it over. Once its handler is gone,
 Windows uses another registered handler for `ms-screenclip`, normally Snipping Tool, or asks you which app to use the
@@ -81,6 +103,10 @@ it instead of `%LOCALAPPDATA%\gravesnip`.
 
 The portable copy still registers itself as the `ms-screenclip` handler for your user when it starts, since that is
 how Win+Shift+S reaches it. Before deleting the folder, run `gravesnip.exe --unregister` to remove that registration.
+
+If you later install gravesnip with the setup, the installed copy takes over the registration (including a handler
+name an older build used, such as `snip-rs.screenclip`), so the default you chose keeps working and now opens the
+installed copy. The portable folder itself is left alone.
 
 ## Requirements
 
