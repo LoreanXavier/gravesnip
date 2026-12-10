@@ -99,6 +99,9 @@ pub struct Request {
     pub kind: Kind,
     /// Show the snip/record switch on the toolbar.
     pub allow_kind_switch: bool,
+    /// Open straight in the text extractor (the home window's Text
+    /// extractor button, like the original's).
+    pub text_extractor: bool,
 }
 
 /// Follow-up of an image snip.
@@ -130,12 +133,6 @@ pub enum Outcome {
     RecordRegion {
         rect: Rect,
         monitor: Monitor,
-    },
-    /// Toolbar asked for another tool on the frozen image.
-    #[allow(dead_code)]
-    TextExtract {
-        frame: Frame,
-        rect: Rect,
     },
 }
 
@@ -544,6 +541,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
     st.tip = !st.prefs.markup_tip_done
         && st.kind == Kind::Snip
         && std::env::var_os("SNIP_RS_NO_TIPS").is_none();
+    start_aux(&mut st);
     STATE.with(|s| *s.borrow_mut() = Some(st));
     for h in &hwnds {
         unsafe {
@@ -569,6 +567,7 @@ pub fn restart(req: Request) {
             st.kind = req.kind;
             st.req = req;
             reset_selection(st);
+            start_aux(st);
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -593,6 +592,18 @@ pub fn restart(req: Request) {
             }
         }
     });
+}
+
+/// The tool the request starts in: the text extractor (with its hint), or
+/// the capture bar.
+fn start_aux(st: &mut State) {
+    if st.req.text_extractor && st.kind == Kind::Snip {
+        st.aux = Aux::TextExtractor;
+        show_toast(st, tr(S::OvDrawRegion), ToastKind::Info);
+    } else {
+        st.aux = Aux::None;
+        st.toast = None;
+    }
 }
 
 fn reset_selection(st: &mut State) {

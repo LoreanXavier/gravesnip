@@ -248,6 +248,7 @@ fn dispatch(m: Forwarded) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Snip,
                 allow_kind_switch: true,
+                text_extractor: false,
             };
             start_capture(req, delay, m.t0);
         }
@@ -257,6 +258,7 @@ fn dispatch(m: Forwarded) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Snip,
                 allow_kind_switch: false,
+                text_extractor: true,
             };
             start_capture(req, 0, m.t0);
         }
@@ -266,6 +268,7 @@ fn dispatch(m: Forwarded) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Record,
                 allow_kind_switch: true,
+                text_extractor: false,
             };
             start_capture(req, 0, m.t0);
         }
@@ -360,6 +363,7 @@ fn handle_uri(u: &str, t0: u64) {
                 kind: if video { Kind::Record } else { Kind::Snip },
                 allow_kind_switch: enabled.contains(Mode::RectangleRecord)
                     && enabled.union(ModeSet::RECORD_ALL) != ModeSet::RECORD_ALL,
+                text_extractor: false,
             };
             start_capture(req, 0, t0);
         }
@@ -379,6 +383,7 @@ fn handle_uri(u: &str, t0: u64) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Snip,
                 allow_kind_switch: true,
+                text_extractor: false,
             };
             start_capture(req, delay_seconds.unwrap_or(0), t0);
         }
@@ -545,9 +550,6 @@ fn on_overlay_done() {
         }
         Outcome::RecordRegion { rect, monitor } => {
             crate::recorder::start(rect, monitor, api.map(|c| (c.redirect, c.correlation)));
-        }
-        Outcome::TextExtract { frame, .. } => {
-            crate::editor::open_frame(frame, None);
         }
     }
 }

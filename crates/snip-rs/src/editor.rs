@@ -24,6 +24,8 @@ pub fn open_file(p: &Path) {
     crate::ui::editor::open_path(p);
 }
 
+// No caller since the overlay's TextExtract outcome went away; kept for the editor.
+#[allow(dead_code)]
 pub fn open_frame(f: Frame, p: Option<&Path>) {
     crate::ui::editor::open_frame(f, p.map(Path::to_path_buf));
 }
