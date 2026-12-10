@@ -671,7 +671,10 @@ pub fn recording_finished(path: Option<&std::path::Path>, api: Option<(Option<St
             a.captures.len() - 1
         })
         .unwrap_or(0);
-        let _ = toast::show_recording(hwnd, id, p);
+        // Hidden-desktop tests leave the user's notifications alone.
+        if std::env::var_os("GRAVESNIP_TEST_QUIET").is_none() {
+            let _ = toast::show_recording(hwnd, id, p);
+        }
         // Like the original, the player opens once a recording stops;
         // recordings made for another app go back to it instead. Only in
         // the resident (`--test-record` runs the recorder on its own).

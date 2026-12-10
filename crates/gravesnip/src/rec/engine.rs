@@ -326,16 +326,17 @@ impl Recording {
             self.ensure_source(SourceKind::Mic(self.mic.clone()));
         }
     }
-    /// The mic is on but its device could not be opened or stopped working.
+    /// The mic is on but no mic source is running: its device could not be
+    /// opened or stopped working. A later retry that works clears it.
     pub fn mic_failed(&self) -> bool {
         self.mic_on()
-            && self
+            && !self
                 .shared
                 .sources
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|s| s.is_mic() && !s.alive())
+                .any(|s| s.is_mic() && s.alive())
     }
     pub fn set_system_audio(&self, on: bool) {
         self.shared.sys_on.store(on, Ordering::Relaxed);

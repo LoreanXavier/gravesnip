@@ -18,7 +18,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VK_LBUTTON, VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -37,6 +38,8 @@ const GLYPH_MIC: &str = "\u{E720}";
 const GLYPH_VOLUME: &str = "\u{E767}";
 const GLYPH_CHEVRON_SMALL: &str = "\u{E96E}";
 const GLYPH_CHECK: &str = "\u{E73E}";
+/// Light dismiss poll on the mic menu window.
+const MENU_TIMER: usize = 7;
 
 /// Sizes in DIPs. TUNE: first guesses until the visual pass.
 struct Bar;
@@ -903,23 +906,41 @@ fn on_stopped(r: Option<windows::core::Result<(PathBuf, Stats)>>) {
                 ("hardware", st.info.hardware as i32 as f64),
                 ("audio_frames", st.audio_frames as f64),
             ];
-            // Per audio source: 48 kHz frames captured, their peak, and the
-            // frames that went into the file with the toggle on.
-            for r in &st.sources {
-                let k: [&str; 4] = if r.mic {
-                    ["mic_started", "mic_frames", "mic_peak", "mic_mixed_frames"]
-                } else {
+            // Per kind of audio source (a mic switched during the recording
+            // has one source per device): 48 kHz frames captured, their
+            // peak, and the frames that went into the file with the toggle
+            // on.
+            for (mic, k) in [
+                (
+                    true,
+                    [
+                        "mic_started",
+                        "mic_frames",
+                        "mic_peak",
+                        "mic_mixed_frames",
+                        "mic_sources",
+                    ],
+                ),
+                (
+                    false,
                     [
                         "system_started",
                         "system_frames",
                         "system_peak",
                         "system_mixed_frames",
-                    ]
-                };
-                f.push((k[0], r.started as i32 as f64));
-                f.push((k[1], r.frames as f64));
-                f.push((k[2], r.peak as f64));
-                f.push((k[3], r.mixed_frames as f64));
+                        "system_sources",
+                    ],
+                ),
+            ] {
+                let v: Vec<_> = st.sources.iter().filter(|r| r.mic == mic).collect();
+                if v.is_empty() {
+                    continue;
+                }
+                f.push((k[0], v.iter().all(|r| r.started) as i32 as f64));
+                f.push((k[1], v.iter().map(|r| r.frames as f64).sum()));
+                f.push((k[2], v.iter().map(|r| r.peak as f64).fold(0.0, f64::max)));
+                f.push((k[3], v.iter().map(|r| r.mixed_frames as f64).sum()));
+                f.push((k[4], v.len() as f64));
             }
             crate::metrics::event("recording_saved", &f);
             crate::metrics::note("recording_encoder", &st.info.encoder);
@@ -980,6 +1001,44 @@ pub(super) fn test_click(name: &str) {
         _ => Btn::System,
     };
     click(b);
+}
+/// Posts a real click (down and up) to the bar's button, as the mouse would.
+pub(super) fn test_post_click(name: &str) {
+    let b = match name {
+        "mic" => Btn::Mic,
+        "stop" => Btn::Stop,
+        _ => Btn::System,
+    };
+    let Some((bar, dpi, multi)) = with(|s| (s.bar, s.monitor.dpi, multi_mic(s))) else {
+        return;
+    };
+    let (_, _, v) = bar_layout(dpi, multi);
+    if let Some((_, r)) = v.iter().find(|x| x.0 == b) {
+        post_click(bar, (r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    }
+}
+/// Posts a click on row `i` of the open mic menu (0 Mute, 1 separator,
+/// then the devices).
+pub(super) fn test_post_menu_click(i: usize) {
+    let Some((menu, rows)) = with(|s| (s.menu, menu_layout(s).2)) else {
+        return;
+    };
+    if let Some((_, r)) = rows.get(i) {
+        post_click(menu, (r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    }
+}
+fn post_click(h: HWND, x: i32, y: i32) {
+    let lp = LPARAM(((y as isize) << 16) | (x as isize & 0xFFFF));
+    unsafe {
+        let _ = PostMessageW(Some(h), WM_LBUTTONDOWN, WPARAM(1), lp);
+        let _ = PostMessageW(Some(h), WM_LBUTTONUP, WPARAM(0), lp);
+    }
+}
+pub(super) fn test_menu_open() -> bool {
+    with(|s| !s.menu.is_invalid() && unsafe { IsWindow(Some(s.menu)) }.as_bool()).unwrap_or(false)
+}
+pub(super) fn test_mic_state() -> (bool, Option<String>) {
+    with(|s| (s.mic_on, s.mic_device.clone())).unwrap_or((false, None))
 }
 pub(super) fn test_result() -> Option<Option<PathBuf>> {
     LAST.with(|l| l.borrow_mut().take())
@@ -1140,9 +1199,9 @@ fn open_menu() {
         s.menu_hover = None;
         unsafe {
             let _ = ShowWindow(s.menu, SW_SHOWNOACTIVATE);
-            // Clicks anywhere come here while it is open, so one outside
-            // closes it.
-            let _ = SetCapture(s.menu);
+            // The bar never takes the foreground, so mouse capture would
+            // not see clicks on other apps: watch the buttons instead.
+            SetTimer(Some(s.menu), MENU_TIMER, 50, None);
         }
         true
     })
@@ -1163,9 +1222,6 @@ fn close_menu() {
     .unwrap_or_default();
     if !h.is_invalid() {
         unsafe {
-            if GetCapture() == h {
-                let _ = ReleaseCapture();
-            }
             let _ = DestroyWindow(h);
         }
         repaint_bar();
@@ -1400,12 +1456,27 @@ unsafe fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             LRESULT(0)
         }
-        WM_LBUTTONDOWN => {
-            let (x, y) = xy(lp);
-            let mut r = RECT::default();
-            let _ = GetClientRect(hwnd, &mut r);
-            if x < 0 || y < 0 || x >= r.right || y >= r.bottom {
-                close_menu();
+        WM_TIMER if wp.0 == MENU_TIMER => {
+            // A press outside the menu and the bar (another app, the
+            // desktop) closes it, like a flyout's light dismiss.
+            let down = GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0
+                || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0;
+            if down {
+                let mut pt = POINT::default();
+                let _ = GetCursorPos(&mut pt);
+                let bar = with(|s| s.bar).unwrap_or_default();
+                let inside = |h: HWND| {
+                    let mut r = RECT::default();
+                    !h.is_invalid()
+                        && GetWindowRect(h, &mut r).is_ok()
+                        && pt.x >= r.left
+                        && pt.x < r.right
+                        && pt.y >= r.top
+                        && pt.y < r.bottom
+                };
+                if !inside(hwnd) && !inside(bar) {
+                    close_menu();
+                }
             }
             LRESULT(0)
         }
@@ -1414,13 +1485,6 @@ unsafe fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if let Some((_, row)) = menu_hit(x, y) {
                 pick_row(row);
                 repaint_bar();
-            }
-            LRESULT(0)
-        }
-        WM_CAPTURECHANGED => {
-            // Another window took the mouse (a click on another app).
-            if with(|s| s.menu == hwnd).unwrap_or(false) && HWND(lp.0 as _) != hwnd {
-                close_menu();
             }
             LRESULT(0)
         }

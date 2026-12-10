@@ -51,9 +51,18 @@ Report: while recording, the microphone does not work, and the recording bar has
   - **Keyboard.** Tab focuses the button and Enter or Space opens the menu on the checked device. Up and Down skip the separator, Enter picks and Tab closes.
 - **Picking a device turns the mic on.** The user asked for that mic, so the pick unmutes it. The original's code-behind is NativeAOT and could not be read, so this is our choice.
 - **Unplugged device.** A remembered device that is not plugged in shows as the default, with the default checked, and the recording uses the default. The saved id is kept, so the device is used again when it comes back.
-- **During a recording.** The control bar has the same button and menu. Because the bar never takes focus, the menu is a layered, non-activating window excluded from capture, and a click outside closes it. Picking a device closes the old device and opens the new one in the same recording (`Recording::set_mic_device`). The old source stays in the report. `mic_switch_mid_recording` checks that both devices are mixed with no gap beyond about 50 ms.
-- **The metrics write moved off the capture thread.** Under load, a `recording_audio_source` start event once took more than a second to write before the device started. After a switch that lost 1.4 s of the new mic's audio. The likely cause is a virus scan of metrics.jsonl, but this is not proven. The event is now written from its own thread.
-- **Hidden-desktop input.** Hidden-desktop tests now ignore the real Shift and Ctrl keys. `GetKeyState` follows the visible desktop's keyboard, so someone typing there reversed the tests' Tab order. With `GRAVESNIP_TEST_FRAME` set, only posted keys count.
+- **During a recording.** The control bar has the same button and menu. Because the bar never takes focus, the menu is a layered, non-activating window excluded from capture.
+  - **Light dismiss.** Mouse capture would not see clicks on other apps, because a background window only gets mouse input over itself. So while the menu is open, a 50 ms timer watches the mouse buttons, and a press outside the menu and the bar closes it. Pressing the dropdown again also closes it. Posted messages cannot exercise the outside-click path, so it is unverified.
+  - **Switching.** Picking a device closes the old device and opens the new one in the same recording (`Recording::set_mic_device`). The old source stays in the report.
+  - **Metrics.** `recording_saved` sums the mic sources and adds `mic_sources`.
+  - **Tests.**
+    - `mic_switch_mid_recording` checks the engine: both devices are mixed with no gap beyond about 50 ms.
+    - `tests/overlay/bar-mic-menu.ps1` runs the real countdown and bar on the hidden desktop, with headless frames, a sine and a fake device list. It posts clicks on the dropdown and the 2nd device, then checks the open and closed menu, the saved choice, both sources in `recording_saved` and the decoded level.
+- **The metrics write moved off the capture thread.** `mic_switch_mid_recording` failed about twice in 16 parallel runs. In the failing run the new source delivered only 110 ms of its 1.5 s. Our explanation, not measured inside the source thread: the start event's metrics write was slow (a virus scan of metrics.jsonl, perhaps), and it ran before the device started. The event is now written from its own thread. Since then the test has passed 20 times in a row in a loop and 8 times under `cargo test --workspace`.
+- **Hidden-desktop input.** Hidden-desktop tests now ignore the real Shift and Ctrl keys. With `GRAVESNIP_TEST_FRAME` set, only posted keys count.
+  - What we saw: the tests' Tab order sometimes ran backwards.
+  - Our explanation, not verified: `GetKeyState` follows the visible desktop's keyboard, and Shift was held there.
+- **No notification in tests.** Under `GRAVESNIP_TEST_QUIET`, the recording-saved toast is not shown.
 - **Wording.**
   - The menu toggle uses the original's "Mute" string; ours in Turkish is "Sessize al".
   - The single-mic button keeps "Mute microphone" and "Unmute microphone" (tr-TR: "Mikrofonu kapat" and "Mikrofonu aç").

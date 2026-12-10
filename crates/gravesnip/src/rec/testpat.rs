@@ -17,6 +17,12 @@
 //! counters. `GRAVESNIP_TEST_MIC_SINE` (rec/audio.rs) replaces the device
 //! with a sine. `SNIP_TEST_SWITCH_MIC=<endpoint id>` switches mic halfway,
 //! as the bar's mic menu does.
+//!
+//! Control bar mic menu: `SNIP_TEST_BAR_MIC=1` runs the real countdown and
+//! control bar with headless frames, posts a click on the mic dropdown and
+//! on the menu's 2nd device halfway, stops through the bar and reports what
+//! the bar and the saved file show. Run it on the hidden desktop (the bar
+//! is a window); `tests/overlay/bar-mic-menu.ps1` does.
 
 use super::engine::{Recording, Stats};
 use gravesnip_core::geometry::Rect;
@@ -249,6 +255,9 @@ pub fn run(args: &[String]) -> i32 {
         std::process::exit(3);
     });
 
+    if std::env::var_os("SNIP_TEST_BAR_MIC").is_some() {
+        return bar_mic_run(seconds, &out);
+    }
     if std::env::var_os("SNIP_TEST_AUDIO").is_some() {
         return audio_run(seconds, &out, codec);
     }
@@ -814,5 +823,104 @@ pub(crate) fn refresh_rate(device: Option<&str>) -> u32 {
         } else {
             60
         }
+    }
+}
+
+/// `SNIP_TEST_BAR_MIC=1`: see the module comment.
+fn bar_mic_run(seconds: f64, out: &std::path::Path) -> i32 {
+    std::env::set_var("GRAVESNIP_TEST_HEADLESS", "1");
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    crate::app::load_settings_once();
+    let Some(mon) = crate::capture::monitors().into_iter().find(|m| m.primary) else {
+        write_json(out, serde_json::json!({"ok": false, "error": "no monitor"}));
+        return 2;
+    };
+    let r = &mon.rect;
+    let region = Rect::new(r.left + 200, r.top + 200, r.left + 520, r.top + 440);
+    let pump = |d: Duration| {
+        let t = Instant::now();
+        loop {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            if t.elapsed() >= d {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    super::ui::begin(
+        region,
+        mon,
+        None,
+        Some(crate::recorder::AudioChoice {
+            mic: true,
+            system: false,
+            mic_device: None,
+        }),
+    );
+    let t0 = Instant::now();
+    while !super::ui::test_recording() && t0.elapsed() < Duration::from_secs(10) {
+        pump(Duration::from_millis(20));
+    }
+    let recording = super::ui::test_recording();
+    pump(Duration::from_secs_f64(seconds / 2.0));
+    super::ui::test_post_click("mic");
+    pump(Duration::from_millis(300));
+    let opened = super::ui::test_menu_open();
+    // Rows: 0 Mute, 1 separator, 2 the default device, 3 the 2nd device.
+    super::ui::test_post_menu_click(3);
+    pump(Duration::from_millis(300));
+    let closed = !super::ui::test_menu_open();
+    let (mic_on, mic_device) = super::ui::test_mic_state();
+    pump(Duration::from_secs_f64(seconds / 2.0));
+    super::ui::test_post_click("stop");
+    let t1 = Instant::now();
+    let mut result = None;
+    while result.is_none() && t1.elapsed() < Duration::from_secs(15) {
+        pump(Duration::from_millis(20));
+        result = super::ui::test_result();
+    }
+    let saved = result.flatten();
+    let lv = saved.as_deref().map(audio_levels);
+    let mut j = serde_json::json!({
+        "recording": recording,
+        "menu_opened": opened,
+        "menu_closed_after_pick": closed,
+        "mic_on": mic_on,
+        "mic_device": mic_device,
+        "saved": saved.is_some(),
+    });
+    let ok = match &lv {
+        Some(Ok(l)) => {
+            j["decoded_frames"] = l.frames.into();
+            j["peak"] = serde_json::json!(l.peak);
+            j["rms_settled"] = serde_json::json!(l.rms_settled);
+            j["tail_silence_ms"] = l.tail_silence_ms.into();
+            true
+        }
+        Some(Err(e)) => {
+            j["error"] = format!("decode: {e:?}").into();
+            false
+        }
+        None => false,
+    };
+    j["ok"] = ok.into();
+    if let Some(p) = &saved {
+        if std::env::var_os("SNIP_TEST_KEEP").is_none() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    write_json(out, j);
+    if ok {
+        0
+    } else {
+        1
     }
 }
