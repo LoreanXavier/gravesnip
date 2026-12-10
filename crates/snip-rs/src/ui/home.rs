@@ -316,7 +316,7 @@ pub fn settings_from(_hwnd: HWND) {
     open_settings();
 }
 
-fn new_capture() {
+pub(super) fn new_capture() {
     if RECORD.with(|r| r.get()) {
         crate::app::post(vec!["--record".into()]);
     } else {

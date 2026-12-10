@@ -210,11 +210,37 @@ drop), `snip_core::play` the trim and GIF arithmetic with tests.
   render; trim handles and kept range drawn. A recording in the temp
   folder raises the ask-to-save dialog on WM_CLOSE and when a second
   launch forwards an image into the window.
-- **Test interference.** Other worktrees' builds (`tg-ov`) were started
-  on the same machine during some runs; they share the single-instance
-  lock, so a run that overlaps one of them can be cut short or receive its
-  command line. Two early trim runs died that way; the runner now checks
-  for any snip-rs before starting, and results above come from clean runs.
+- **More player choices.** Opening a recording that a window already
+  shows (its notification after the player opened it) brings that window
+  forward instead of asking to save or opening a second one. A file the
+  player cannot open shows "Couldn't play this video". Trimmed copies we
+  made are deleted when a newer trim or another file replaces them and
+  when the window lets the video go; the recording itself never is. Trim
+  output keeps the picture size: HEVC recordings code 720 rows as 736, so
+  the size comes from the display aperture and is forced on the encoding
+  profile (checked: hevc_60 trims to 1280x720). Ctrl+N in the player
+  starts a new capture (VP-01). `recording_finished` opens the player only
+  when the resident runs it; `--test-record` runs the recorder on its own
+  and exits, so it is not a test of that wiring.
+- **More hidden-desktop checks (player).** Open + trim + apply on
+  hevc_60, av1_60 (H.264 inside), ui_saved, smoke and h264_240: all trim
+  to 1.002 s with audio kept. Three repeated Apply runs, exit codes
+  watched: no exits. Keys through the page handler: Space plays and
+  pauses, M toggles mute, Ctrl+E starts trimming, Esc cancels. The Create
+  GIF dialog shows both qualities and its size line (4 s, 1280x960,
+  estimate in MB). At 600x500 the top bar and transport bar fit.
+- **Test isolation.** Every launch of snip-rs.exe from our runners now
+  sets `SNIP_RS_INSTANCE=editor-test` (own mutex and pipe, no handler
+  registration), and the runners refuse to start only while our own test
+  exe is running. Before this, a run launched without it took the user's
+  single-instance lock and re-registered ms-screenclip to the test build
+  (the coordinator restored it); the two early runs that died at Apply most
+  likely had the user's or another worktree's launches forwarded to them
+  through that shared lock. Never run `--register` from tests.
+- **Player gaps.** GIF export has a progress note but no Cancel, and the
+  error dialog has no Feedback Hub link (VP-07). There is no compact top
+  bar for the player below 600 px. The More flyout and light theme of the
+  player are not captured yet.
 
 ## Glyphs (Segoe Fluent Icons)
 

@@ -110,6 +110,23 @@ fn set_tip(el: &x::FrameworkElement, t: &str) {
     }
 }
 
+/// Deletes a trimmed copy we made (never the recording itself); a saved
+/// trim was copied elsewhere by Save as.
+fn remove_copy(original: &Path, current: &Path) {
+    if current != original && is_temp(current) {
+        let p = current.to_path_buf();
+        // The player may hold the file a moment after its source changes.
+        std::thread::spawn(move || {
+            for _ in 0..10 {
+                if std::fs::remove_file(&p).is_ok() || !p.exists() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+}
+
 fn is_temp(p: &Path) -> bool {
     p.parent() == Some(temp_dir().as_path())
 }
@@ -273,6 +290,7 @@ pub fn drop_win(hwnd: HWND) {
     if let Some(w) = w {
         let _ = w.player.Pause();
         let _ = w.player.SetSource(None::<&IMediaPlaybackSource>);
+        remove_copy(&w.original, &w.current);
         // The element owns the player; dropping it from the page ends both.
         if let Some(page) = super::home::page(hwnd) {
             for host in ["PlayerMiddle", "PlayerRight", "PlayerBody"] {
@@ -592,6 +610,7 @@ impl PWin {
                     match r.and_then(|info| source(&out).map(|s| (info, s))) {
                         Ok((info, s)) => {
                             let _ = w.player.SetSource(&s);
+                            remove_copy(&w.original, &w.current);
                             w.current = out;
                             w.duration = info.duration;
                             w.saved = false;
@@ -797,6 +816,10 @@ pub fn on_key(h: isize, k: i32, ctrl: bool) -> bool {
             gif(h);
             true
         }
+        (true, 78) => {
+            super::home::new_capture();
+            true
+        }
         _ => false,
     }
 }
@@ -921,7 +944,7 @@ fn show_dialog(
 }
 
 fn gif_info(plan: &play::GifPlan) -> String {
-    let secs = format!("{:.0}", plan.seconds().ceil());
+    let secs = format!("{:.0}", plan.seconds().round().max(1.0));
     let (size, mb) = play::fmt_size(plan.estimate_bytes());
     format!(
         "{}, {}, {}",

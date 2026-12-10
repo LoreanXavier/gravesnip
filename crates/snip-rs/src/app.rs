@@ -601,8 +601,9 @@ pub fn recording_finished(path: Option<&std::path::Path>, api: Option<(Option<St
         .unwrap_or(0);
         let _ = toast::show_recording(hwnd, id, p);
         // Like the original, the player opens once a recording stops;
-        // recordings made for another app go back to it instead.
-        if api.is_none() {
+        // recordings made for another app go back to it instead. Only in
+        // the resident (`--test-record` runs the recorder on its own).
+        if api.is_none() && !hwnd.is_invalid() {
             crate::editor::open_video(p);
         }
     }
