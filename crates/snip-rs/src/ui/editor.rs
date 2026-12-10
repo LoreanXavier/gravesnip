@@ -1727,7 +1727,7 @@ pub fn open_frame(f: Frame, path: Option<PathBuf>) {
 fn is_capture(p: &Path) -> bool {
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let dir = p.parent();
-    let temp = crate::app::local_app_data().join("snip-rs").join("temp");
+    let temp = crate::app::data_dir().join("temp");
     if dir == Some(temp.as_path()) && name.starts_with("capture-") {
         return true;
     }

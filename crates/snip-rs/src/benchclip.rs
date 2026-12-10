@@ -147,9 +147,7 @@ pub fn run() -> i32 {
             windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
         );
         println!("{line}");
-        let p = crate::app::local_app_data()
-            .join("snip-rs")
-            .join("bench-clipboard.json");
+        let p = crate::app::data_dir().join("bench-clipboard.json");
         let _ = std::fs::write(p, &line);
         if med <= 50.0 {
             0

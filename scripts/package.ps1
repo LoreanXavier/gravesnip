@@ -51,9 +51,9 @@ Copy-Item $pri (Join-Path $stage 'resources.pri')
 @"
 snip-rs portable
 
-This file turns on portable mode: settings are kept in settings.json in
-this folder instead of %LOCALAPPDATA%\snip-rs. Delete it to use the normal
-location.
+This file turns on portable mode: settings and other app data are kept in
+the data folder next to snip-rs.exe instead of %LOCALAPPDATA%\snip-rs.
+Delete this file to use the normal location.
 
 snip-rs still registers itself as the Win+Shift+S handler for your user
 account when it starts. To undo that before deleting the folder, run:

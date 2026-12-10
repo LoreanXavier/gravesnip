@@ -10,6 +10,24 @@ use std::path::{Path, PathBuf};
 /// File next to the exe that turns on portable mode.
 pub const PORTABLE_MARKER: &str = "portable.txt";
 
+/// Root for everything the app writes (settings.json, temp, share,
+/// metrics, overlay prefs). In order: an explicit override (the
+/// `SNIP_RS_DATA_DIR` environment variable, for tests), `data\` next to
+/// the exe when a `portable.txt` is there, `%LOCALAPPDATA%\snip-rs`.
+pub fn data_dir(
+    env_override: Option<&Path>,
+    exe_dir: Option<&Path>,
+    local_app_data: &Path,
+) -> PathBuf {
+    if let Some(d) = env_override.filter(|d| !d.as_os_str().is_empty()) {
+        return d.to_path_buf();
+    }
+    match exe_dir {
+        Some(d) if d.join(PORTABLE_MARKER).is_file() => d.join("data"),
+        _ => local_app_data.join("snip-rs"),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -115,15 +133,6 @@ impl Settings {
         local_app_data.join("snip-rs").join("settings.json")
     }
 
-    /// Portable mode: a `portable.txt` next to the exe keeps the settings
-    /// file in that folder instead of `%LOCALAPPDATA%`.
-    pub fn path_for(exe_dir: Option<&Path>, local_app_data: &Path) -> PathBuf {
-        match exe_dir {
-            Some(d) if d.join(PORTABLE_MARKER).is_file() => d.join("settings.json"),
-            _ => Self::default_path(local_app_data),
-        }
-    }
-
     /// Loads settings. A missing or broken file gives defaults; a broken
     /// file is kept next to it as `settings.json.bad` so nothing is lost.
     pub fn load(path: &Path) -> Settings {
@@ -197,22 +206,23 @@ mod tests {
     }
 
     #[test]
-    fn portable_marker_moves_settings_next_to_exe() {
-        let d = tmpdir("portable");
-        let (exe, local) = (d.join("app"), d.join("local"));
+    fn data_dir_precedence() {
+        let d = tmpdir("datadir");
+        let (exe, local, over) = (d.join("app"), d.join("local"), d.join("override"));
         std::fs::create_dir_all(&exe).unwrap();
+        assert_eq!(data_dir(None, Some(&exe), &local), local.join("snip-rs"));
+        assert_eq!(data_dir(None, None, &local), local.join("snip-rs"));
         assert_eq!(
-            Settings::path_for(Some(&exe), &local),
-            local.join("snip-rs").join("settings.json")
-        );
-        assert_eq!(
-            Settings::path_for(None, &local),
-            Settings::default_path(&local)
+            Settings::default_path(&local),
+            data_dir(None, None, &local).join("settings.json")
         );
         std::fs::write(exe.join(PORTABLE_MARKER), "").unwrap();
+        assert_eq!(data_dir(None, Some(&exe), &local), exe.join("data"));
+        // The override wins over the portable marker; an empty one is ignored.
+        assert_eq!(data_dir(Some(&over), Some(&exe), &local), over);
         assert_eq!(
-            Settings::path_for(Some(&exe), &local),
-            exe.join("settings.json")
+            data_dir(Some(Path::new("")), Some(&exe), &local),
+            exe.join("data")
         );
     }
 

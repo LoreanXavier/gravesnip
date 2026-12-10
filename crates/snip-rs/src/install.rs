@@ -37,7 +37,7 @@ const PRI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/resources.pri"));
 const ICON_PNG: &[u8] = include_bytes!("../res/app-256.png");
 
 /// Where an installation lives. Built from the environment in `main`, or
-/// by hand in tests.
+/// by hand in tests. `SNIP_RS_DATA_DIR` replaces `data_dir`, as in the app.
 pub struct Layout {
     pub install_dir: PathBuf,
     pub start_menu_dir: PathBuf,
@@ -89,6 +89,15 @@ impl Layout {
     }
 
     pub fn from_env() -> windows::core::Result<Layout> {
+        let mut l = Self::from_env_roots()?;
+        // Same override the app uses, so --purge removes what tests wrote.
+        if let Some(d) = std::env::var_os("SNIP_RS_DATA_DIR") {
+            l.data_dir = PathBuf::from(d);
+        }
+        Ok(l)
+    }
+
+    fn from_env_roots() -> windows::core::Result<Layout> {
         match std::env::var_os("SNIP_RS_INSTALL_ROOT") {
             Some(r) => {
                 let r = PathBuf::from(r);
@@ -139,16 +148,6 @@ impl Layout {
             );
         }
     }
-}
-
-/// Settings file for the running exe: next to it in portable mode,
-/// `%LOCALAPPDATA%\snip-rs\settings.json` otherwise.
-pub fn settings_path() -> PathBuf {
-    let exe = std::env::current_exe().ok();
-    Settings::path_for(
-        exe.as_deref().and_then(Path::parent),
-        &crate::app::local_app_data(),
-    )
 }
 
 /// The release download is named `snip-rs-<ver>-x64-setup.exe`.
@@ -289,7 +288,8 @@ pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, Str
     }
     registration::delete_tree(l.root, UNINSTALL_KEY);
     let _ = std::fs::remove_file(l.shortcut());
-    if purge && l.data_dir.file_name().is_some_and(|n| n == APP_NAME) {
+    // Never a drive root, whatever SNIP_RS_DATA_DIR says.
+    if purge && l.data_dir.parent().is_some() {
         let _ = std::fs::remove_dir_all(&l.data_dir);
     } else {
         l.log("uninstalled; settings kept");

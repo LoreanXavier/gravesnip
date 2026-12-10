@@ -20,7 +20,7 @@ fn hwnd(h: isize) -> HWND {
 }
 
 fn temp_dir() -> PathBuf {
-    let d = crate::app::local_app_data().join("snip-rs").join("temp");
+    let d = crate::app::data_dir().join("temp");
     let _ = std::fs::create_dir_all(&d);
     d
 }
