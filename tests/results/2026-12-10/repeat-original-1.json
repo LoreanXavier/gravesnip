@@ -1,0 +1,41 @@
+{
+    "target":  "original",
+    "activations":  100,
+    "fire_ms":  2005,
+    "launch_states":  [
+                          "=100"
+                      ],
+    "esc_sent":  12,
+    "esc_skipped_not_foreground":  5,
+    "processes_before":  1,
+    "processes_during":  6,
+    "overlays_during":  1,
+    "processes_after":  6,
+    "process_ids_after":  [
+                              "SnippingTool:23268",
+                              "SnippingTool:23760",
+                              "SnippingTool:42124",
+                              "SnippingTool:52016",
+                              "SnippingTool:61520",
+                              "SnippingTool:63812"
+                          ],
+    "new_processes_after":  [
+                                "SnippingTool:23268",
+                                "SnippingTool:23760",
+                                "SnippingTool:52016",
+                                "SnippingTool:61520",
+                                "SnippingTool:63812"
+                            ],
+    "orphan_overlays":  0,
+    "next_capture_overlay_ms":  183.5632,
+    "next_capture_ok":  true,
+    "next_capture_dims":  "200x120",
+    "pass":  false,
+    "killed_after_trial":  [
+                               "SnippingTool:23268",
+                               "SnippingTool:23760",
+                               "SnippingTool:52016",
+                               "SnippingTool:61520"
+                           ],
+    "orphan_overlays_after_kill":  0
+}

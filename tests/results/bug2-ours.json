@@ -1,2 +1,0 @@
-{"target":"ours","runs":8,"overlay_visible_ms":[83.5118,70.4244,146.01,73.643,73.1966,68.7417,79.1838,80.137],"overlay_visible_median_ms":73.643,"mouseup_to_clipboard_ms":[21.3498,22.6951,22.0093,23.7111,22.8983,19.9964,21.3901,21.1594],"mouseup_to_clipboard_median_ms":21.3901,"overlay_budget_ms":150.0,"clipboard_budget_ms":50.0,"pass":true}
-

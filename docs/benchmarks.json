@@ -3,32 +3,42 @@
   "subtitle": "Measured against the installed Snipping Tool",
   "ours": "gravesnip",
   "theirs": "Snipping Tool",
-  "footer": "Ryzen 7 7800X3D \u00b7 RTX 3090 \u00b7 2560x1440 @ 100% \u00b7 Windows 11 26200 \u00b7 Snipping Tool 11.2610.23.0 \u00b7 gravesnip 1.0.0 release",
+  "footer": "Ryzen 7 7800X3D · RTX 3090 · 2560x1440 @ 100% · Windows 11 26200 · Snipping Tool 11.2610.23.0 · gravesnip 1.0.0 release · 2026-12-10",
   "metrics": [
-    {
-      "id": "hotkey_to_overlay",
-      "label": "Hotkey to overlay",
-      "desc": "ms-screenclip launch to overlay on screen \u00b7 median of 8 \u00b7 lower is better",
-      "unit": "ms",
-      "ours": 73.6,
-      "theirs": 122.8,
-      "better": "lower",
-      "source": "tests/results/bug2-ours.json, tests/results/bug2-original.json"
-    },
     {
       "id": "mouseup_to_clipboard",
       "label": "Mouse-up to clipboard",
-      "desc": "Release of the drag to image on the clipboard \u00b7 median \u00b7 lower is better",
+      "desc": "Release of a 600x400 drag to image on the clipboard · median of 30 · lower is better",
       "unit": "ms",
-      "ours": 21.4,
-      "theirs": null,
+      "ours": 1.87,
+      "theirs": 69.81,
       "better": "lower",
-      "source": "tests/results/bug2-ours.json; original not measured yet"
+      "source": "tests/results/2026-12-10/latency-samples.jsonl (warm samples)"
+    },
+    {
+      "id": "hotkey_to_overlay_reused",
+      "label": "Shortcut to overlay",
+      "desc": "ms-screenclip launch to overlay window shown, app already running · median of 10 / 9 · lower is better",
+      "unit": "ms",
+      "ours": 80.25,
+      "theirs": 180.97,
+      "better": "lower",
+      "source": "tests/results/2026-12-10/cancel-samples.jsonl (original's first sample is a process start and is left out)"
+    },
+    {
+      "id": "hotkey_to_overlay_after_copy",
+      "label": "Shortcut to overlay, after a copy",
+      "desc": "Same, right after a completed snip (Snipping Tool starts a new process) · median of 30 · lower is better",
+      "unit": "ms",
+      "ours": 92.89,
+      "theirs": 402.07,
+      "better": "lower",
+      "source": "tests/results/2026-12-10/latency-samples.jsonl (warm samples); quick markup OFF in both apps"
     },
     {
       "id": "install_size",
       "label": "Size on disk",
-      "desc": "Installed files, shared WinUI framework excluded for both \u00b7 lower is better",
+      "desc": "Installed files, shared WinUI framework excluded for both · lower is better",
       "unit": "MB",
       "ours": 2.45,
       "theirs": 584.5,

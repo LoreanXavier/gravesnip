@@ -21,7 +21,7 @@ It is not affiliated with or endorsed by Microsoft. Snipping Tool is a trademark
 no Microsoft code, icons, images, sounds, fonts or strings.
 
 <p align="center">
-  <img src="docs/benchmark.svg" alt="Measured hotkey-to-overlay time and size on disk of gravesnip and the installed Snipping Tool" width="880">
+  <img src="docs/benchmark.svg" alt="Measured mouse-up-to-clipboard time, shortcut-to-overlay time and size on disk of gravesnip and the installed Snipping Tool" width="880">
 </p>
 
 The chart only shows metrics measured for both apps with the same method. Data: [docs/benchmarks.json](docs/benchmarks.json),
@@ -102,26 +102,34 @@ against Snipping Tool 11.2610.23.0.
 ### Repeated Win+Shift+S
 
 Pressing the shortcut again while the overlay is open restarts the selection on the same
-overlay. 100 activations in about 2 seconds, mixed with Esc, leave one gravesnip process and the next capture works.
-The same test left 5 Snipping Tool processes stuck, and the next capture failed.
+overlay. The test fires the shortcut 100 times in about 2 seconds, mixed with Esc, and was run 3 times per app.
+gravesnip ended with one process and no overlay left on screen every time, and the next capture worked.
+Snipping Tool left 4 to 6 extra processes behind in all 3 runs. In one of them a full screen overlay stayed on
+screen, and the next snip landed on it and copied nothing.
 
 ### Slow clipboard
 
 The snip is put on the clipboard before anything else runs (saving, the notification, the
 thumbnail).
 
-| | gravesnip | Snipping Tool |
-|---|---|---|
-| Mouse-up to image on the clipboard, 2560x1440 | 21.4 ms (median of 8) | TODO |
-| Same, 4K (synthetic, 50 ms budget) | 27.4 ms median, 33.2 ms max | TODO |
-| Shortcut to visible overlay | 73.6 ms (median of 8) | 122.8 ms (median of 8) |
+| | gravesnip | Snipping Tool | |
+|---|---|---|---|
+| Mouse-up to image on the clipboard, 600x400 snip | 1.9 ms (median of 30) | 69.8 ms (median of 30) | 37x faster |
+| Mouse-up until the image can be read back | 2.8 ms | 80.3 ms | 28x faster |
+| Shortcut to overlay, app already running | 80.3 ms (median of 10) | 181.0 ms (median of 9) | 2.3x faster |
+| Shortcut to overlay right after a snip | 92.9 ms (median of 30) | 402.1 ms (median of 30) | 4.3x faster |
+| Mouse-up to clipboard, 4K frame (synthetic, 50 ms budget) | 26.7 ms median, 34.8 ms max (n=60) | no equivalent test | |
+
+Snipping Tool closes its process after each copied snip, so the next shortcut starts a new process. That is why
+the last overlay row is slower for it. Both apps had "quick markup" turned off for the clipboard and after-a-snip
+rows, so mouse-up copies straight away in both. Method, all samples and caveats: [docs/benchmarks.md](docs/benchmarks.md).
 
 ### Recording quality
 
 Resolution, frame rate, codec and bitrate can be set in Settings > Screen recording >
 Recording quality. Encoding uses the GPU. H.264 and HEVC recordings at 60 fps had 0 dropped frames out of 300.
 
-The test scripts are in `tests/bugs/`, and the raw results of the clipboard test are in `tests/results/`.
+The test scripts are in `tests/bugs/`, and the raw results are in `tests/results/2026-12-10/`.
 
 ## Building from source
 

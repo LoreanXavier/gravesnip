@@ -1,0 +1,37 @@
+{
+    "label":  "C-after-12-captures-idle60",
+    "at":  "2026-12-10T22:15:17.1532004+03:00",
+    "resident":  {
+                     "pid":  66960,
+                     "started":  "2026-12-10T20:12:27.3482860+03:00",
+                     "path":  "<build>\\release\\gravesnip.exe"
+                 },
+    "ours":  [
+                 {
+                     "name":  "gravesnip",
+                     "pid":  66960,
+                     "started":  "2026-12-10T20:12:27.3482867+03:00",
+                     "private_bytes":  94498816,
+                     "working_set":  5976064,
+                     "private_mb":  90.12,
+                     "ws_mb":  5.7,
+                     "private_ws_mb":  2.22
+                 }
+             ],
+    "original":  [
+                     {
+                         "name":  "SnippingTool",
+                         "pid":  42124,
+                         "started":  "2026-12-10T14:17:10.7917568+03:00",
+                         "private_bytes":  109518848,
+                         "working_set":  3076096,
+                         "private_mb":  104.45,
+                         "ws_mb":  2.93,
+                         "private_ws_mb":  1.43
+                     }
+                 ],
+    "ours_private_mb":  90.12,
+    "ours_ws_mb":  5.7,
+    "original_private_mb_total":  104.45,
+    "original_ws_mb_total":  2.93
+}
