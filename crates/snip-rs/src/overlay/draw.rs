@@ -1080,7 +1080,10 @@ pub unsafe fn text_edit(
     };
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let mut m = DWRITE_HIT_TEST_METRICS::default();
-    let height = if l.HitTestTextPosition(caret, false, &mut x, &mut y, &mut m).is_ok() {
+    let height = if l
+        .HitTestTextPosition(caret, false, &mut x, &mut y, &mut m)
+        .is_ok()
+    {
         m.height
     } else {
         h
@@ -1105,7 +1108,16 @@ pub unsafe fn text_edit(
 pub unsafe fn color_dropdown(cx: &Ctx, r: &Rect, glyph: &str, rgb: Option<u32>, l: Look) {
     let mut g = *r;
     g.bottom -= to_px(3.0, cx.dpi);
-    dropdown(cx, &g, glyph, "", Look { focused: false, ..l });
+    dropdown(
+        cx,
+        &g,
+        glyph,
+        "",
+        Look {
+            focused: false,
+            ..l
+        },
+    );
     let fr = rf(r);
     let left = fr.left + cx.pxf(12.0);
     let bar = D2D_RECT_F {

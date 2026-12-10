@@ -780,7 +780,8 @@ fn bars(st: &State) -> Vec<Bar> {
                 // Text edit bar: 8 DIP under the markup bar, centred on it;
                 // above it when there is no room below.
                 let mb = Rect::xywh(x, y, l.w, l.h);
-                let t = layout::lay_out(&layout::TEXT_EDIT_BAR, &layout::text_edit_bar(), w.mon.dpi);
+                let t =
+                    layout::lay_out(&layout::TEXT_EDIT_BAR, &layout::text_edit_bar(), w.mon.dpi);
                 let gap = geometry::to_px(8.0, w.mon.dpi);
                 let (mw, mh) = (w.mon.rect.width(), w.mon.rect.height());
                 let tx = (mb.left + mb.width() / 2 - t.w / 2).clamp(0, (mw - t.w).max(0));
@@ -1393,12 +1394,7 @@ unsafe fn draw_bar(st: &State, cx: &Ctx, bar: &Bar) {
                     Id::Italic => st.prefs.text_italic,
                     _ => st.prefs.text_underline,
                 };
-                draw::toggle_button(
-                    cx,
-                    r,
-                    glyphs::for_id(*id),
-                    Look { checked: on, ..l },
-                )
+                draw::toggle_button(cx, r, glyphs::for_id(*id), Look { checked: on, ..l })
             }
             Id::Align => draw::dropdown(cx, r, align_glyph(text_align(&st.prefs)), "", l),
             Id::TextColor => {
