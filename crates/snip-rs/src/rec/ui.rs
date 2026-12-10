@@ -612,7 +612,7 @@ fn finish(path: Option<PathBuf>) {
 /// Hook for the app: the saved recording (None when cancelled, discarded
 /// or failed) and the launch-API call it answers, if any.
 fn on_finished(path: Option<PathBuf>, api: Option<(Option<String>, String)>) -> Option<PathBuf> {
-    let _ = api;
+    crate::app::recording_finished(path.as_deref(), api);
     LAST.with(|l| *l.borrow_mut() = Some(path.clone()));
     path
 }
