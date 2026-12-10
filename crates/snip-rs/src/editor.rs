@@ -13,11 +13,11 @@ pub fn pre_translate(_m: &MSG) -> bool {
 }
 
 pub fn open_home() {
-    crate::ui::run(crate::ui::home::open);
+    crate::ui::run(|| crate::install::unless_xaml_failed(crate::ui::home::open));
 }
 
 pub fn open_settings() {
-    crate::ui::run(crate::ui::home::open_settings);
+    crate::ui::run(|| crate::install::unless_xaml_failed(crate::ui::home::open_settings));
 }
 
 pub fn open_file(p: &Path) {

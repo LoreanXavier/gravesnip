@@ -363,6 +363,23 @@ pub fn winui_present() -> bool {
     count > 0
 }
 
+/// Runs `open` on the XAML thread, or, if XAML could not start (most
+/// likely the WinUI 2.8 framework package is missing), says so once per
+/// process instead of silently showing nothing.
+pub fn unless_xaml_failed(open: fn()) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if !crate::ui::failed() {
+        return open();
+    }
+    if SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if message(tr(S::XamlFailed), MB_ICONWARNING | MB_YESNO) == IDYES {
+        registration::shell_open(&format!("{}#requirements", crate::ui::settings::REPO));
+    }
+}
+
 /// Stops a running resident so its exe can be replaced or deleted.
 fn stop_resident() {
     if crate::instance::try_acquire().is_some() {

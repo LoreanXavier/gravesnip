@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- snip-rs app icon, our own design. Same drawing as tools/make_icon.py, which writes crates/snip-rs/res/app.ico. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F5CC9"/>
+      <stop offset="1" stop-color="#1EC0D6"/>
+    </linearGradient>
+  </defs>
+  <rect x="7.68" y="7.68" width="240.64" height="240.64" rx="56.32" fill="url(#bg)"/>
+  <g fill="#FFFFFF">
+    <rect x="51.2" y="51.2" width="43.52" height="16.64" rx="5.12"/>
+    <rect x="51.2" y="51.2" width="16.64" height="43.52" rx="5.12"/>
+    <rect x="161.28" y="51.2" width="43.52" height="16.64" rx="5.12"/>
+    <rect x="188.16" y="51.2" width="16.64" height="43.52" rx="5.12"/>
+    <rect x="51.2" y="188.16" width="43.52" height="16.64" rx="5.12"/>
+    <rect x="51.2" y="161.28" width="16.64" height="43.52" rx="5.12"/>
+    <rect x="161.28" y="188.16" width="43.52" height="16.64" rx="5.12"/>
+    <rect x="188.16" y="161.28" width="16.64" height="43.52" rx="5.12"/>
+    <rect x="92.16" y="102.4" width="71.68" height="51.2" rx="12.8"/>
+  </g>
+</svg>

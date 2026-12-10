@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: WinUI 2.8 metadata
+        shell: pwsh
+        run: |
+          $base = 'https://api.nuget.org/v3-flatcontainer/microsoft.ui.xaml'
+          $ver = (Invoke-RestMethod "$base/index.json").versions |
+            Where-Object { $_ -match '^2\.8\.\d+$' } |
+            Sort-Object { [version]$_ } | Select-Object -Last 1
+          if (-not $ver) { throw 'no Microsoft.UI.Xaml 2.8.x on nuget.org' }
+          $dir = Join-Path $env:RUNNER_TEMP "microsoft.ui.xaml.$ver"
+          Invoke-WebRequest "$base/$ver/microsoft.ui.xaml.$ver.nupkg" -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" $dir
+          $winmd = Join-Path $dir 'lib\uap10.0\Microsoft.UI.Xaml.winmd'
+          if (-not (Test-Path $winmd)) {
+            $winmd = (Get-ChildItem $dir -Recurse -Filter Microsoft.UI.Xaml.winmd | Select-Object -First 1).FullName
+          }
+          if (-not $winmd) { throw 'Microsoft.UI.Xaml.winmd not in the package' }
+          "SNIP_RS_MUX_WINMD=$winmd" >> $env:GITHUB_ENV
+
+      - name: Tag matches the crate version
+        shell: pwsh
+        run: |
+          $meta = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
+          $ver = ($meta.packages | Where-Object name -eq 'snip-rs').version
+          if ("v$ver" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME does not match version $ver" }
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*-setup.exe
+            dist/*-portable.zip
+            dist/SHA256SUMS
+
+      # Filled-in winget manifests (InstallerSha256 of this build), for the
+      # winget-pkgs pull request.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winget-manifests
+          path: dist/winget/

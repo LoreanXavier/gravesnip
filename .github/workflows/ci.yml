@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins stable MSVC with clippy and rustfmt.
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      # crates/snip-xaml/build.rs reads the WinUI 2.8 metadata from
+      # SNIP_RS_MUX_WINMD. The runner has no Microsoft.UI.Xaml.2.8 framework
+      # package, so take the winmd from the NuGet package (MIT licensed).
+      - name: WinUI 2.8 metadata
+        shell: pwsh
+        run: |
+          $base = 'https://api.nuget.org/v3-flatcontainer/microsoft.ui.xaml'
+          $ver = (Invoke-RestMethod "$base/index.json").versions |
+            Where-Object { $_ -match '^2\.8\.\d+$' } |
+            Sort-Object { [version]$_ } | Select-Object -Last 1
+          if (-not $ver) { throw 'no Microsoft.UI.Xaml 2.8.x on nuget.org' }
+          $dir = Join-Path $env:RUNNER_TEMP "microsoft.ui.xaml.$ver"
+          Invoke-WebRequest "$base/$ver/microsoft.ui.xaml.$ver.nupkg" -OutFile "$dir.zip"
+          Expand-Archive "$dir.zip" $dir
+          $winmd = Join-Path $dir 'lib\uap10.0\Microsoft.UI.Xaml.winmd'
+          if (-not (Test-Path $winmd)) {
+            $winmd = (Get-ChildItem $dir -Recurse -Filter Microsoft.UI.Xaml.winmd | Select-Object -First 1).FullName
+          }
+          if (-not $winmd) { throw 'Microsoft.UI.Xaml.winmd not in the package' }
+          Write-Host "Microsoft.UI.Xaml $ver -> $winmd"
+          "SNIP_RS_MUX_WINMD=$winmd" >> $env:GITHUB_ENV
+
+      # crates/snip-rs/build.rs looks for makepri.exe in the Windows SDK.
+      - name: Check makepri
+        shell: pwsh
+        run: |
+          $m = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makepri.exe' -ErrorAction SilentlyContinue
+          if (-not $m) { throw 'makepri.exe not found in the Windows SDK' }
+          $m | ForEach-Object FullName
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build release
+        run: cargo build --release -p snip-rs --locked
