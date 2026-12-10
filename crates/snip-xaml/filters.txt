@@ -1,0 +1,8 @@
+Windows.UI.Xaml
+Microsoft.UI.Xaml
+!Microsoft.UI.Xaml.Controls.WebView2
+!Microsoft.UI.Xaml.Controls.CoreWebView2InitializedEventArgs
+!Microsoft.UI.Xaml.Controls.IWebView2
+!Microsoft.UI.Xaml.Controls.IWebView2Factory
+!Microsoft.UI.Xaml.Controls.IWebView2Statics
+!Microsoft.UI.Xaml.Controls.ICoreWebView2InitializedEventArgs

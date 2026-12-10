@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/snip-core", "crates/snip-rs"]
+members = ["crates/snip-core", "crates/snip-rs", "crates/snip-xaml"]
 
 [workspace.package]
 version = "1.0.0"

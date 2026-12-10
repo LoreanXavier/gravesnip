@@ -1,0 +1,18 @@
+[package]
+name = "snip-xaml"
+description = "Generated bindings for system XAML (Windows.UI.Xaml) and WinUI 2.8 (Microsoft.UI.Xaml)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+windows-core = "0.101"
+windows-collections = "0.101"
+windows-numerics = "0.101"
+windows-future = "0.101"
+windows-time = "0.101"
+windows-reference = "0.101"
+windows = { version = "0.101", features = ["Foundation", "Foundation_Collections", "Foundation_Numerics", "Graphics", "Graphics_Imaging", "Graphics_Effects", "Storage", "Storage_Streams", "System", "ApplicationModel", "ApplicationModel_Core", "ApplicationModel_DataTransfer", "ApplicationModel_DataTransfer_DragDrop", "ApplicationModel_Activation", "ApplicationModel_Contacts", "Globalization", "Globalization_NumberFormatting", "Data", "Data_Text", "Data_Xml_Dom", "Media", "Media_Core", "Media_Playback", "Media_Casting", "Media_Protection", "Media_PlayTo", "Devices", "Devices_Input", "Devices_Enumeration", "Security", "Security_Credentials", "Networking", "Web", "UI", "UI_Core", "UI_Composition", "UI_Text", "UI_Input", "UI_Input_Inking", "UI_ViewManagement", "UI_Popups", "UI_WindowManagement", "UI_Shell"] }
+
+[build-dependencies]
+windows-bindgen = "=0.103.1"

@@ -28,6 +28,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--after-watchdog").collect();
     let first = args.first().map(String::as_str).unwrap_or("");
     match first {
+        "--test-record" => std::process::exit(recorder::test_record(&args[1..])),
         "--diagnose" => {
             diagnose::run();
             return;
