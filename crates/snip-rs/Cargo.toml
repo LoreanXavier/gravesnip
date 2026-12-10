@@ -13,9 +13,9 @@ path = "src/main.rs"
 snip-core = { path = "../snip-core" }
 serde.workspace = true
 serde_json.workspace = true
-windows-core = "0.62"
-windows-numerics = "0.3"
-windows = { version = "0.62", features = [
+windows-core = "0.101"
+windows-numerics = "0.101"
+windows = { version = "0.101", features = [
     "Foundation",
     "ApplicationModel",
     "ApplicationModel_DataTransfer",

@@ -21,6 +21,31 @@ public static class H {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  public struct RECT { public int L, T, R, B; }
+  public static int CountFullscreenWindowsOf(int pid) { int c = 0; int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1); EnumWindows((h,l) => { int p; GetWindowThreadProcessId(h, out p); RECT r; if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.R - r.L >= sw && r.B - r.T >= sh) c++; return true; }, IntPtr.Zero); return c; }
+  [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+  [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint f);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string s);
+  public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
+  // Milliseconds until the clipboard sequence moves past `seq` and an image format is present; -1 on timeout.
+  public static double WaitClipImage(uint seq, System.Diagnostics.Stopwatch sw, int timeoutMs) {
+    uint png = RegisterClipboardFormat("PNG");
+    while (sw.ElapsedMilliseconds < timeoutMs) {
+      if (GetClipboardSequenceNumber() != seq && (IsClipboardFormatAvailable(8) || IsClipboardFormatAvailable(17) || IsClipboardFormatAvailable(png) || IsClipboardFormatAvailable(2))) return sw.Elapsed.TotalMilliseconds;
+      System.Threading.Thread.SpinWait(200);
+    }
+    return -1;
+  }
+  // Milliseconds until a visible window of class `cls` (or a fullscreen window of process `pid` when cls is empty) exists.
+  public static double WaitWindow(string cls, int pid, System.Diagnostics.Stopwatch sw, int timeoutMs) {
+    while (sw.ElapsedMilliseconds < timeoutMs) {
+      if ((cls.Length > 0 && CountWindows(cls) > 0) || (cls.Length == 0 && CountFullscreenWindowsOf(pid) > 0)) return sw.Elapsed.TotalMilliseconds;
+      System.Threading.Thread.Sleep(1);
+    }
+    return -1;
+  }
+  public static void UpNow(int x, int y) { Up(x, y); }
   public static int CountWindows(string cls) { int c = 0; EnumWindows((h,l) => { var sb = new StringBuilder(256); GetClassName(h, sb, 256); if (sb.ToString()==cls && IsWindowVisible(h)) c++; return true; }, IntPtr.Zero); return c; }
 }
 '@

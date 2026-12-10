@@ -458,7 +458,7 @@ fn paint(st: &mut State, idx: usize) {
                 if p.len() > 1 {
                     if let (Ok(geo), Some(b)) = (st.factory.CreatePathGeometry(), &w.bmp) {
                         if let Ok(sink) = geo.Open() {
-                            let f = |q: &Point| windows_numerics::Vector2 { X: (q.x - origin.x) as f32, Y: (q.y - origin.y) as f32 };
+                            let f = |q: &Point| windows_numerics::Vector2::new((q.x - origin.x) as f32, (q.y - origin.y) as f32);
                             sink.BeginFigure(f(&p[0]), D2D1_FIGURE_BEGIN_FILLED);
                             for q in &p[1..] {
                                 sink.AddLine(f(q));
@@ -498,7 +498,7 @@ unsafe fn draw_handles(rt: &ID2D1HwndRenderTarget, r: &Rect, dpi: u32) {
     let (l, t, rr, b) = (r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
     let (mx, my) = ((l + rr) / 2.0, (t + b) / 2.0);
     for (x, y) in [(l, t), (mx, t), (rr, t), (l, my), (rr, my), (l, b), (mx, b), (rr, b)] {
-        let e = D2D1_ELLIPSE { point: windows_numerics::Vector2 { X: x, Y: y }, radiusX: s / 2.0, radiusY: s / 2.0 };
+        let e = D2D1_ELLIPSE { point: windows_numerics::Vector2::new(x, y), radiusX: s / 2.0, radiusY: s / 2.0 };
         rt.FillEllipse(&e, &fill);
         rt.DrawEllipse(&e, &edge, 1.0, None);
     }
@@ -533,7 +533,7 @@ unsafe fn draw_readout(st: &State, rt: &ID2D1HwndRenderTarget, r: &Rect, at: Poi
     let b = rt.CreateSolidColorBrush(&color(D::TOOLBAR_BG_DARK, 0.92), None).unwrap();
     rt.FillRoundedRectangle(&bg, &b);
     let fg = rt.CreateSolidColorBrush(&color(0xFFFFFF, 1.0), None).unwrap();
-    rt.DrawTextLayout(windows_numerics::Vector2 { X: x + pad, Y: y + pad / 2.0 }, &layout, &fg, D2D1_DRAW_TEXT_OPTIONS_NONE);
+    rt.DrawTextLayout(windows_numerics::Vector2::new(x + pad, y + pad / 2.0), &layout, &fg, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 
 unsafe fn draw_toolbar(st: &State, rt: &ID2D1HwndRenderTarget, bar: &Rect, items: &[(Tool, Rect)], dpi: u32) {
