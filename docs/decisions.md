@@ -49,7 +49,11 @@ One line per decision, newest at the bottom.
   - Each key or value is removed only if it carries a marker the old app wrote itself: the AUMID `LoreanXavier.snip-rs` or an exe named snip-rs.exe in the ProgID, `ApplicationName` snip-rs in Capabilities, the Capabilities path in RegisteredApplications, or snip-rs.exe in the Run command. Every removed name contains the old name. Nothing of the Snipping Tool package is touched: not its `AppX…` ProgIDs and not `Software\Classes\ms-screenclip` / `ms-screensketch`.
   - The old registration migrates even when the old exe still exists. The rule against taking over a live copy still applies, but only to another gravesnip.
   - Test residents (`GRAVESNIP_INSTANCE`) skip it, as they always skipped the repair. `--install` does the same under its registry root (`GRAVESNIP_REG_ROOT` in tests).
-- **UserChoice.** It is read and never written. If the user's Default apps choice for ms-screenclip or ms-screensketch named an old ProgID, that choice now points at a removed ProgID. In that case `handler_prompt_done` is reset, so the first-run prompt opens Default apps once and the user can pick gravesnip. Windows does not let an app make that choice itself.
+- **UserChoice.** It is read and never written.
+  - Windows 11 26200 keeps the choice in two places: `UserChoice` (value `ProgId`) and `UserChoiceLatest\ProgId` (value `ProgId`). On the reference machine the effective one is `UserChoiceLatest`, which names `snip-rs.screenclip`, while `UserChoice` still names Snipping Tool's `AppX…` ProgID. Both are read.
+  - If either names an old ProgID, the choice points at a removed ProgID once the migration runs, and Windows no longer sends Win+Shift+S to us.
+  - In that case `handler_prompt_done` is reset, and on that one start the first-run prompt shows even under `--background`. The prompt opens Default apps so the user can pick gravesnip. Windows does not let an app make that choice itself.
+  - Rejected: keeping the old ProgID and pointing it at gravesnip.exe. That would carry the choice over, but it leaves the old name registered for good, which the cutover is meant to end.
 - **Old installation.** `--install` also removes an old per-user installation:
   - It removes the `Uninstall\snip-rs` entry, but only if its Publisher is LoreanXavier.
   - It removes the Start menu `snip-rs.lnk`.

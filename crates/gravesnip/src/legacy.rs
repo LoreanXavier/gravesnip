@@ -153,16 +153,17 @@ pub fn old_registration_is_ours(root: HKEY) -> bool {
         || run_entry_is_ours(root)
 }
 
-/// The ProgIDs the user picked in Default apps, as far as they are the old
-/// app's. Read only: UserChoice is never written.
+/// Whether the user's Default apps choice for ms-screenclip or
+/// ms-screensketch names one of the old ProgIDs. Windows keeps it in
+/// `UserChoice` (value `ProgId`) and, on current Windows 11 builds, in
+/// `UserChoiceLatest\ProgId` (value `ProgId`); the latter is the one in
+/// effect on the reference machine. Read only: neither is ever written.
 fn user_choice_is_old(root: HKEY) -> bool {
     ["ms-screenclip", "ms-screensketch"].iter().any(|p| {
-        read_str(
-            root,
-            &format!("{USER_CHOICE}\\{p}\\UserChoice"),
-            Some("ProgId"),
-        )
-        .is_some_and(|id| OLD_PROGIDS.iter().any(|o| o.eq_ignore_ascii_case(&id)))
+        ["UserChoice", "UserChoiceLatest\\ProgId"].iter().any(|k| {
+            read_str(root, &format!("{USER_CHOICE}\\{p}\\{k}"), Some("ProgId"))
+                .is_some_and(|id| OLD_PROGIDS.iter().any(|o| o.eq_ignore_ascii_case(&id)))
+        })
     })
 }
 
@@ -621,6 +622,28 @@ mod tests {
         )
         .unwrap();
         assert!(!user_choice_is_old(r.root));
+
+        // The newer UserChoiceLatest layout, as on the reference machine:
+        // UserChoice names Snipping Tool, UserChoiceLatest names us.
+        let latest = format!("{USER_CHOICE}\\ms-screenclip\\UserChoiceLatest");
+        set_str(r.root, &latest, Some("Hash"), "def=").unwrap();
+        set_str(
+            r.root,
+            &format!("{latest}\\ProgId"),
+            Some("ProgId"),
+            "snip-rs.screenclip",
+        )
+        .unwrap();
+        assert!(user_choice_is_old(r.root));
+        seed_old(&r, &old_exe);
+        let m = migrate_registration_at(r.root, &new_exe).unwrap();
+        assert!(m.user_choice_was_old && m.removed_old);
+        assert_eq!(
+            r.read(&format!("{latest}\\ProgId"), Some("ProgId"))
+                .as_deref(),
+            Some("snip-rs.screenclip")
+        );
+        assert_eq!(r.read(&latest, Some("Hash")).as_deref(), Some("def="));
     }
 
     #[test]

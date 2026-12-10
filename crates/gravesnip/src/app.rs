@@ -146,6 +146,9 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     }
     let settings_path = data_dir().join("settings.json");
     let mut settings = Settings::load(&settings_path);
+    // Set when the user's Default apps choice named the old app: the
+    // first-run prompt then shows even on a --background start.
+    let mut reprompt = false;
     apply_theme(&settings);
     // Keep the handler keys pointing at this exe (it may have moved or been
     // updated) and the sign-in entry in line with the setting.
@@ -160,17 +163,18 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
                     crate::legacy::log_registration(&data_dir(), &m);
                     // The user's Default apps choice named the old ProgID,
                     // which is gone: offer the first-run prompt again.
-                    if m.user_choice_was_old && settings.handler_prompt_done {
+                    if m.user_choice_was_old {
                         settings.handler_prompt_done = false;
                         let _ = settings.save(&settings_path);
+                        reprompt = true;
                     }
                 }
             }
         }
         registration::set_start_at_login(settings.start_at_login);
     }
-    let interactive =
-        !test_instance && first.args.first().map(String::as_str) != Some("--background");
+    let interactive = !test_instance
+        && (reprompt || first.args.first().map(String::as_str) != Some("--background"));
     *SETTINGS.lock().unwrap() = Some((settings, settings_path));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
