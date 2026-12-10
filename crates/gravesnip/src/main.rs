@@ -13,6 +13,7 @@ mod glyphs;
 mod imaging;
 mod install;
 mod instance;
+mod legacy;
 mod metrics;
 mod ocr;
 mod overlay;

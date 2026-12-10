@@ -16,7 +16,10 @@ pub const PROGID_SKETCH: &str = "gravesnip.screensketch";
 pub const PROGID_IMAGE: &str = "gravesnip.image";
 pub const CAPS: &str = "Software\\LoreanXavier\\gravesnip\\Capabilities";
 pub const AUMID: &str = "LoreanXavier.gravesnip";
-const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+pub(crate) const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+pub(crate) const REGISTERED_APPS: &str = "Software\\RegisteredApplications";
+/// Extensions whose OpenWithProgids list our image ProgID.
+pub(crate) const IMAGE_EXTS: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".bmp"];
 
 pub(crate) fn set_str(
     root: HKEY,
@@ -209,7 +212,7 @@ pub fn register_at(root: HKEY, exe_path: &std::path::Path) -> windows::core::Res
         Some("ms-screensketch"),
         PROGID_SKETCH,
     )?;
-    for ext in [".png", ".jpg", ".jpeg", ".gif", ".bmp"] {
+    for ext in IMAGE_EXTS {
         set_str(
             root,
             &format!("{CAPS}\\FileAssociations"),
@@ -223,12 +226,7 @@ pub fn register_at(root: HKEY, exe_path: &std::path::Path) -> windows::core::Res
             "",
         )?;
     }
-    set_str(
-        root,
-        "Software\\RegisteredApplications",
-        Some(APP_NAME),
-        CAPS,
-    )?;
+    set_str(root, REGISTERED_APPS, Some(APP_NAME), CAPS)?;
     // App identity for toasts from an unpackaged process.
     let aumid = format!("Software\\Classes\\AppUserModelId\\{AUMID}");
     set_str(root, &aumid, Some("DisplayName"), APP_NAME)?;
@@ -252,7 +250,7 @@ pub fn unregister_at(root: HKEY) {
     for id in [PROGID_CLIP, PROGID_SKETCH, PROGID_IMAGE] {
         delete_tree(root, &format!("Software\\Classes\\{id}"));
     }
-    for ext in [".png", ".jpg", ".jpeg", ".gif", ".bmp"] {
+    for ext in IMAGE_EXTS {
         delete_value(
             root,
             &format!("Software\\Classes\\{ext}\\OpenWithProgids"),
@@ -260,17 +258,27 @@ pub fn unregister_at(root: HKEY) {
         );
     }
     delete_tree(root, "Software\\LoreanXavier\\gravesnip");
-    delete_value(root, "Software\\RegisteredApplications", APP_NAME);
+    delete_value(root, REGISTERED_APPS, APP_NAME);
     delete_tree(root, &format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
     set_start_at_login_at(root, "", false);
     notify_assoc_changed();
 }
 
-/// True when there is no handler registration, or it points at an exe
-/// that no longer exists.
+/// True when the handler registration needs repair at startup: ours is
+/// missing or points at an exe that no longer exists, or the old app's
+/// registration is still there to be migrated (see `legacy`).
 pub fn registration_is_dangling() -> bool {
+    registration_is_dangling_at(HKEY_CURRENT_USER)
+}
+
+pub fn registration_is_dangling_at(root: HKEY) -> bool {
+    own_registration_is_dangling_at(root) || crate::legacy::old_registration_is_ours(root)
+}
+
+/// Our own handler registration only: missing, or its exe is gone.
+pub fn own_registration_is_dangling_at(root: HKEY) -> bool {
     match read_str(
-        HKEY_CURRENT_USER,
+        root,
         &format!("Software\\Classes\\{PROGID_CLIP}\\shell\\open\\command"),
         None,
     ) {
@@ -279,8 +287,20 @@ pub fn registration_is_dangling() -> bool {
     }
 }
 
+/// Whether a key exists under `root`.
+pub(crate) fn key_exists(root: HKEY, path: &str) -> bool {
+    unsafe {
+        let mut k = HKEY::default();
+        let ok = RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).is_ok();
+        if ok {
+            let _ = RegCloseKey(k);
+        }
+        ok
+    }
+}
+
 /// The exe path out of a `"C:\path\gravesnip.exe" "%1"` command line.
-fn registered_exe(cmd: &str) -> Option<String> {
+pub(crate) fn registered_exe(cmd: &str) -> Option<String> {
     let rest = cmd.trim().strip_prefix('"')?;
     Some(rest[..rest.find('"')?].to_string())
 }

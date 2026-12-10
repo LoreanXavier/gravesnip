@@ -12,24 +12,29 @@ struct Env {
     root: PathBuf,
     key: String,
     instance: String,
+    data_dir: Option<PathBuf>,
 }
 
 impl Env {
-    fn new() -> Env {
+    fn new(name: &str) -> Env {
         let id = std::process::id();
-        let root = std::env::temp_dir().join(format!("gravesnip-install-it-{id}"));
+        let root = std::env::temp_dir().join(format!("gravesnip-install-it-{name}-{id}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         Env {
             root,
-            key: format!("Software\\gravesnip-test\\it-{id}"),
-            instance: format!("install-it-{id}"),
+            key: format!("Software\\gravesnip-test\\it-{name}-{id}"),
+            instance: format!("install-it-{name}-{id}"),
+            data_dir: None,
         }
     }
 
     fn run(&self, exe: &Path, args: &[&str]) -> i32 {
-        Command::new(exe)
-            .args(args)
+        let mut c = Command::new(exe);
+        if let Some(d) = &self.data_dir {
+            c.env("GRAVESNIP_DATA_DIR", d);
+        }
+        c.args(args)
             .env("GRAVESNIP_INSTALL_ROOT", &self.root)
             .env("GRAVESNIP_REG_ROOT", &self.key)
             .env("GRAVESNIP_INSTANCE", &self.instance)
@@ -105,7 +110,7 @@ const CLIP_CMD: &str = "Software\\Classes\\gravesnip.screenclip\\shell\\open\\co
 
 #[test]
 fn install_then_self_uninstall_in_temp_root() {
-    let e = Env::new();
+    let e = Env::new("roundtrip");
     let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
 
     assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
@@ -166,4 +171,127 @@ fn install_then_self_uninstall_in_temp_root() {
     );
     assert!(e.wait_gone(&dir, 30));
     assert!(!e.settings().parent().unwrap().exists(), "purged");
+}
+
+/// `reg add` under the test key.
+fn reg_add(e: &Env, path: &str, value: Option<&str>, data: &str) {
+    let mut c = Command::new("reg");
+    c.arg("add").arg(format!("HKCU\\{}\\{path}", e.key));
+    match value {
+        Some(v) => c.args(["/v", v]),
+        None => c.arg("/ve"),
+    };
+    let ok = c.args(["/t", "REG_SZ", "/d", data, "/f"]).output().unwrap();
+    assert!(ok.status.success(), "reg add {path}");
+}
+
+/// Upgrade from the old name (snip-rs): `--install` with a data folder
+/// override moves the old data folder next to it, replaces the old handler
+/// registration with ours, and leaves foreign keys alone.
+#[test]
+fn install_migrates_the_old_name() {
+    let mut e = Env::new("legacy");
+    let new_data = e.root.join("profile").join("gravesnip");
+    let old_data = e.root.join("profile").join("snip-rs");
+    e.data_dir = Some(new_data.clone());
+    std::fs::create_dir_all(old_data.join("temp")).unwrap();
+    std::fs::write(
+        old_data.join("settings.json"),
+        r#"{"start_at_login":false}"#,
+    )
+    .unwrap();
+    std::fs::write(old_data.join("overlay.json"), "{}").unwrap();
+    std::fs::write(old_data.join("metrics.jsonl"), "{}\n").unwrap();
+    std::fs::write(old_data.join("temp").join("a.png"), b"x").unwrap();
+
+    let old_exe = r"C:\old\snip-rs.exe";
+    for id in [
+        "snip-rs.screenclip",
+        "snip-rs.screensketch",
+        "snip-rs.image",
+    ] {
+        let base = format!("Software\\Classes\\{id}");
+        reg_add(
+            &e,
+            &format!("{base}\\shell\\open\\command"),
+            None,
+            &format!("\"{old_exe}\" \"%1\""),
+        );
+        reg_add(
+            &e,
+            &format!("{base}\\Application"),
+            Some("AppUserModelID"),
+            "LoreanXavier.snip-rs",
+        );
+    }
+    let caps = "Software\\LoreanXavier\\snip-rs\\Capabilities";
+    reg_add(&e, caps, Some("ApplicationName"), "snip-rs");
+    reg_add(
+        &e,
+        "Software\\RegisteredApplications",
+        Some("snip-rs"),
+        caps,
+    );
+    let run = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    reg_add(
+        &e,
+        run,
+        Some("snip-rs"),
+        &format!("\"{old_exe}\" --background"),
+    );
+    reg_add(
+        &e,
+        "Software\\Classes\\ms-screenclip",
+        Some("URL Protocol"),
+        "",
+    );
+
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
+    assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
+
+    // Data: everything is in the new folder; the settings came along
+    // (start_at_login=false means no Run entry for us).
+    assert_eq!(
+        std::fs::read_to_string(new_data.join("settings.json")).unwrap(),
+        r#"{"start_at_login":false}"#
+    );
+    assert!(new_data.join("overlay.json").is_file());
+    assert!(new_data.join("metrics.jsonl").is_file());
+    assert!(new_data.join("temp").join("a.png").is_file());
+    assert!(new_data.join("migration.log").is_file());
+    assert_eq!(e.reg(run, Some("gravesnip")), None);
+
+    // Registration: the old keys are gone, ours point at the installed exe.
+    for id in [
+        "snip-rs.screenclip",
+        "snip-rs.screensketch",
+        "snip-rs.image",
+    ] {
+        assert_eq!(
+            e.reg(
+                &format!("Software\\Classes\\{id}\\shell\\open\\command"),
+                None
+            ),
+            None,
+            "{id}"
+        );
+    }
+    assert_eq!(e.reg(caps, Some("ApplicationName")), None);
+    assert_eq!(
+        e.reg("Software\\RegisteredApplications", Some("snip-rs")),
+        None
+    );
+    assert_eq!(e.reg(run, Some("snip-rs")), None);
+    let exe_s = e.installed().display().to_string();
+    assert_eq!(e.reg(CLIP_CMD, None), Some(format!("\"{exe_s}\" \"%1\"")));
+    // Not ours, so still there.
+    assert_eq!(
+        e.reg("Software\\Classes\\ms-screenclip", Some("URL Protocol"))
+            .as_deref(),
+        Some("")
+    );
+
+    assert_eq!(e.run(&e.installed(), &["--uninstall", "--quiet"]), 0);
+    let dir = e.installed().parent().unwrap().to_path_buf();
+    assert!(e.wait_gone(&dir, 30));
 }

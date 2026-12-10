@@ -19,6 +19,7 @@ use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -133,20 +134,43 @@ fn unique(dir: &std::path::Path, name: &str) -> PathBuf {
 }
 
 pub fn run(first: Forwarded, lock: InstanceLock) {
+    // A test resident (GRAVESNIP_INSTANCE) must not touch the user's data
+    // or repoint the user's handler registration at a test build.
+    let test_instance = std::env::var_os("GRAVESNIP_INSTANCE").is_some();
+    let data_override = std::env::var_os("GRAVESNIP_DATA_DIR").is_some_and(|d| !d.is_empty());
+    // Data of the old name (snip-rs) moves over before anything reads or
+    // creates the data folder. With a data folder override the old folder
+    // is its sibling, so test runs never reach the real profile.
+    if !test_instance || data_override {
+        crate::legacy::migrate_data(&data_dir(), crate::legacy::old_resident_running());
+    }
     let settings_path = data_dir().join("settings.json");
-    let settings = Settings::load(&settings_path);
+    let mut settings = Settings::load(&settings_path);
     apply_theme(&settings);
     // Keep the handler keys pointing at this exe (it may have moved or been
     // updated) and the sign-in entry in line with the setting.
-    // A test resident (GRAVESNIP_INSTANCE) must not repoint the user's
-    // handler registration at a test build.
-    let test_instance = std::env::var_os("GRAVESNIP_INSTANCE").is_some();
     if !test_instance {
-        // Repair a missing or dangling registration, but never take it
-        // over from another copy that still exists (dev and test builds
-        // must not steal the hotkey from the installed one).
+        // Repair a missing or dangling registration, or migrate the old
+        // name's, but never take ours over from another copy that still
+        // exists (dev and test builds must not steal the hotkey from the
+        // installed one).
         if registration::registration_is_dangling() {
-            let _ = registration::register();
+            if let Ok(exe) = std::env::current_exe() {
+                if let Ok(m) = crate::legacy::migrate_registration_at(HKEY_CURRENT_USER, &exe) {
+                    if m.removed_old {
+                        crate::legacy::log(
+                            &data_dir(),
+                            "replaced the snip-rs handler registration",
+                        );
+                    }
+                    // The user's Default apps choice named the old ProgID,
+                    // which is gone: offer the first-run prompt again.
+                    if m.user_choice_was_old && settings.handler_prompt_done {
+                        settings.handler_prompt_done = false;
+                        let _ = settings.save(&settings_path);
+                    }
+                }
+            }
         }
         registration::set_start_at_login(settings.start_at_login);
     }

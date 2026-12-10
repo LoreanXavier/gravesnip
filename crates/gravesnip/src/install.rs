@@ -235,6 +235,18 @@ fn write_uninstall_key(l: &Layout) -> windows::core::Result<()> {
 
 /// Installs `src` into `l`. Does not start anything.
 pub fn install(l: &Layout, src: &Path) -> Result<(), String> {
+    // Before the first log line, which creates the data folder.
+    let old_running = crate::legacy::old_resident_running();
+    crate::legacy::migrate_data(&l.data_dir, old_running);
+    for line in crate::legacy::remove_old_installation(
+        l.root,
+        &l.install_dir,
+        &l.start_menu_dir,
+        src,
+        old_running,
+    ) {
+        l.log(&line);
+    }
     let target = l.exe();
     std::fs::create_dir_all(&l.install_dir)
         .map_err(|e| format!("create {}: {e}", l.install_dir.display()))?;

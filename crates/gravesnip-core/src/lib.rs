@@ -3,6 +3,7 @@
 
 pub mod edit;
 pub mod geometry;
+pub mod legacy;
 pub mod pct;
 pub mod play;
 pub mod recording;
