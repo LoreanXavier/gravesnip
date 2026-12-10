@@ -9,6 +9,7 @@
 //! package itself.
 
 pub mod firstrun;
+pub mod canvas;
 pub mod home;
 pub mod markup;
 pub mod settings;
