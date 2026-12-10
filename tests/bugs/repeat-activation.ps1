@@ -1,3 +1,7 @@
+# VISIBLE DESKTOP, REAL KEYS: this sends real Win+Shift+S to whatever app is
+# the ms-screenclip default (the user's resident or Snipping Tool). Run it only
+# when the user agreed to give up the screen. The hidden-desktop variant is
+# tests/bugs/hidden-bugs.ps1.
 # Bug 1: repeated Win+Shift+S must never leave stuck instances.
 # Fires the capture activation 100 times within ~2 s, mixed with Esc presses,
 # then checks: one process, no overlay windows left, and a capture still works.
