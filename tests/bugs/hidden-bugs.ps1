@@ -19,8 +19,8 @@ $env:SNIP_RS_INSTANCE = 'hidden-test'
 $env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
 $env:SNIP_RS_TEST_QUIET = '1'
 $env:SNIP_RS_NO_TIPS = '1'
-$env:SNIP_RS_NO_ANIM = '1'
-Remove-Item Env:SNIP_RS_TEST_DUMP, Env:SNIP_RS_TEST_MONITORS -ErrorAction SilentlyContinue
+# The capture animation stays on: the clipboard must not wait for it.
+Remove-Item Env:SNIP_RS_NO_ANIM, Env:SNIP_RS_TEST_DUMP, Env:SNIP_RS_TEST_MONITORS -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $env:LOCALAPPDATA 'snip-rs\overlay.hidden-test.json') -ErrorAction SilentlyContinue
 $uri = 'ms-screenclip:///?source=HotKey'
 $metrics = Join-Path $env:LOCALAPPDATA 'snip-rs\metrics.jsonl'
@@ -31,8 +31,19 @@ function Ours { @(Get-Process snip-rs -ErrorAction SilentlyContinue | Where-Obje
 function Overlays { @([HD]::List($desk) | Where-Object { $_.Split("`t")[2] -eq 'snip-rs.overlay' }) }
 function First-Overlay { $o = @(Overlays); if ($o.Count) { [IntPtr][long]$o[0].Split("`t")[0] } else { [IntPtr]::Zero } }
 function Make-LParam($x, $y) { [IntPtr](([int]$y -shl 16) -bor ([int]$x -band 0xFFFF)) }
-function Metric-Lines { if (Test-Path $metrics) { @([IO.File]::ReadAllLines($metrics)) } else { @() } }
-function Median($a) { $s = @($a | Sort-Object); if ($s.Count) { $s[[int][math]::Floor(($s.Count - 1) / 2)] } else { -1 } }
+# Shared read: the resident may be appending at the same moment.
+function Metric-Lines {
+  for ($i = 0; $i -lt 20; $i++) {
+    try {
+      $fs = [IO.File]::Open($metrics, 'Open', 'Read', 'ReadWrite')
+      try { $t = (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
+      return @($t -split "`n" | Where-Object { $_.Trim() })
+    } catch [IO.FileNotFoundException] { return @() } catch { Start-Sleep -Milliseconds 5 }
+  }
+  @()
+}
+# Median of the runs that produced a number (-1 = no clipboard point in 5 s).
+function Median($a) { $s = @($a | Where-Object { $_ -ge 0 } | Sort-Object); if ($s.Count) { $s[[int][math]::Floor(($s.Count - 1) / 2)] } else { -1 } }
 function Wait-Overlay($ms) { $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sw.ElapsedMilliseconds -lt $ms) { $h = First-Overlay; if ($h -ne [IntPtr]::Zero) { return $h } }; [IntPtr]::Zero }
 function Wait-Gone($ms) { $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sw.ElapsedMilliseconds -lt $ms -and @(Overlays).Count) { Start-Sleep -Milliseconds 20 } }
 
@@ -57,9 +68,12 @@ function Snip($h, $x0, $y0, $w, $hh) {
     }
     Start-Sleep -Milliseconds 20
   }
+  $l = Metric-Lines
+  $script:missLog += "miss at ($x0,$y0): overlays $(@(Overlays).Count); events " + (($l[$n0..($l.Count - 1)] | ForEach-Object { ($_ | ConvertFrom-Json).event }) -join ',')
   @(-1, '')
 }
 
+$missLog = @()
 # --- Bug 2: overlay start and mouse-up -> clipboard point -------------------
 $res = [ordered]@{}
 $t = Now-Ms
@@ -85,6 +99,21 @@ $res.overlay_visible_median_ms = Median $show
 $res.mouseup_to_clipboard_point_ms = $clip
 $res.mouseup_to_clipboard_point_median_ms = Median $clip
 $res.snip_sizes = @($sizes | Sort-Object -Unique)
+$res.missed_snips = @($clip | Where-Object { $_ -lt 0 }).Count
+$res.miss_log = $missLog
+# The whole 2560x1440 frame: the largest crop and copy before the clipboard.
+$full = @()
+for ($r = 0; $r -lt 5; $r++) {
+  Start-Sleep -Milliseconds 300
+  [void][HD]::Start($desk, $Exe, $uri, (Split-Path $Exe))
+  $h = Wait-Overlay 5000
+  Start-Sleep -Milliseconds 500
+  $c = Snip $h 0 0 2559 1439
+  $full += $c[0]
+  Wait-Gone 2000
+}
+$res.full_frame_mouseup_to_clipboard_point_ms = $full
+$res.full_frame_median_ms = Median $full
 
 # --- Bug 1: repeated activation ---------------------------------------------
 $sw = [Diagnostics.Stopwatch]::StartNew()

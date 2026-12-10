@@ -56,7 +56,7 @@ Test-Snip 'span' $mixed 'vdown,2000,600;vmove,2600,800;vmove,3000,900;vup,3000,9
 # A monitor left of the primary (negative coordinates).
 Test-Snip 'negative' $mixed 'vdown,-1200,100;vmove,-400,700;vup,-400,700;wait,2500' 800 600 @(
   @(5, 5, 50, 130, 70), @(795, 595, 50, 130, 70))
-# Quick markup on the 150 % monitor: text tool, then Enter.
+# Quick markup on the 150 % monitor, then Enter.
 Test-Snip 'markup150' $mixed 'key,17;key,69;keyup,17;vdown,2800,300;vmove,3600,800;vup,3600,800;key,13;wait,2500' 800 500 @(
   ,@(400, 250, 150, 60, 60))
 # Primary at 150 %: full screen from the mode menu by keyboard (all monitors;
