@@ -33,15 +33,21 @@ Windows sends Win+Shift+S, and Print Screen when "Use the Print screen key to op
 app handles the `ms-screenclip:` protocol. gravesnip registers itself as a handler for your user account, but only
 you can make it the default: Windows protects that choice, and gravesnip never writes it.
 
-It takes one click. At the end of setup (and the first time gravesnip starts) a window offers **Make Win+Shift+S open
-gravesnip**. That opens Windows' own "Select a default app for MS-SCREENCLIP links" dialog; select gravesnip, then
-**Set default**. The window then checks that Windows took the choice and says so, or offers to try again.
+It takes one button and two clicks in Windows' dialog. At the end of setup (and the first time gravesnip starts) a
+window offers **Make Win+Shift+S open gravesnip**. That opens Windows' own "Select a default app for MS-SCREENCLIP
+links" dialog; select gravesnip, then **Set default**. The window then checks that Windows took the choice and says so,
+or offers to try again. If gravesnip already is the default, the window says so and there is nothing to click.
 
 The same button is in Settings > Shortcuts > Open gravesnip with Windows + Shift + S. If Windows' dialog cannot open,
 gravesnip opens Settings > Apps > Default apps > gravesnip instead, where you set `MS-SCREENCLIP` to gravesnip.
 
 If something later takes Win+Shift+S back (a Windows update, or another app), gravesnip shows one notification with
-**Fix** and **Don't ask again**. It asks once per change, not again until it has been the default in between.
+**Fix** and **Don't ask again**. It asks once per change, not again until it has been the default in between. Making
+gravesnip the default again (from the window or from Settings) turns a "Don't ask again" back off.
+
+Only `ms-screenclip` is set this way: it is what Win+Shift+S and Print Screen use. gravesnip also registers for
+`ms-screensketch`, which only a few older entry points still open; set it under Settings > Apps > Default apps >
+gravesnip if you want it too.
 
 To go back to Snipping Tool, pick Snipping Tool in the same dialog, or for `MS-SCREENCLIP` under Settings > Apps >
 Default apps.

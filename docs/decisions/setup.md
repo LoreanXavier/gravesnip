@@ -23,6 +23,10 @@ Now:
 3. It sends `--quit --unless-busy` and waits on the process handle and the busy event together, for up to 15 s.
 4. If the PID cannot be read, it falls back to waiting on the mutex.
 5. A resident that does not exit in time is not killed. The swap below can rename a running exe anyway.
+6. The quit message is not flushed (`FlushFileBuffers` waits until the resident reads it, which never ends if it is frozen). The bytes stay readable after setup closes its end, so a frozen resident no longer hangs setup: it gives up after the 15 s like any slow one.
+7. "Is a resident running" opens the mutex (`instance::resident_running`) instead of creating it, so a resident that is starting at that moment is not turned away.
+
+**Back-to-back setups.** Setup holds its lock until it exits, and it now returns only once the copy it started holds the resident mutex (or exited, or 10 s passed). A second setup waiting on the lock then finds a running resident to stop. Before, it looked in the gap before the new resident took the mutex, found nothing, and renamed that resident's exe aside: the first setup's build kept running from `gravesnip.exe.old0` (12 of 12 tries). Separately, when no resident answers but a `gravesnip.exe` (or `.old<n>`) from the install folder is running in this session, setup waits up to 10 s for it to become resident and then stops it. It only ever waits, never kills.
 
 **Busy refusal.** A resident that is recording (including the countdown) or has an editor with unsaved changes does not quit. It sets the named event `Local\gravesnip.busy.v1<instance>` instead. Setup then:
 - interactive: shows Retry/Cancel (`SetupBusy`);
@@ -37,9 +41,16 @@ Unsaved work is asked on the XAML thread with a 1 s timeout; a timeout counts as
 1. Every payload file (exe, resources.pri, app.png) that differs from the installed one is staged in `Programs\gravesnip\.new`. Identical files are skipped. This matters because a running resident maps resources.pri and the installed exe, and those cannot be overwritten.
 2. Each changed file is then swapped: the old one is renamed to `<file>.old<n>` (a running exe can be renamed), and the staged one is renamed into place.
 3. A journal records each swap. If any later step fails (another swap, registration, Run entry, shortcut, Uninstall entry), Drop renames everything back and setup returns 1.
+   Before the first registry write, setup also copies every key and value it may write (`registration::Snapshot`: the three ProgIDs, the legacy aliases, `Software\LoreanXavier\gravesnip`, the AUMID key, the Uninstall key, and the `RegisteredApplications`, `Run` and `OpenWithProgids` values) and the Start menu shortcut's bytes. A failure puts exactly those back. It does not "unregister": a dev copy's registration or a legacy alias that the user's default names may have been there before, and deleting it would break Win+Shift+S.
 4. On a successful commit, the asides are deleted. Any still locked are deleted by the installed copy the next time it starts (`install::clean_leftovers`). It skips that while a setup holds or waits for its mutex (`instance::setup_running`): if Win+Shift+S starts gravesnip in the middle of an update, `.new` and the asides are that setup's rollback copies.
 5. `free_aside` only picks a name that does not exist yet. An earlier version reused existing aside names and could delete the copy a rollback was about to restore; the rollback unit test caught it.
 6. `GRAVESNIP_TEST_FAIL_AT=<step>` injects a failure at each step. It is honoured only under a test install root. The unit test goes through every step; the integration test fails at `uninstall-entry` over a running resident and checks the old copy is back and running.
+
+## Uninstall
+
+Every entry of the install folder is first renamed to `<name>.del<n>`. A file held open without delete sharing cannot be renamed, so if one fails, every rename is undone and nothing is lost; the registry is not touched and the copy that was running is started again, with its resources.pri and app.png still there. Only when all renames worked are the files deleted. Before, files were deleted one by one, so a lock on app.png left a restarted copy without resources.pri, unable to open its windows.
+
+Shortcuts are written with `SetIDList` instead of `SetPath`, and without an icon location (a shortcut shows its target's icon by default). `SetPath` expands `%NAME%`, so an install path containing, say, `%PATH%` failed (and, before the registry rollback, left its registration behind).
 
 ## After install
 
@@ -97,23 +108,24 @@ The user's choice for `ms-screenclip` lives in `UserChoice` / `UserChoiceLatest`
 
 **After the dialog.** The outcome is judged by re-checking the default, not by the HRESULT. A success code only says the dialog ran: picking another app is success too, and Cancel returns 0x800704C7.
 - The dialog returned or was cancelled: poll `is_default_handler()` for up to 3 s, giving Set or NotSet.
+- Whether `Launch` waits for the dialog to close is not documented. If it returns success in under 1.5 s (faster than anyone picks an app), the dialog is taken to be still open: the window stays in "Waiting for Windows" and keeps checking for 2 minutes (`defaults::settle_wait_ms`, unit-tested). A Close button is there in that state too, and a second click on the main button cannot open a second dialog.
 - Any other error (the class is missing, the interface changed): open the `ms-settings:` page, show one line on what to pick there, and keep polling for 2 minutes while the window is open.
 
 **Judged against the registered copy.** "Is gravesnip the default" compares the ProgId in effect with our ProgID and the aliases that resolve to the registered exe (`own_exe_at`), not `current_exe`. Otherwise a dev copy would call the installed copy "not default", and the other way round.
 
-**Never from tests.** `open_picker` returns `Suppressed` whenever `GRAVESNIP_INSTANCE` or `GRAVESNIP_TEST_QUIET` is set. No test, harness script or render calls it. Tests inject the default with `GRAVESNIP_TEST_HANDLER` (instance only) and the window state with `GRAVESNIP_TEST_HANDLER_STATE`. **The dialog call itself is unverified by design.** It was never invoked on this PC; the user verifies it with one click.
+**Never from tests.** Anything that would land on the user's visible screen whatever desktop the caller is on goes through `headless::refuse` first: Windows' dialog (`open_picker` returns `Suppressed`), every notification, every `ShellExecute` (URLs, folders, `ms-settings:` pages, Paint). It refuses when `GRAVESNIP_TEST_QUIET`, `GRAVESNIP_INSTANCE` or `GRAVESNIP_INSTALL_ROOT` is set, and also when the process runs on any desktop other than `Default`, so a hidden-desktop test that forgets the variables is still covered. Each refusal is a `headless_refused` metric. No test, harness script or render calls the dialog. Tests inject the default with `GRAVESNIP_TEST_HANDLER` (instance only) and the window state with `GRAVESNIP_TEST_HANDLER_STATE`. **The dialog call itself is unverified by design.** It was never invoked on this PC; the user verifies it with one click.
 
 **Where the button is.** One window, `ui/handler.rs`, with a pure `view(context, state)` (unit-tested: every state has a way out, and the first button is the right one):
 - setup's finish (`--setup-done`, "gravesnip is installed" / "updated");
 - first run (replaces the old first-run prompt, which only opened Settings);
 - a lost default;
-- the same action from Settings > Shortcuts, where the row says "Not set yet" after a failed attempt.
+- the same action from Settings > Shortcuts, where the row says "Not set yet" after a failed attempt and keeps checking for 2 minutes, like the window.
 
 The setup finish window counts as the first-run prompt, so it is not shown twice.
 
 ## Lost-default detector
 
-- A pure state machine, `gravesnip_core::handler::Watch`, unit-tested:
+- A pure state machine, `gravesnip_core::handler::Watch`, unit-tested. When the user makes gravesnip the default from the window or from Settings, the running watch is told at once (`app::handler_became_default`), so a loss right after is not missed, and a "Don't ask again" from before is cleared: the user has just chosen gravesnip again.
   - It prompts only after the default was ours and then is not.
   - It needs two looks in a row (5 s apart), so a moment while Windows rewrites the keys is not a loss.
   - It prompts once per loss, and not again until the default has been ours in between.
@@ -121,7 +133,7 @@ The setup finish window counts as the first-run prompt, so it is not shown twice
   - A loss while gravesnip was not running is noticed at the next start (`handler_was_default` is saved).
 - Looks happen 20 s after start, hourly, and 3 s after `SHCNE_ASSOCCHANGED`, from `SHChangeNotifyRegister` on the resident's message window.
 - A prompt is one toast with Fix (opens the window and the dialog) and Don't ask again. If the toast cannot be shown, the window opens instead.
-- It is off in test instances unless `GRAVESNIP_TEST_HANDLER` injects the default, and a prompt under `GRAVESNIP_TEST_QUIET` is only a metric. Tests can never show it.
+- It is off in test instances unless `GRAVESNIP_TEST_HANDLER` injects the default, and a prompt in any test run (`headless::active`) is only a metric. Tests can never show it.
 - Whether `SHCNE_ASSOCCHANGED` arrives when the user changes the default in Settings has not been measured; the hourly look covers it if not.
 
 ## No keyboard hook (this round)
@@ -138,7 +150,7 @@ The protocol handler is the supported route. Revisit only if the one-click dialo
 
 - `cargo test --workspace --locked` runs on a hidden desktop through `tests/harness/run-hidden.ps1`. The installer and integration tests start real processes, and none of them may show on the user's screen.
 - `tests/setup/e2e.ps1`: package → install a downloaded setup (Zone.Identifier set, no arguments) → resident with the finish window → quiet update over the running copy → busy refusal → uninstall → reinstall and `--purge`. All of it runs in a sandbox install root, registry key and instance on a hidden desktop. It then checks that the live HKCU keys, the live Start menu shortcut, the live default and the live residents are unchanged.
-- `tests/setup/render.ps1` renders the window in every state, in en-US and tr-TR, on a hidden desktop.
+- `tests/setup/render.ps1` renders the window in every state, in en-US and tr-TR, at its default size and at its minimum (440x320), on a hidden desktop.
 - Not verified here:
   - the dialog call;
   - the `ms-settings:` fallback;
