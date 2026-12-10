@@ -16,6 +16,30 @@ pub enum Tool {
     Highlighter,
     Eraser,
     Shape(ShapeKind),
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// Look of a text box; applies to all of its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextStyle {
+    pub family: &'static str,
+    /// Font size in px.
+    pub size: f32,
+    /// 0xAARRGGBB.
+    pub color: u32,
+    /// Highlight behind the text, 0xAARRGGBB; 0 for none.
+    pub bg: u32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub align: Align,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,18 +58,32 @@ pub enum Stroke {
         color: u32,
         width: f32,
     },
+    /// Text box with its top-left at `at`; `ext` is its laid out size in
+    /// px (measured by the overlay, which owns the fonts).
+    Text {
+        at: (f32, f32),
+        text: String,
+        style: TextStyle,
+        ext: (f32, f32),
+    },
 }
 
 impl Stroke {
     pub fn width(&self) -> f32 {
         match self {
             Stroke::Free { width, .. } | Stroke::Shape { width, .. } => *width,
+            Stroke::Text { .. } => 0.0,
         }
     }
 
     /// Distance from `p` to the drawn line of the stroke.
     pub fn distance(&self, p: (f32, f32)) -> f32 {
         match self {
+            Stroke::Text { at, ext, .. } => {
+                let dx = (at.0 - p.0).max(p.0 - (at.0 + ext.0)).max(0.0);
+                let dy = (at.1 - p.1).max(p.1 - (at.1 + ext.1)).max(0.0);
+                (dx * dx + dy * dy).sqrt()
+            }
             Stroke::Free { pts, .. } => match pts.len() {
                 0 => f32::MAX,
                 1 => dist(p, pts[0]),
@@ -106,6 +144,8 @@ fn seg_dist(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 enum Op {
     Add(Stroke),
     Erase(usize, Stroke),
+    /// Stroke `0` changed from `1` to `2` (an edited text box).
+    Replace(usize, Stroke, Stroke),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -140,6 +180,32 @@ impl Ink {
         }
     }
 
+    /// Topmost text box containing `p` (within `tol` px).
+    pub fn text_at(&self, p: (f32, f32), tol: f32) -> Option<usize> {
+        self.strokes
+            .iter()
+            .rposition(|s| matches!(s, Stroke::Text { .. }) && s.distance(p) <= tol)
+    }
+
+    /// Replaces stroke `i` (an edited text box) as one undo step.
+    pub fn replace(&mut self, i: usize, s: Stroke) {
+        if i >= self.strokes.len() || self.strokes[i] == s {
+            return;
+        }
+        let old = std::mem::replace(&mut self.strokes[i], s.clone());
+        self.undo.push(Op::Replace(i, old, s));
+        self.redo.clear();
+    }
+
+    /// Removes stroke `i` as one undo step.
+    pub fn remove(&mut self, i: usize) {
+        if i < self.strokes.len() {
+            let s = self.strokes.remove(i);
+            self.undo.push(Op::Erase(i, s));
+            self.redo.clear();
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -157,6 +223,11 @@ impl Ink {
                 self.strokes.pop();
             }
             Op::Erase(i, s) => self.strokes.insert((*i).min(self.strokes.len()), s.clone()),
+            Op::Replace(i, old, _) => {
+                if let Some(x) = self.strokes.get_mut(*i) {
+                    *x = old.clone();
+                }
+            }
         }
         self.redo.push(op);
         true
@@ -171,6 +242,11 @@ impl Ink {
             Op::Erase(i, _) => {
                 if *i < self.strokes.len() {
                     self.strokes.remove(*i);
+                }
+            }
+            Op::Replace(i, _, new) => {
+                if let Some(x) = self.strokes.get_mut(*i) {
+                    *x = new.clone();
                 }
             }
         }
@@ -269,6 +345,47 @@ mod tests {
             width: 2.0,
         };
         assert!((ln.distance((15.0, 0.0)) - 5.0).abs() < 0.01);
+    }
+
+    fn text(at: (f32, f32), t: &str) -> Stroke {
+        Stroke::Text {
+            at,
+            text: t.into(),
+            style: TextStyle {
+                family: "Segoe UI",
+                size: 20.0,
+                color: 0xFF000000,
+                bg: 0,
+                bold: false,
+                italic: false,
+                underline: false,
+                align: Align::Left,
+            },
+            ext: (100.0, 30.0),
+        }
+    }
+
+    #[test]
+    fn text_hit_replace_and_erase() {
+        let mut ink = Ink::default();
+        ink.add(pen(&[(0.0, 0.0), (500.0, 0.0)]));
+        ink.add(text((10.0, 10.0), "hello"));
+        assert_eq!(ink.text_at((50.0, 20.0), 0.0), Some(1));
+        assert_eq!(ink.text_at((50.0, 45.0), 0.0), None);
+        assert_eq!(ink.text_at((50.0, 45.0), 6.0), Some(1));
+        ink.replace(1, text((10.0, 10.0), "hello world"));
+        ink.undo();
+        assert_eq!(ink.strokes[1], text((10.0, 10.0), "hello"));
+        ink.redo();
+        assert_eq!(ink.strokes[1], text((10.0, 10.0), "hello world"));
+        // The eraser takes a text box when touching its box.
+        assert!(ink.erase_at((60.0, 25.0), 2.0));
+        assert_eq!(ink.strokes.len(), 1);
+        ink.undo();
+        ink.remove(1);
+        assert_eq!(ink.strokes.len(), 1);
+        ink.undo();
+        assert_eq!(ink.strokes.len(), 2);
     }
 
     #[test]

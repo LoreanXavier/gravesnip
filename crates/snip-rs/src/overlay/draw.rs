@@ -944,8 +944,207 @@ pub unsafe fn handles(cx: &Ctx, r: &Rect) {
     }
 }
 
+/// Padding between a text box's edge and its text, px.
+pub fn text_pad(style: &ink::TextStyle) -> f32 {
+    (style.size * 0.25).round().max(2.0)
+}
+
+/// Unwrapped layout of `text` in `style`, its lines aligned within the
+/// widest one. Returns the layout and the text's width and height in px.
+pub fn text_layout(
+    dw: &IDWriteFactory,
+    text: &str,
+    style: &ink::TextStyle,
+) -> Option<(IDWriteTextLayout, f32, f32)> {
+    unsafe {
+        let f = dw
+            .CreateTextFormat(
+                &HSTRING::from(style.family),
+                None,
+                if style.bold {
+                    DWRITE_FONT_WEIGHT_BOLD
+                } else {
+                    DWRITE_FONT_WEIGHT_NORMAL
+                },
+                if style.italic {
+                    DWRITE_FONT_STYLE_ITALIC
+                } else {
+                    DWRITE_FONT_STYLE_NORMAL
+                },
+                DWRITE_FONT_STRETCH_NORMAL,
+                style.size.max(1.0),
+                w!(""),
+            )
+            .ok()?;
+        let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        let _ = f.SetTextAlignment(match style.align {
+            ink::Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+            ink::Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            ink::Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+        });
+        let t: Vec<u16> = text.encode_utf16().collect();
+        let l = dw.CreateTextLayout(&t, &f, 100_000.0, 100_000.0).ok()?;
+        if style.underline && !t.is_empty() {
+            let _ = l.SetUnderline(
+                true,
+                DWRITE_TEXT_RANGE {
+                    startPosition: 0,
+                    length: t.len() as u32,
+                },
+            );
+        }
+        let mut m = DWRITE_TEXT_METRICS::default();
+        l.GetMetrics(&mut m).ok()?;
+        let w = m.widthIncludingTrailingWhitespace.max(1.0);
+        let _ = l.SetMaxWidth(w);
+        let _ = l.SetMaxHeight(m.height);
+        Some((l, w, m.height))
+    }
+}
+
+/// Size of a text box holding `text`, padding included, px.
+pub fn text_extent(dw: &IDWriteFactory, text: &str, style: &ink::TextStyle) -> (f32, f32) {
+    let pad = text_pad(style);
+    match text_layout(dw, text, style) {
+        Some((_, w, h)) => (w + 2.0 * pad, h + 2.0 * pad),
+        None => (2.0 * pad, 2.0 * pad),
+    }
+}
+
+/// UTF-16 position in `text` nearest to `p`, relative to the box's corner.
+pub fn text_hit(dw: &IDWriteFactory, text: &str, style: &ink::TextStyle, p: (f32, f32)) -> u32 {
+    let pad = text_pad(style);
+    let Some((l, _, _)) = text_layout(dw, text, style) else {
+        return 0;
+    };
+    let mut trailing = windows::core::BOOL(0);
+    let mut inside = windows::core::BOOL(0);
+    let mut m = DWRITE_HIT_TEST_METRICS::default();
+    unsafe {
+        if l.HitTestPoint(p.0 - pad, p.1 - pad, &mut trailing, &mut inside, &mut m)
+            .is_err()
+        {
+            return 0;
+        }
+    }
+    m.textPosition + if trailing.as_bool() { m.length } else { 0 }
+}
+
+/// The text box being edited at `at` (client px): a frame, the placeholder
+/// when empty, and the caret at UTF-16 position `caret`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn text_edit(
+    cx: &Ctx,
+    at: Vector2,
+    ext: (f32, f32),
+    text: &str,
+    style: &ink::TextStyle,
+    caret: u32,
+    placeholder: &str,
+    caret_on: bool,
+) {
+    let rt = cx.rt;
+    let pad = text_pad(style);
+    let r = D2D_RECT_F {
+        left: at.x,
+        top: at.y,
+        right: at.x + ext.0,
+        bottom: at.y + ext.1,
+    };
+    let o = D2D_RECT_F {
+        left: r.left - 1.0,
+        top: r.top - 1.0,
+        right: r.right + 1.0,
+        bottom: r.bottom + 1.0,
+    };
+    stroke(rt, o, 0.0, 0x6600_0000, 1.0);
+    stroke(rt, r, 0.0, 0xFFFF_FFFF, 1.0);
+    if text.is_empty() {
+        if let (Some((l, _, _)), Some(b)) = (
+            text_layout(&cx.fonts.dw, placeholder, style),
+            brush(rt, 0x9980_8080),
+        ) {
+            rt.DrawTextLayout(
+                Vector2::new(at.x + pad, at.y + pad),
+                &l,
+                &b,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+        }
+    }
+    if !caret_on {
+        return;
+    }
+    let Some((l, _, h)) = text_layout(&cx.fonts.dw, text, style) else {
+        return;
+    };
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    let mut m = DWRITE_HIT_TEST_METRICS::default();
+    let height = if l
+        .HitTestTextPosition(caret, false, &mut x, &mut y, &mut m)
+        .is_ok()
+    {
+        m.height
+    } else {
+        h
+    };
+    if text.is_empty() {
+        x = 0.0;
+    }
+    if let Some(b) = brush(rt, style.color | 0xFF00_0000) {
+        let cxx = (at.x + pad + x).round() + 0.5;
+        rt.DrawLine(
+            Vector2::new(cxx, at.y + pad + y),
+            Vector2::new(cxx, at.y + pad + y + height),
+            &b,
+            (style.size / 16.0).clamp(1.0, 3.0),
+            None,
+        );
+    }
+}
+
+/// A drop-down with a glyph and a colour bar under it (text colour and
+/// text highlight). `rgb` None draws an empty, outlined bar.
+pub unsafe fn color_dropdown(cx: &Ctx, r: &Rect, glyph: &str, rgb: Option<u32>, l: Look) {
+    let mut g = *r;
+    g.bottom -= to_px(3.0, cx.dpi);
+    dropdown(
+        cx,
+        &g,
+        glyph,
+        "",
+        Look {
+            focused: false,
+            ..l
+        },
+    );
+    let fr = rf(r);
+    let left = fr.left + cx.pxf(12.0);
+    let bar = D2D_RECT_F {
+        left,
+        top: fr.bottom - cx.pxf(8.0),
+        right: left + cx.pxf(16.0),
+        bottom: fr.bottom - cx.pxf(5.0),
+    };
+    match rgb {
+        Some(c) => {
+            fill(cx.rt, bar, cx.pxf(1.0), 0xFF00_0000 | c);
+            if c == 0xFFFFFF {
+                stroke(cx.rt, bar, cx.pxf(1.0), cx.pal.bar_border(), 1.0);
+            }
+        }
+        None => stroke(cx.rt, bar, cx.pxf(1.0), cx.pal.text_secondary(), 1.0),
+    }
+    focus(cx, r, l, 4.0);
+}
+
 /// Draws strokes, offset by `-origin` (virtual to client pixels).
-pub unsafe fn ink(rt: &ID2D1RenderTarget, strokes: &[&Stroke], origin: (f32, f32)) {
+pub unsafe fn ink(
+    rt: &ID2D1RenderTarget,
+    dw: &IDWriteFactory,
+    strokes: &[&Stroke],
+    origin: (f32, f32),
+) {
     let Ok(factory) = rt.GetFactory() else { return };
     let round_props = D2D1_STROKE_STYLE_PROPERTIES {
         startCap: D2D1_CAP_STYLE_ROUND,
@@ -968,6 +1167,34 @@ pub unsafe fn ink(rt: &ID2D1RenderTarget, strokes: &[&Stroke], origin: (f32, f32
     let p = |q: (f32, f32)| Vector2::new(q.0 - origin.0, q.1 - origin.1);
     for s in strokes {
         match s {
+            Stroke::Text {
+                at,
+                text,
+                style,
+                ext,
+            } => {
+                let o = p(*at);
+                if style.bg != 0 {
+                    let r = D2D_RECT_F {
+                        left: o.x,
+                        top: o.y,
+                        right: o.x + ext.0,
+                        bottom: o.y + ext.1,
+                    };
+                    fill(rt, r, 0.0, style.bg);
+                }
+                if let (Some((l, _, _)), Some(b)) =
+                    (text_layout(dw, text, style), brush(rt, style.color))
+                {
+                    let pad = text_pad(style);
+                    rt.DrawTextLayout(
+                        Vector2::new(o.x + pad, o.y + pad),
+                        &l,
+                        &b,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+            }
             Stroke::Free {
                 pts,
                 color,
@@ -1439,4 +1666,36 @@ pub unsafe fn teaching_tip(
     cx.fonts
         .draw(rt, Face::Text, size, button, br, cx.pal.text(), true);
     focus(cx, &l.button, b, 4.0);
+}
+
+/// True if the system font collection has `family`.
+pub fn family_installed(dw: &IDWriteFactory, family: &str) -> bool {
+    unsafe {
+        let mut c: Option<IDWriteFontCollection> = None;
+        if dw.GetSystemFontCollection(&mut c, false).is_err() {
+            return true;
+        }
+        let Some(c) = c else { return true };
+        let mut i = 0u32;
+        let mut found = windows::core::BOOL(0);
+        c.FindFamilyName(&HSTRING::from(family), &mut i, &mut found)
+            .is_ok()
+            && found.as_bool()
+    }
+}
+
+/// A button's tooltip (ToolTipService.Placement Bottom): centred under
+/// `item`, 12 DIP below it, or above when it does not fit below.
+pub unsafe fn tooltip_below(cx: &Ctx, item: &Rect, text: &str, bounds: &D2D_RECT_F) {
+    let size = cx.pxf(12.0);
+    let (tw, th) = cx.fonts.measure(Face::Text, size, text);
+    let w = tw.ceil() + 2.0 * cx.pxf(8.0);
+    let h = th.ceil() + 2.0 * cx.pxf(5.0);
+    let gap = cx.pxf(12.0);
+    let x = (item.left + item.right) as f32 / 2.0 - w / 2.0;
+    let mut y = item.bottom as f32 + gap;
+    if y + h > bounds.bottom {
+        y = item.top as f32 - gap - h;
+    }
+    tooltip(cx, (x, y), text, bounds);
 }

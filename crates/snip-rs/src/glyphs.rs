@@ -32,7 +32,18 @@ pub const CHEVRON_DOWN: &str = "\u{E70D}";
 pub const QUICK_MARKUP: &str = "\u{E8B9}";
 pub const EYEDROPPER: &str = "\u{EF3C}";
 pub const TEXT_EXTRACT: &str = "\u{F683}";
-pub const SCAN_TEXT: &str = "\u{F1A2}";
+/// Text tool: the original's TextGlyph F1B2 is not in Segoe Fluent Icons;
+/// E8D2 (Font, a capital A) is the nearest.
+pub const TEXT: &str = "\u{E8D2}";
+pub const BOLD: &str = "\u{E8DD}";
+pub const ITALIC: &str = "\u{E8DB}";
+pub const UNDERLINE: &str = "\u{E8DC}";
+pub const ALIGN_LEFT: &str = "\u{E8E4}";
+pub const ALIGN_CENTER: &str = "\u{E8E3}";
+pub const ALIGN_RIGHT: &str = "\u{E8E2}";
+pub const FONT_COLOR: &str = "\u{E8D3}";
+/// Text highlight: the original's F1C1 is missing; the highlighter E7E6.
+pub const TEXT_HIGHLIGHT: &str = "\u{E7E6}";
 pub const BACK: &str = "\u{E72B}";
 pub const COPY: &str = "\u{E8C8}";
 pub const MORE: &str = "\u{E712}";
@@ -75,7 +86,14 @@ pub fn for_id(id: Id) -> &'static str {
         Id::Options => MORE,
         Id::CaptureMenu => CHEVRON_DOWN,
         Id::Share => SHARE,
-        Id::ScanText => SCAN_TEXT,
+        Id::Text => TEXT,
+        Id::FontFamily | Id::FontSize => "",
+        Id::Bold => BOLD,
+        Id::Italic => ITALIC,
+        Id::Underline => UNDERLINE,
+        Id::Align => ALIGN_LEFT,
+        Id::TextColor => FONT_COLOR,
+        Id::TextBg => TEXT_HIGHLIGHT,
         Id::Pen => PEN,
         Id::Highlighter => HIGHLIGHTER,
         Id::Eraser => STROKE_ERASER,
@@ -87,7 +105,7 @@ pub fn for_id(id: Id) -> &'static str {
 }
 
 #[cfg(test)]
-const ALL: [&str; 31] = [
+const ALL: [&str; 39] = [
     CAMERA,
     VIDEO,
     RECTANGLE,
@@ -99,7 +117,15 @@ const ALL: [&str; 31] = [
     QUICK_MARKUP,
     EYEDROPPER,
     TEXT_EXTRACT,
-    SCAN_TEXT,
+    TEXT,
+    BOLD,
+    ITALIC,
+    UNDERLINE,
+    ALIGN_LEFT,
+    ALIGN_CENTER,
+    ALIGN_RIGHT,
+    FONT_COLOR,
+    TEXT_HIGHLIGHT,
     BACK,
     COPY,
     MORE,
