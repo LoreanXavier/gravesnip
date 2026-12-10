@@ -47,6 +47,7 @@ public static class HD {
     var t = new Thread(() => { IntPtr d = Open(desk); SetThreadDesktop(d); r = f(d); });
     t.Start(); t.Join(); return r;
   }
+  public static int[] WinRect(IntPtr h) { RECT r; GetWindowRect(h, out r); return new int[] { r.L, r.T, r.R, r.B }; }
   public static string[] List(string desk) {
     return OnDesktop(desk, d => {
       var l = new List<string>();
