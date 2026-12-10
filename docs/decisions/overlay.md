@@ -86,6 +86,7 @@ All are environment variables and do nothing unless set.
 - `SNIP_RS_TEST_SHARE=<file>`: "Share" does everything except `ShowShareUIForWindow` (shell UI that could show on the interactive desktop) and writes the shared PNG's path to `<file>`. Works with `SNIP_RS_TEST_QUIET`.
 - With `SNIP_RS_TEST_QUIET`, text the colour picker or text extractor would copy goes to `copied.txt` in the dump folder instead of the clipboard.
 - `SNIP_RS_TEST_MONITORS=x,y,w,h,dpi;...` (capture.rs): replaces the monitor list (physical px, first one primary) so layouts and scale factors this machine lacks can be tested. Only with `SNIP_RS_TEST_FRAME`. hidden-snip.ps1 steps `vdown/vmove/vhover/vup,x,y` take virtual-desktop coordinates (posted to the first overlay window, which maps client px through its window rect). `tests/overlay/multimon.ps1` runs the multi-monitor checks.
+- With `SNIP_RS_TEST_QUIET` the resident logs a `test_clipboard_point` metric (with `qpc_ms`) where it would have set the clipboard; hidden-bugs.ps1 times mouse-up against it.
 - hidden-snip.ps1 steps `msg,id` (post a message with wParam/lParam 0) and `refind` (pick up the new overlay window after a reopen).
 - hidden-snip.ps1 has a `keyup,vk` step; Ctrl shortcuts are sent as `key,17;key,69;keyup,17`.
 
@@ -93,7 +94,16 @@ All are environment variables and do nothing unless set.
 
 - Reference capture of the original's overlay toolbar, its hover and pressed states, its tooltips, the W×H popup, the handles and the quick-markup floating toolbar. Store them in re/parity/overlay/, then run tests/parity/compare.py against our dumps. Not measured yet. The first attempt grabbed the wrong window: the launch went to another snip-rs resident. That image was deleted.
 - The capture animation on a real screen at 60 Hz, side by side with the original.
-- tests/bugs/repeat-activation.ps1 and clipboard-latency.ps1 drive the visible desktop with SendInput, so they are not run. Hidden-desktop and in-process equivalents are used instead (see the report).
+- tests/bugs/repeat-activation.ps1 and clipboard-latency.ps1 drive the visible desktop with SendInput, so they are not run. tests/bugs/hidden-bugs.ps1 runs the same checks on the hidden desktop (see "Bug re-measurements").
+
+## Bug re-measurements (hidden desktop, release build, 2026-12-10)
+
+`tests/bugs/hidden-bugs.ps1` with the 2560x1440 test frame; `snip-rs --bench-clipboard` for the clipboard write. The frozen frame comes from a PNG (`SNIP_RS_TEST_FRAME`), not WGC, so overlay times leave out the real capture (WGC 17.4 ms median on this machine, docs/decisions.md).
+
+- Bug 1, repeated activation: 100 activations (new processes on the hidden desktop) in 2000 ms with 14 Esc posted in between. 1 process and 1 overlay during, 1 process and 0 overlays after two Esc, and the next snip came out 200x120. Pass.
+- Bug 2, overlay start (new process to visible overlay window, resident running): median 43.4 ms over 10 runs (39.0 to 48.9); budget 150 ms. Cold start (no resident yet) 292 ms, one run.
+- Bug 2, mouse-up to the clipboard point (posted WM_LBUTTONUP to the moment `on_overlay_done` would call `put_image`, both QPC): median 14.4 ms over 10 runs of a 600x400 snip (12.1 to 17.3).
+- Clipboard write, 3840x2160, private window station: `put_image` median 29.1 ms, max 34.3 ms over 20 runs. Worst case mouse-up to pasteable 4K image is therefore about 14.4 + 29.1 = 43.5 ms; budget 50 ms.
 
 ## Open questions
 - The en-US entries for LiveAnnotationModeTooltip, CopyAllTextButton/TooltipService/Tooltip and TextExtractor/OptionsButton/TooltipService/Tooltip came out empty from our string dump (possibly multi-line or set from code). Our wording for those three is a best guess.

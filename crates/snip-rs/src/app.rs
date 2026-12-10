@@ -506,8 +506,20 @@ fn on_overlay_done() {
                 || matches!(post, Post::SaveTo | Post::Share)
                 || clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
-            // In quiet test runs nothing was copied: no number to report.
-            if !quiet {
+            // In quiet test runs nothing was copied: no number to report,
+            // only the moment the clipboard would have been set, which
+            // hidden-desktop tests compare with the time they posted the
+            // mouse-up (tests/bugs/hidden-bugs.ps1).
+            if quiet {
+                metrics::event(
+                    "test_clipboard_point",
+                    &[
+                        ("qpc_ms", metrics::qpc_ms_since(0)),
+                        ("w", frame.width as f64),
+                        ("h", frame.height as f64),
+                    ],
+                );
+            } else {
                 metrics::event(
                     "clipboard_set",
                     &[
