@@ -39,6 +39,8 @@ pub(super) struct PWin {
     right: x::FrameworkElement,
     body: x::FrameworkElement,
     player: MediaPlayer,
+    /// The file the player was opened with.
+    original: PathBuf,
     /// What is shown: the recording, or a trimmed copy of it.
     current: PathBuf,
     /// Name offered by Save as.
@@ -129,6 +131,28 @@ fn open_here(path: PathBuf, info: windows::core::Result<media::Info>) {
     let Some(main) = super::home::main_window() else {
         return;
     };
+    // The same recording again (its notification after the player already
+    // opened it): bring its window forward.
+    let showing = WINS.with(|ws| {
+        ws.borrow()
+            .iter()
+            .find(|w| w.original == path || w.current == path)
+            .map(|w| w.hwnd)
+    });
+    if let Some(h) = showing {
+        super::home::show_view(h, super::home::View::Player);
+        super::show(h);
+        return;
+    }
+    let info = match info {
+        Ok(i) => i,
+        Err(e) => {
+            crate::metrics::note("player_probe_failed", &format!("{e:?}"));
+            super::show(main);
+            open_failed(key(main));
+            return;
+        }
+    };
     let multi = crate::app::settings().multiple_windows;
     let target = if multi && super::editor::has_content(main) {
         super::home::new_window().unwrap_or(main)
@@ -138,25 +162,29 @@ fn open_here(path: PathBuf, info: windows::core::Result<media::Info>) {
     let h = key(target);
     super::editor::ask_to_save(target, move || {
         let target = hwnd(h);
-        let made = info.and_then(|info| {
-            super::editor::forget(target);
+        super::editor::forget(target);
+        drop_win(target);
+        // Shown first: the element only plays once it is in a visible tree.
+        super::home::show_view(target, super::home::View::Player);
+        super::show(target);
+        if let Err(e) = create(target, &path, info) {
+            crate::metrics::note("player_open_failed", &format!("{e:?}"));
             drop_win(target);
-            super::home::show_view(target, super::home::View::Player);
-            super::show(target);
-            create(target, &path, info)
-        });
-        match made {
-            Ok(()) => {
-                super::home::show_view(target, super::home::View::Player);
-                super::show(target);
-            }
-            Err(e) => {
-                crate::metrics::note("player_open_failed", &format!("{e:?}"));
-                super::home::show_view(target, super::home::content_view(target));
-                super::show(target);
-            }
+            super::home::show_view(target, super::home::content_view(target));
+            open_failed(h);
         }
     });
+}
+
+fn open_failed(h: isize) {
+    let xaml = px::notice(
+        tr(S::PlOpenFailed),
+        "",
+        None,
+        tr(S::PlGifGotIt),
+        super::is_dark(),
+    );
+    let _ = show_dialog(h, &xaml, |_| {}, |_| {});
 }
 
 /// Tags an error with the step that failed (for the metrics note).
@@ -212,6 +240,7 @@ fn create(hwnd: HWND, path: &Path, info: media::Info) -> windows::core::Result<(
         right,
         body,
         player,
+        original: path.to_path_buf(),
         current: path.to_path_buf(),
         name,
         duration: info.duration,
@@ -1059,7 +1088,8 @@ fn gif_export(h: isize, plan: play::GifPlan, out: PathBuf, copy: bool) {
 
 /// Test script for the player (hidden desktop): one command per line.
 /// `play`, `pause`, `seek MS`, `trim`, `start MS`, `end MS`, `apply`,
-/// `cancel`, `save PATH`, `gif PATH [low]`, `gif-dialog`, `state FILE`,
+/// `cancel`, `save PATH`, `gif PATH [low]`, `gif-dialog`, `key VK [ctrl]`,
+/// `busy`, `note TEXT`, `state FILE`,
 /// `wait MS`.
 fn run_script(h: isize, path: &str) {
     let Ok(src) = std::fs::read_to_string(path) else {
@@ -1138,6 +1168,12 @@ fn run_lines(h: isize, lines: Vec<String>) {
                 }
             }
             "gif-dialog" => gif(h),
+            "key" => {
+                // `key VK [ctrl]`, through the same handler as the page.
+                let mut parts = arg.split_whitespace();
+                let vk = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                on_key(h, vk, parts.next() == Some("ctrl"));
+            }
             "busy" => {
                 with(h, |w| {
                     w.busy = !w.busy;

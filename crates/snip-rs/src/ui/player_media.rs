@@ -54,10 +54,25 @@ pub fn probe(p: &Path) -> Result<Info> {
         let ticks = PropVariantToUInt64(&d).unwrap_or(0);
         let t = reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0)?;
         let size = t.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        let (mut width, mut height) = ((size >> 32) as u32, size as u32);
+        // HEVC streams carry a coded size padded to 16 or 32 rows (720 is
+        // coded as 736); the display aperture has the real picture size.
+        let mut area = MFVideoArea::default();
+        let buf = std::slice::from_raw_parts_mut(
+            &mut area as *mut MFVideoArea as *mut u8,
+            std::mem::size_of::<MFVideoArea>(),
+        );
+        if t.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, buf, None)
+            .is_ok()
+            && area.Area.cx > 0
+            && area.Area.cy > 0
+        {
+            (width, height) = (area.Area.cx as u32, area.Area.cy as u32);
+        }
         Ok(Info {
             duration: Duration::from_nanos(ticks * 100),
-            width: (size >> 32) as u32,
-            height: size as u32,
+            width,
+            height,
         })
     }
 }
@@ -74,6 +89,14 @@ pub fn trim(src: &Path, out: &Path, start: Duration, end: Duration) -> Result<()
     let comp = MediaComposition::new()?;
     comp.Clips()?.Append(&clip)?;
     let profile = MediaEncodingProfile::CreateFromFileAsync(&f)?.join()?;
+    // The profile copies the coded size; keep the picture size instead.
+    let info = probe(src)?;
+    if let Ok(v) = profile.Video() {
+        if v.Width()? != info.width || v.Height()? != info.height {
+            v.SetWidth(info.width)?;
+            v.SetHeight(info.height)?;
+        }
+    }
     // The target must exist to get a StorageFile for it without folder
     // access; rendering replaces its contents.
     std::fs::write(out, b"").map_err(|e| {
@@ -197,6 +220,13 @@ mod tests {
         };
         let src = std::path::PathBuf::from(src);
         let before = probe(&src).unwrap();
+        // Expected picture size, when given (HEVC samples code 720 as 736).
+        if let Some(h) = std::env::var("SNIP_RS_SAMPLE_HEIGHT")
+            .ok()
+            .and_then(|h| h.parse::<u32>().ok())
+        {
+            assert_eq!(before.height, h);
+        }
         let out = std::env::temp_dir().join("snip-rs-trim-test.mp4");
         trim(
             &src,
@@ -209,6 +239,9 @@ mod tests {
         assert_eq!((after.width, after.height), (before.width, before.height));
         let d = after.duration.as_secs_f64();
         assert!((d - 2.0).abs() < 0.15, "trimmed to {d} s");
+        if let Ok(keep) = std::env::var("SNIP_RS_SAMPLE_KEEP") {
+            let _ = std::fs::rename(&out, keep);
+        }
         let _ = std::fs::remove_file(out);
     }
 

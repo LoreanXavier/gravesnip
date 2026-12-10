@@ -315,7 +315,6 @@ strings! {
     // Recording player
     PlTrim => "Trim", "Kırp";
     PlTrimTip => "Video trim (Ctrl + E)", "Video kırpma (Ctrl + E)";
-    PlTrimName => "Video trim", "Video kırpma";
     PlApply => "Apply", "Uygula";
     PlApplyTip => "Apply (Enter)", "Uygula (Enter)";
     PlCancelTip => "Cancel (Esc)", "İptal (Esc)";
