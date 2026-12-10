@@ -16,14 +16,18 @@ $ErrorActionPreference = 'Stop'
 $desk = 'snip-rs-test'
 $Exe = (Resolve-Path $Exe).Path
 $env:SNIP_RS_INSTANCE = 'hidden-test'
+# Own data folder (settings, overlay prefs, metrics, temp files), so the
+# user's %LOCALAPPDATA%\snip-rs is never read or written. A caller may set it.
+if (-not $env:SNIP_RS_DATA_DIR) { $env:SNIP_RS_DATA_DIR = Join-Path $env:TEMP 'snip-rs-hidden\snip-rs' }
+New-Item -ItemType Directory -Force $env:SNIP_RS_DATA_DIR | Out-Null
 $env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
 $env:SNIP_RS_TEST_QUIET = '1'
 $env:SNIP_RS_NO_TIPS = '1'
 # The capture animation stays on: the clipboard must not wait for it.
 Remove-Item Env:SNIP_RS_NO_ANIM, Env:SNIP_RS_TEST_DUMP, Env:SNIP_RS_TEST_MONITORS -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $env:LOCALAPPDATA 'snip-rs\overlay.hidden-test.json') -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $env:SNIP_RS_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
 $uri = 'ms-screenclip:///?source=HotKey'
-$metrics = Join-Path $env:LOCALAPPDATA 'snip-rs\metrics.jsonl'
+$metrics = Join-Path $env:SNIP_RS_DATA_DIR 'metrics.jsonl'
 [void][HD]::Open($desk)
 
 function Now-Ms { [Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / [Diagnostics.Stopwatch]::Frequency }

@@ -25,6 +25,10 @@ foreach ($m in $mons) {
 }
 $g.Dispose(); $bmp.Save($frame, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 
+# Own data folder (settings, overlay prefs, metrics, temp files), so the
+# user's %LOCALAPPDATA%\snip-rs is never read or written. hidden-snip.ps1 uses the same one.
+if (-not $env:SNIP_RS_DATA_DIR) { $env:SNIP_RS_DATA_DIR = Join-Path $env:TEMP 'snip-rs-hidden\snip-rs' }
+New-Item -ItemType Directory -Force $env:SNIP_RS_DATA_DIR | Out-Null
 $fails = 0
 function Test-Snip($name, $layout, $script, $w, $h, $checks) {
   $dir = Join-Path $Out $name
@@ -34,7 +38,7 @@ function Test-Snip($name, $layout, $script, $w, $h, $checks) {
   # arguments to it and exits (single instance).
   Start-Sleep -Milliseconds 1500
   # Fresh prefs each run (Ctrl+E saves quick markup on).
-  Remove-Item (Join-Path $env:LOCALAPPDATA 'snip-rs\overlay.hidden-test.json') -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $env:SNIP_RS_DATA_DIR 'overlay.hidden-test.json') -ErrorAction SilentlyContinue
   & "$PSScriptRoot/hidden-snip.ps1" -Exe $Exe -Frame $frame -Out $dir -Script $script | Out-Null
   $o = Join-Path $dir 'outcome.png'
   if (-not (Test-Path $o)) { "FAIL $name : no outcome"; $script:fails++; return }

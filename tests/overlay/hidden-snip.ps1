@@ -14,6 +14,10 @@ $ErrorActionPreference = 'Stop'
 $desk = 'snip-rs-test'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $env:SNIP_RS_INSTANCE = 'hidden-test'
+# Own data folder (settings, overlay prefs, metrics, temp files), so the
+# user's %LOCALAPPDATA%\snip-rs is never read or written. A caller may set it.
+if (-not $env:SNIP_RS_DATA_DIR) { $env:SNIP_RS_DATA_DIR = Join-Path $env:TEMP 'snip-rs-hidden\snip-rs' }
+New-Item -ItemType Directory -Force $env:SNIP_RS_DATA_DIR | Out-Null
 $env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
 $env:SNIP_RS_TEST_QUIET = '1'
 # First-use teaching tips cover part of the screen; -Tips keeps them.
