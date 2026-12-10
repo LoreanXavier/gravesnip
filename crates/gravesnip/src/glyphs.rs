@@ -29,6 +29,8 @@ pub const WINDOW: &str = "\u{F7ED}";
 pub const FULLSCREEN: &str = "\u{E9A6}";
 pub const CLOSE: &str = "\u{E711}";
 pub const CHEVRON_DOWN: &str = "\u{E70D}";
+/// ChevronDownSmall, the 8 px chevron on the mic dropdown button.
+pub const CHEVRON_DOWN_SMALL: &str = "\u{E96E}";
 pub const QUICK_MARKUP: &str = "\u{E8B9}";
 pub const EYEDROPPER: &str = "\u{EF3C}";
 pub const TEXT_EXTRACT: &str = "\u{F683}";
@@ -120,7 +122,7 @@ pub fn for_id(id: Id) -> &'static str {
 }
 
 #[cfg(test)]
-const ALL: [&str; 44] = [
+const ALL: [&str; 45] = [
     RECORD,
     MIC_ON,
     MIC_OFF,
@@ -134,6 +136,7 @@ const ALL: [&str; 44] = [
     FULLSCREEN,
     CLOSE,
     CHEVRON_DOWN,
+    CHEVRON_DOWN_SMALL,
     QUICK_MARKUP,
     EYEDROPPER,
     TEXT_EXTRACT,

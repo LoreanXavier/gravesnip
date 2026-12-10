@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -35,6 +35,8 @@ const GLYPH_STOP: &str = "\u{E71A}";
 const GLYPH_DELETE: &str = "\u{E74D}";
 const GLYPH_MIC: &str = "\u{E720}";
 const GLYPH_VOLUME: &str = "\u{E767}";
+const GLYPH_CHEVRON_SMALL: &str = "\u{E96E}";
+const GLYPH_CHECK: &str = "\u{E73E}";
 
 /// Sizes in DIPs. TUNE: first guesses until the visual pass.
 struct Bar;
@@ -49,6 +51,22 @@ impl Bar {
     const GLYPH: f64 = 16.0;
     const MARGIN: f64 = 8.0;
     const COUNTDOWN: f64 = 160.0;
+    /// The mic button with a device chevron (the original's
+    /// MultiMicrophoneToggleButton is 56 wide).
+    const MIC_MULTI: f64 = 56.0;
+    // The mic menu, like a WinUI MenuFlyout.
+    const MENU_ROW: f64 = 36.0;
+    const MENU_SEP: f64 = 3.0;
+    const MENU_PAD: f64 = 4.0;
+}
+
+/// A row of the mic menu: Mute, the separator, a device (index in
+/// `Session::mics`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MenuRow {
+    Mute,
+    Sep,
+    Mic(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,6 +100,14 @@ struct Session {
     pressed: Option<Btn>,
     mic_on: bool,
     sys_on: bool,
+    /// Saved mic choice (endpoint id; None is the default device).
+    mic_device: Option<String>,
+    /// Capture devices, the default first; more than one shows the
+    /// dropdown.
+    mics: Vec<super::audio::Mic>,
+    /// The open mic menu window, and the row under the pointer.
+    menu: HWND,
+    menu_hover: Option<usize>,
     discard: bool,
     d2d: ID2D1Factory,
     dwrite: IDWriteFactory,
@@ -150,7 +176,7 @@ pub fn begin(
     region: Rect,
     monitor: Monitor,
     api: Option<(Option<String>, String)>,
-    audio: Option<(bool, bool)>,
+    audio: Option<crate::recorder::AudioChoice>,
 ) {
     if S.with(|s| s.borrow().is_some()) {
         crate::metrics::note("recording_ignored", "already recording");
@@ -187,8 +213,14 @@ pub fn begin(
             rec: None,
             hover: None,
             pressed: None,
-            mic_on: audio.map_or(settings.mic_on_by_default, |a| a.0),
-            sys_on: audio.map_or(settings.system_audio_on_by_default, |a| a.1),
+            mic_on: audio.as_ref().map_or(settings.mic_on_by_default, |a| a.mic),
+            sys_on: audio
+                .as_ref()
+                .map_or(settings.system_audio_on_by_default, |a| a.system),
+            mic_device: audio.map_or(settings.recording.mic_device.clone(), |a| a.mic_device),
+            mics: super::audio::list_mics(),
+            menu: HWND::default(),
+            menu_hover: None,
             discard: false,
             d2d,
             dwrite,
@@ -430,13 +462,15 @@ struct BarView<'a> {
     starting: bool,
     mic: bool,
     sys: bool,
+    multi_mic: bool,
     hover: Option<Btn>,
     pressed: Option<Btn>,
     dw: &'a IDWriteFactory,
 }
 
 /// Bar geometry in physical pixels: total size and each button's rect.
-fn bar_layout(dpi: u32) -> (i32, i32, Vec<(Btn, Rect)>) {
+/// `multi_mic`: the mic button is the wider dropdown.
+fn bar_layout(dpi: u32, multi_mic: bool) -> (i32, i32, Vec<(Btn, Rect)>) {
     let p = |v: f64| to_px(v, dpi);
     let (pad, b, gap) = (p(Bar::PAD), p(Bar::BUTTON), p(Bar::GAP));
     let h = p(Bar::HEIGHT);
@@ -447,15 +481,24 @@ fn bar_layout(dpi: u32) -> (i32, i32, Vec<(Btn, Rect)>) {
         if i == 3 {
             x += p(Bar::SEP);
         }
-        v.push((*btn, Rect::xywh(x, top, b, b)));
-        x += b + gap;
+        let w = if *btn == Btn::Mic && multi_mic {
+            p(Bar::MIC_MULTI)
+        } else {
+            b
+        };
+        v.push((*btn, Rect::xywh(x, top, w, b)));
+        x += w + gap;
     }
     (x - gap + pad, h, v)
 }
 
+fn multi_mic(s: &Session) -> bool {
+    s.mics.len() > 1
+}
+
 /// The control bar. Everything visual about it is here.
 fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
-    let (w, h, buttons) = bar_layout(dpi);
+    let (w, h, buttons) = bar_layout(dpi, v.multi_mic);
     let dark = crate::theme::is_dark();
     let (bg, stroke, fg, hover, press) = if dark {
         (0x2C2C2C, 0x3D3D3D, 0xFFFFFF, 0x383838, 0x323232)
@@ -569,6 +612,33 @@ fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
             } else {
                 color(fg, if off { 0.55 } else { 1.0 })
             };
+            // The dropdown: glyph and an 8 px chevron 8 apart, centred.
+            let mut gr = rr.rect;
+            if *btn == Btn::Mic && v.multi_mic {
+                let left = (gr.left + gr.right - p(32.0)) / 2.0;
+                let ch = D2D_RECT_F {
+                    left: left + p(24.0),
+                    right: left + p(32.0),
+                    ..gr
+                };
+                text(
+                    rt,
+                    v.dw,
+                    GLYPH_CHEVRON_SMALL,
+                    Font {
+                        family: crate::glyphs::font_family(),
+                        size: p(8.0),
+                        weight: DWRITE_FONT_WEIGHT_NORMAL,
+                    },
+                    ch,
+                    c,
+                );
+                gr = D2D_RECT_F {
+                    left,
+                    right: left + p(16.0),
+                    ..gr
+                };
+            }
             text(
                 rt,
                 v.dw,
@@ -578,16 +648,24 @@ fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
                     size: p(Bar::GLYPH),
                     weight: DWRITE_FONT_WEIGHT_NORMAL,
                 },
-                rr.rect,
+                gr,
                 c,
             );
             if off {
                 // Slash across a muted source.
                 if let Ok(b) = rt.CreateSolidColorBrush(&color(fg, 0.9), None) {
+                    // Over the glyph only (the dropdown's is left of centre).
+                    let cxm = (gr.left + gr.right) / 2.0;
+                    let half = p(Bar::BUTTON) / 2.0;
+                    let g = D2D_RECT_F {
+                        left: cxm - half,
+                        right: cxm + half,
+                        ..rr.rect
+                    };
                     let i = p(9.0);
                     rt.DrawLine(
-                        windows_numerics::Vector2::new(rr.rect.left + i, rr.rect.top + i),
-                        windows_numerics::Vector2::new(rr.rect.right - i, rr.rect.bottom - i),
+                        windows_numerics::Vector2::new(g.left + i, g.top + i),
+                        windows_numerics::Vector2::new(g.right - i, g.bottom - i),
                         &b,
                         p(1.5),
                         None,
@@ -622,13 +700,16 @@ fn repaint_bar() {
             return;
         }
         let dpi = s.monitor.dpi;
-        let (w, h, _) = bar_layout(dpi);
+        let (w, h, _) = bar_layout(dpi, multi_mic(s));
+        // A mic that could not be opened shows as off.
+        let mic_failed = s.rec.as_ref().is_some_and(|r| r.mic_failed());
         let view = BarView {
             elapsed: s.rec.as_ref().map(|r| r.elapsed().as_secs()).unwrap_or(0),
             paused: s.rec.as_ref().is_some_and(|r| r.is_paused()),
             starting: s.phase != Phase::Recording,
-            mic: s.mic_on,
+            mic: s.mic_on && !mic_failed,
             sys: s.sys_on,
+            multi_mic: multi_mic(s),
             hover: s.hover,
             pressed: s.pressed,
             dw: &s.dwrite,
@@ -675,7 +756,7 @@ fn start_recording() {
         s.countdown = HWND::default();
         s.phase = Phase::Starting;
         // Bar above the region if it fits on the monitor, else inside it.
-        let (w, h, _) = bar_layout(s.monitor.dpi);
+        let (w, h, _) = bar_layout(s.monitor.dpi, multi_mic(s));
         let m = to_px(Bar::MARGIN, s.monitor.dpi);
         let mon = &s.monitor.rect;
         let x = ((s.region.left + s.region.right) / 2 - w / 2)
@@ -697,6 +778,7 @@ fn start_recording() {
             settings.recording,
             s.mic_on,
             s.sys_on,
+            s.mic_device.clone(),
             s.out.clone(),
             s.bar.0 as isize,
         )
@@ -704,7 +786,7 @@ fn start_recording() {
         return;
     };
     repaint_bar();
-    let (region, monitor, rs, mic, sys, out, bar) = args;
+    let (region, monitor, rs, mic, sys, mic_device, out, bar) = args;
     // Encoder probing and setup take a few hundred ms; keep the resident
     // responsive.
     std::thread::spawn(move || {
@@ -721,7 +803,8 @@ fn start_recording() {
             region,
             monitor,
             cfg,
-            mic.then(|| super::audio::mic_source_id(rs.mic_device.as_deref())),
+            mic,
+            super::audio::mic_source_id(mic_device.as_deref()),
             sys,
             rs.show_cursor,
             out,
@@ -861,6 +944,9 @@ fn finish(path: Option<PathBuf>) {
         if !s.countdown.is_invalid() {
             let _ = DestroyWindow(s.countdown);
         }
+        if !s.menu.is_invalid() {
+            let _ = DestroyWindow(s.menu);
+        }
         if !s.bar.is_invalid() {
             let _ = DestroyWindow(s.bar);
         }
@@ -900,7 +986,8 @@ pub(super) fn test_result() -> Option<Option<PathBuf>> {
 }
 
 fn hit(x: i32, y: i32, dpi: u32) -> Option<Btn> {
-    let (_, _, v) = bar_layout(dpi);
+    let multi = with(|s| multi_mic(s)).unwrap_or(false);
+    let (_, _, v) = bar_layout(dpi, multi);
     v.into_iter()
         .find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
         .map(|(b, _)| b)
@@ -921,14 +1008,14 @@ fn click(b: Btn) {
         }
         Btn::Stop => stop(false),
         Btn::Discard => stop(true),
-        Btn::Mic => {
-            with(|s| {
-                s.mic_on = !s.mic_on;
-                if let Some(r) = &s.rec {
-                    r.set_mic(s.mic_on);
-                }
-            });
+        Btn::Mic if with(|s| multi_mic(s)).unwrap_or(false) => {
+            if with(|s| !s.menu.is_invalid()).unwrap_or(false) {
+                close_menu();
+            } else {
+                open_menu();
+            }
         }
+        Btn::Mic => toggle_mic(),
         Btn::System => {
             with(|s| {
                 s.sys_on = !s.sys_on;
@@ -941,6 +1028,398 @@ fn click(b: Btn) {
     repaint_bar();
 }
 
+fn toggle_mic() {
+    with(|s| {
+        s.mic_on = !s.mic_on;
+        if let Some(r) = &s.rec {
+            r.set_mic(s.mic_on);
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Mic menu: the original's MultiMicrophoneFlyout (Mute, a separator, the
+// devices with the chosen one marked), in its own layered window so it is
+// excluded from capture like the bar.
+
+fn menu_rows(s: &Session) -> Vec<MenuRow> {
+    let mut v = vec![MenuRow::Mute, MenuRow::Sep];
+    v.extend((0..s.mics.len()).map(MenuRow::Mic));
+    v
+}
+
+/// Menu size and row rects in physical pixels.
+fn menu_layout(s: &Session) -> (i32, i32, Vec<(MenuRow, Rect)>) {
+    let dpi = s.monitor.dpi;
+    let p = |v: f64| to_px(v, dpi);
+    let widest = std::iter::once(crate::strings::tr(crate::strings::S::OvMute).to_string())
+        .chain(s.mics.iter().map(|m| m.name.clone()))
+        .map(|t| measure(&s.dwrite, &t, p(14.0) as f32))
+        .fold(0f32, f32::max);
+    let w = p((12.0 + 28.0 + 24.0 + widest as f64 * 96.0 / dpi as f64).max(120.0));
+    let pad = p(Bar::MENU_PAD);
+    let mut y = pad;
+    let mut rows = Vec::new();
+    for r in menu_rows(s) {
+        let h = if r == MenuRow::Sep {
+            p(Bar::MENU_SEP)
+        } else {
+            p(Bar::MENU_ROW)
+        };
+        rows.push((r, Rect::xywh(pad, y, w - 2 * pad, h)));
+        y += h;
+    }
+    (w, y + pad, rows)
+}
+
+fn measure(dw: &IDWriteFactory, s: &str, size: f32) -> f32 {
+    unsafe {
+        let Ok(fmt) = dw.CreateTextFormat(
+            w!("Segoe UI Variable Text"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!(""),
+        ) else {
+            return 0.0;
+        };
+        let t: Vec<u16> = s.encode_utf16().collect();
+        let Ok(l) = dw.CreateTextLayout(&t, &fmt, 10_000.0, 1_000.0) else {
+            return 0.0;
+        };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        if l.GetMetrics(&mut m).is_ok() {
+            m.widthIncludingTrailingWhitespace
+        } else {
+            0.0
+        }
+    }
+}
+
+/// The device the menu marks: the saved choice while present, else the
+/// default device.
+fn picked(s: &Session) -> Option<usize> {
+    let m = super::audio::resolve_mic(s.mic_device.as_deref(), &s.mics)?;
+    s.mics.iter().position(|x| x.id == m.id)
+}
+
+fn open_menu() {
+    let made = with(|s| {
+        if s.bar.is_invalid() || !s.menu.is_invalid() {
+            return false;
+        }
+        let dpi = s.monitor.dpi;
+        let (_, bh, buttons) = bar_layout(dpi, multi_mic(s));
+        let Some((_, mic)) = buttons.iter().find(|b| b.0 == Btn::Mic) else {
+            return false;
+        };
+        let (w, h, _) = menu_layout(s);
+        let mut br = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(s.bar, &mut br);
+        }
+        let gap = to_px(4.0, dpi);
+        let mon = &s.monitor.rect;
+        let x = (br.left + mic.left).clamp(mon.left, (mon.right - w).max(mon.left));
+        let y = if br.top + bh + gap + h <= mon.bottom {
+            br.top + bh + gap
+        } else {
+            br.top - gap - h
+        };
+        s.menu = make_window(x, y, w, h);
+        s.menu_hover = None;
+        unsafe {
+            let _ = ShowWindow(s.menu, SW_SHOWNOACTIVATE);
+            // Clicks anywhere come here while it is open, so one outside
+            // closes it.
+            let _ = SetCapture(s.menu);
+        }
+        true
+    })
+    .unwrap_or(false);
+    if made {
+        repaint_menu();
+        repaint_bar();
+    }
+}
+
+fn close_menu() {
+    let h = with(|s| {
+        let h = s.menu;
+        s.menu = HWND::default();
+        s.menu_hover = None;
+        h
+    })
+    .unwrap_or_default();
+    if !h.is_invalid() {
+        unsafe {
+            if GetCapture() == h {
+                let _ = ReleaseCapture();
+            }
+            let _ = DestroyWindow(h);
+        }
+        repaint_bar();
+    }
+}
+
+fn pick_row(r: MenuRow) {
+    match r {
+        MenuRow::Mute => toggle_mic(),
+        MenuRow::Sep => return,
+        MenuRow::Mic(i) => {
+            let picked = with(|s| {
+                let m = s.mics.get(i)?.clone();
+                s.mic_device = Some(m.id.clone());
+                let live = s.rec.is_some();
+                if let Some(rec) = &mut s.rec {
+                    rec.set_mic_device(super::audio::mic_source_id(Some(&m.id)));
+                }
+                Some((m.id, live))
+            })
+            .flatten();
+            // Picking a device means recording from it.
+            if with(|s| !s.mic_on).unwrap_or(false) {
+                toggle_mic();
+            }
+            if let Some((id, live)) = picked {
+                // Remembered for the next recording too.
+                crate::app::update_settings(|s| s.recording.mic_device = Some(id));
+                crate::metrics::record(
+                    "recording_mic_switched",
+                    serde_json::json!({ "during_recording": live }),
+                );
+            }
+        }
+    }
+    close_menu();
+}
+
+fn repaint_menu() {
+    with(|s| {
+        if s.menu.is_invalid() {
+            return;
+        }
+        let dpi = s.monitor.dpi;
+        let (w, h, rows) = menu_layout(s);
+        let names: Vec<String> = s.mics.iter().map(|m| m.name.clone()).collect();
+        let mic_on = s.mic_on;
+        let pick = picked(s);
+        let hover = s.menu_hover;
+        let dw = s.dwrite.clone();
+        present(s.menu, "mic-menu", &s.d2d, w, h, |rt| {
+            paint_menu(rt, &dw, dpi, w, h, &rows, &names, mic_on, pick, hover)
+        });
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_menu(
+    rt: &ID2D1RenderTarget,
+    dw: &IDWriteFactory,
+    dpi: u32,
+    w: i32,
+    h: i32,
+    rows: &[(MenuRow, Rect)],
+    names: &[String],
+    mic_on: bool,
+    pick: Option<usize>,
+    hover: Option<usize>,
+) {
+    let dark = crate::theme::is_dark();
+    let (bg, stroke, fg, hl) = if dark {
+        (0x2C2C2C, 0x3D3D3D, 0xFFFFFF, 0x383838)
+    } else {
+        (0xF9F9F9, 0xE5E5E5, 0x1A1A1A, 0xEDEDED)
+    };
+    let p = |x: f64| to_px(x, dpi) as f32;
+    let rf = |r: &Rect| D2D_RECT_F {
+        left: r.left as f32,
+        top: r.top as f32,
+        right: r.right as f32,
+        bottom: r.bottom as f32,
+    };
+    unsafe {
+        let outer = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: 0.5,
+                top: 0.5,
+                right: w as f32 - 0.5,
+                bottom: h as f32 - 0.5,
+            },
+            radiusX: p(8.0),
+            radiusY: p(8.0),
+        };
+        if let Ok(b) = rt.CreateSolidColorBrush(&color(bg, 0.98), None) {
+            rt.FillRoundedRectangle(&outer, &b);
+        }
+        if let Ok(b) = rt.CreateSolidColorBrush(&color(stroke, 1.0), None) {
+            rt.DrawRoundedRectangle(&outer, &b, 1.0, None);
+        }
+        let left_text = |r: &Rect, s: &str, x: f32| {
+            let Ok(fmt) = dw.CreateTextFormat(
+                w!("Segoe UI Variable Text"),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                p(14.0),
+                w!(""),
+            ) else {
+                return;
+            };
+            let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            if let Ok(b) = rt.CreateSolidColorBrush(&color(fg, 1.0), None) {
+                let t: Vec<u16> = s.encode_utf16().collect();
+                let mut rr = rf(r);
+                rr.left = x;
+                rt.DrawText(
+                    &t,
+                    &fmt,
+                    &rr,
+                    &b,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+        };
+        for (i, (row, r)) in rows.iter().enumerate() {
+            let fr = rf(r);
+            if *row == MenuRow::Sep {
+                if let Ok(b) = rt.CreateSolidColorBrush(&color(stroke, 1.0), None) {
+                    let y = ((r.top + r.bottom) / 2) as f32 + 0.5;
+                    rt.DrawLine(
+                        windows_numerics::Vector2::new(1.0, y),
+                        windows_numerics::Vector2::new(w as f32 - 1.0, y),
+                        &b,
+                        1.0,
+                        None,
+                    );
+                }
+                continue;
+            }
+            if hover == Some(i) {
+                if let Ok(b) = rt.CreateSolidColorBrush(&color(hl, 1.0), None) {
+                    rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: fr,
+                            radiusX: p(4.0),
+                            radiusY: p(4.0),
+                        },
+                        &b,
+                    );
+                }
+            }
+            match row {
+                MenuRow::Mute => {
+                    if !mic_on {
+                        text(
+                            rt,
+                            dw,
+                            GLYPH_CHECK,
+                            Font {
+                                family: crate::glyphs::font_family(),
+                                size: p(16.0),
+                                weight: DWRITE_FONT_WEIGHT_NORMAL,
+                            },
+                            D2D_RECT_F {
+                                left: fr.left + p(12.0),
+                                right: fr.left + p(28.0),
+                                ..fr
+                            },
+                            color(fg, 1.0),
+                        );
+                    }
+                    left_text(
+                        r,
+                        crate::strings::tr(crate::strings::S::OvMute),
+                        fr.left + p(40.0),
+                    );
+                }
+                MenuRow::Mic(k) => {
+                    if pick == Some(*k) {
+                        // The chosen device: an accent pill, as the
+                        // overlay's menus mark their current entry.
+                        if let Ok(b) =
+                            rt.CreateSolidColorBrush(&color(crate::theme::accent(), 1.0), None)
+                        {
+                            rt.FillRoundedRectangle(
+                                &D2D1_ROUNDED_RECT {
+                                    rect: D2D_RECT_F {
+                                        left: fr.left,
+                                        top: fr.top + p(10.0),
+                                        right: fr.left + p(3.0),
+                                        bottom: fr.bottom - p(10.0),
+                                    },
+                                    radiusX: p(1.5),
+                                    radiusY: p(1.5),
+                                },
+                                &b,
+                            );
+                        }
+                    }
+                    left_text(r, &names[*k], fr.left + p(40.0));
+                }
+                MenuRow::Sep => {}
+            }
+        }
+    }
+}
+
+fn menu_hit(x: i32, y: i32) -> Option<(usize, MenuRow)> {
+    with(|s| {
+        let (_, _, rows) = menu_layout(s);
+        rows.iter()
+            .enumerate()
+            .find(|(_, (r, rc))| {
+                *r != MenuRow::Sep && x >= rc.left && x < rc.right && y >= rc.top && y < rc.bottom
+            })
+            .map(|(i, (r, _))| (i, *r))
+    })
+    .flatten()
+}
+
+unsafe fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE => {
+            let (x, y) = xy(lp);
+            let h = menu_hit(x, y).map(|h| h.0);
+            if with(|s| std::mem::replace(&mut s.menu_hover, h) != h).unwrap_or(false) {
+                repaint_menu();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = xy(lp);
+            let mut r = RECT::default();
+            let _ = GetClientRect(hwnd, &mut r);
+            if x < 0 || y < 0 || x >= r.right || y >= r.bottom {
+                close_menu();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = xy(lp);
+            if let Some((_, row)) = menu_hit(x, y) {
+                pick_row(row);
+                repaint_bar();
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            // Another window took the mouse (a click on another app).
+            if with(|s| s.menu == hwnd).unwrap_or(false) && HWND(lp.0 as _) != hwnd {
+                close_menu();
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
 fn xy(lp: LPARAM) -> (i32, i32) {
     (
         (lp.0 & 0xFFFF) as i16 as i32,
@@ -949,6 +1428,9 @@ fn xy(lp: LPARAM) -> (i32, i32) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if !hwnd.is_invalid() && with(|s| s.menu == hwnd).unwrap_or(false) {
+        return menu_proc(hwnd, msg, wp, lp);
+    }
     let dpi = with(|s| s.monitor.dpi).unwrap_or(96);
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),

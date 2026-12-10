@@ -44,6 +44,7 @@ impl Run {
             .env("GRAVESNIP_REG_ROOT", "Software\\gravesnip-test\\audio-it")
             .env_remove("SNIP_TEST_MIC")
             .env_remove("SNIP_TEST_KEEP")
+            .env_remove("SNIP_TEST_SWITCH_MIC")
             .env_remove("GRAVESNIP_TEST_MIC_SINE");
         for (k, v) in env {
             c.env(k, v);
@@ -133,6 +134,45 @@ fn mic_sine_stereo_44k_float() {
 #[test]
 fn mic_sine_stereo_16k_16bit() {
     check_sine("2x16000x16");
+}
+
+/// Switching mic during a recording (the bar's mic menu) closes the old
+/// device and records the new one from then on, with no gap in the track.
+#[test]
+fn mic_switch_mid_recording() {
+    let run = Run::new("switch");
+    let j = run.record(
+        "3",
+        &[
+            ("GRAVESNIP_TEST_MIC_SINE", "440,1x44100x16"),
+            ("SNIP_TEST_SWITCH_MIC", "{0.0.1.00000000}.{test-second-mic}"),
+        ],
+    );
+    let mics: Vec<&serde_json::Value> = j["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["source"] == "mic")
+        .collect();
+    assert_eq!(mics.len(), 2, "old and new mic both reported: {j}");
+    for m in &mics {
+        assert_eq!(m["started"], true, "{j}");
+        // Each ran for about half of the 3 s.
+        assert!(f(&m["mixed_frames"]) > 48000.0, "{j}");
+    }
+    let written = f(&j["audio_frames_written"]);
+    let mixed: f64 = mics.iter().map(|m| f(&m["mixed_frames"])).sum();
+    // At most about 50 ms of the track between the two devices is lost.
+    assert!(mixed > written - 1500.0 - 2400.0, "{j}");
+    // The new device's sine starts at another phase; AAC rings a little
+    // at that step, so the peak may overshoot 0.5 slightly. No overlap:
+    // two sines summed would reach about 1.0.
+    for c in 0..2 {
+        let peak = f(&j["peak"][c]);
+        let rms = f(&j["rms_settled"][c]);
+        assert!((0.47..0.6).contains(&peak), "ch{c} peak {peak}: {j}");
+        assert!((0.33..0.375).contains(&rms), "ch{c} rms {rms}: {j}");
+    }
 }
 
 /// A mic that cannot be opened ends its own source only: the recording

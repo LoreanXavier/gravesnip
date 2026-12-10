@@ -627,20 +627,22 @@ fn on_overlay_done() {
             monitor,
             mic,
             system,
+            mic_device,
         } => {
             // Hidden-desktop tests stop here: recording would capture the
             // user's real screen.
             if std::env::var_os("GRAVESNIP_TEST_QUIET").is_some() {
-                metrics::event(
+                metrics::record(
                     "test_record_region",
-                    &[
-                        ("x", rect.left as f64),
-                        ("y", rect.top as f64),
-                        ("w", rect.width() as f64),
-                        ("h", rect.height() as f64),
-                        ("mic", mic as i32 as f64),
-                        ("system", system as i32 as f64),
-                    ],
+                    serde_json::json!({
+                        "x": rect.left,
+                        "y": rect.top,
+                        "w": rect.width(),
+                        "h": rect.height(),
+                        "mic": mic as i32,
+                        "system": system as i32,
+                        "mic_device": mic_device,
+                    }),
                 );
                 return;
             }
@@ -648,7 +650,11 @@ fn on_overlay_done() {
                 rect,
                 monitor,
                 api.map(|c| (c.redirect, c.correlation)),
-                Some((mic, system)),
+                Some(crate::recorder::AudioChoice {
+                    mic,
+                    system,
+                    mic_device,
+                }),
             );
         }
     }

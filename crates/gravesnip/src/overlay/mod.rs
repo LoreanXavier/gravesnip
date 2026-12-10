@@ -142,6 +142,9 @@ pub enum Outcome {
         monitor: Monitor,
         mic: bool,
         system: bool,
+        /// Endpoint id of the mic picked in the bar's dropdown, None for
+        /// the default device.
+        mic_device: Option<String>,
     },
 }
 
@@ -191,6 +194,11 @@ enum Act {
     Family(&'static str),
     Size(f32),
     Align(Align),
+    /// Recording bar mic dropdown: the Mute toggle, a device (index in
+    /// `State::mics`), and the line between them.
+    MicMute,
+    Mic(usize),
+    Separator,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -203,6 +211,7 @@ enum MenuKind {
     Families,
     Sizes,
     Aligns,
+    Mics,
 }
 
 /// A tool that replaces the capture bar: colour picker or text extractor.
@@ -229,7 +238,7 @@ pub(crate) enum ToastKind {
 struct MenuItem {
     act: Act,
     glyph: &'static str,
-    label: &'static str,
+    label: String,
     checked: bool,
     enabled: bool,
     rect: Rect,
@@ -248,6 +257,7 @@ impl MenuKind {
             MenuKind::Families => Id::FontFamily,
             MenuKind::Sizes => Id::FontSize,
             MenuKind::Aligns => Id::Align,
+            MenuKind::Mics => Id::RecMic,
         }
     }
 }
@@ -378,6 +388,11 @@ struct State {
     /// Whether a microphone exists; looked up when the recording bar first
     /// shows.
     mic_ok: Option<bool>,
+    /// Active capture devices, the default first (with `mic_ok`).
+    mics: Vec<crate::recorder::Mic>,
+    /// The saved mic choice (`recording.mic_device`); a device that is not
+    /// plugged in shows and records as the default.
+    mic_choice: Option<String>,
     /// Window mode: the window the arrow keys picked (index in `windows`).
     win_pick: Option<usize>,
     /// Keyboard focus inside an open colour flyout (a swatch or the slider).
@@ -578,6 +593,8 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         rec_mic: crate::app::settings().mic_on_by_default,
         rec_sys: crate::app::settings().system_audio_on_by_default,
         mic_ok: None,
+        mics: Vec::new(),
+        mic_choice: crate::app::settings().recording.mic_device,
         shift: false,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
@@ -679,7 +696,27 @@ fn record_outcome(st: &State) -> Option<Outcome> {
         monitor,
         mic: st.rec_mic && st.mic_ok == Some(true),
         system: st.rec_sys,
+        mic_device: picked_mic(st).filter(|m| !m.default).map(|m| m.id.clone()),
     })
+}
+
+/// The mic the dropdown shows as chosen: the saved one while present, else
+/// the default device.
+fn picked_mic(st: &State) -> Option<&crate::recorder::Mic> {
+    crate::recorder::resolve_mic(st.mic_choice.as_deref(), &st.mics)
+}
+
+/// More than one mic: the mic button becomes a dropdown (the original's
+/// MultiMicrophoneToggleButton).
+fn multi_mic(st: &State) -> bool {
+    st.mics.len() > 1
+}
+
+fn load_mics(st: &mut State) {
+    if st.mic_ok.is_none() {
+        st.mics = crate::recorder::list_mics();
+        st.mic_ok = Some(!st.mics.is_empty());
+    }
 }
 
 fn timer_label() -> &'static str {
@@ -851,7 +888,11 @@ fn bars(st: &State) -> Vec<Bar> {
             let timer = st.fonts.measure(draw::Face::Text, 14.0, timer_label()).0 as f64;
             (
                 layout::RECORD_BAR,
-                layout::record_bar((11.0 + 16.0 + 8.0 + start + 11.0).ceil(), timer.ceil()),
+                layout::record_bar(
+                    (11.0 + 16.0 + 8.0 + start + 11.0).ceil(),
+                    timer.ceil(),
+                    multi_mic(st),
+                ),
             )
         }
         Aux::None => (
@@ -1418,6 +1459,7 @@ fn look(st: &State, id: Id) -> Look {
         Some(MenuKind::Families) => id == Id::FontFamily,
         Some(MenuKind::Sizes) => id == Id::FontSize,
         Some(MenuKind::Aligns) => id == Id::Align,
+        Some(MenuKind::Mics) => id == Id::RecMic,
         None => st.flyout.as_ref().is_some_and(|f| {
             matches!(f.kind, FlyoutKind::TextColor | FlyoutKind::TextBg) && f.kind.anchor() == id
         }),
@@ -1473,6 +1515,16 @@ unsafe fn draw_bar(st: &State, cx: &Ctx, bar: &Bar) {
                 };
                 draw::centered_text(cx, r, timer_label(), c)
             }
+            Id::RecMic if multi_mic(st) => draw::mic_dropdown(
+                cx,
+                r,
+                if st.rec_mic {
+                    glyphs::MIC_ON
+                } else {
+                    glyphs::MIC_OFF
+                },
+                l,
+            ),
             Id::RecMic => draw::subtle_button(
                 cx,
                 r,
@@ -1633,6 +1685,8 @@ fn hint_text(st: &State, id: Id) -> Option<&'static str> {
         Id::TextBg => S::OvTextHighlight,
         Id::RecStart => S::OvRecStartTip,
         Id::RecMic if st.mic_ok != Some(true) => return None,
+        // The original sets no tooltip on MultiMicrophoneToggleButton.
+        Id::RecMic if multi_mic(st) => return None,
         Id::RecMic if st.rec_mic => S::OvMicMute,
         Id::RecMic => S::OvMicUnmute,
         Id::RecSystem if st.rec_sys => S::OvSysMute,
@@ -1917,6 +1971,11 @@ fn shape_glyph(k: ShapeKind) -> &'static str {
 unsafe fn draw_menu(st: &State, cx: &Ctx, m: &Menu) {
     draw::flyout(cx, &m.rect);
     for (i, it) in m.items.iter().enumerate() {
+        if it.act == Act::Separator {
+            let y = (it.rect.top + it.rect.bottom) / 2;
+            draw::hline(cx, m.rect.left + 1, m.rect.right - 1, y);
+            continue;
+        }
         let l = Look {
             hover: st.hover == Some(Hot::Menu(i)),
             pressed: st.pressed == Some(Hot::Menu(i)) && st.hover == Some(Hot::Menu(i)),
@@ -1924,7 +1983,7 @@ unsafe fn draw_menu(st: &State, cx: &Ctx, m: &Menu) {
             ..Default::default()
         };
         if it.enabled {
-            draw::menu_item(cx, &it.rect, it.glyph, it.label, it.checked, l);
+            draw::menu_item(cx, &it.rect, it.glyph, &it.label, it.checked, l);
         } else {
             let dim = Ctx {
                 rt: cx.rt,
@@ -1942,7 +2001,7 @@ unsafe fn draw_menu(st: &State, cx: &Ctx, m: &Menu) {
                 },
                 &cx.rt.CreateLayer(None).unwrap(),
             );
-            draw::menu_item(&dim, &it.rect, it.glyph, it.label, false, Look::default());
+            draw::menu_item(&dim, &it.rect, it.glyph, &it.label, false, Look::default());
             cx.rt.PopLayer();
         }
     }
@@ -2689,6 +2748,8 @@ fn open_menu(st: &mut State, kind: MenuKind) {
         return;
     };
     let mut items: Vec<(Act, &'static str, &'static str, bool, bool)> = Vec::new();
+    // Rows with text known only at run time (device names).
+    let mut owned: Vec<(Act, &'static str, String, bool, bool)> = Vec::new();
     match kind {
         MenuKind::Modes => {
             for (m, s) in [
@@ -2774,17 +2835,51 @@ fn open_menu(st: &mut State, kind: MenuKind) {
                 items.push((Act::Align(a), align_glyph(a), tr(s), a == cur, true));
             }
         }
+        MenuKind::Mics => {
+            // The original's MultiMicrophoneFlyout: a Mute toggle, a
+            // separator, then the capture devices with the chosen one
+            // checked.
+            let muted = !st.rec_mic;
+            owned.push((
+                Act::MicMute,
+                if muted { glyphs::CHECK } else { " " },
+                tr(S::OvMute).into(),
+                false,
+                true,
+            ));
+            owned.push((Act::Separator, "", String::new(), false, false));
+            let pick = picked_mic(st).map(|m| m.id.clone());
+            for (i, m) in st.mics.iter().enumerate() {
+                // " ": text lines up with Mute's after its check column,
+                // as a MenuFlyout with a toggle item does.
+                owned.push((
+                    Act::Mic(i),
+                    " ",
+                    m.name.clone(),
+                    pick.as_deref() == Some(m.id.as_str()),
+                    true,
+                ));
+            }
+        }
     }
+    let items: Vec<(Act, &'static str, String, bool, bool)> = items
+        .into_iter()
+        .map(|(a, g, l, c, e)| (a, g, l.to_string(), c, e))
+        .chain(owned)
+        .collect();
     let dpi = st.wins[win].mon.dpi;
     let px = |d: f64| geometry::to_px(d, dpi);
     let text_w = items
         .iter()
-        .map(|i| st.fonts.measure(draw::Face::Text, 14.0, i.2).0 as f64)
+        .map(|i| st.fonts.measure(draw::Face::Text, 14.0, &i.2).0 as f64)
         .fold(0.0, f64::max);
     let w = px((12.0 + 28.0 + text_w + 24.0).max(120.0));
     let row = px(36.0);
+    // MenuFlyoutSeparator: 1 px with 1 px above and below (WinUI 2.8).
+    let sep = px(3.0);
+    let row_h = |a: &Act| if *a == Act::Separator { sep } else { row };
     let pad = px(4.0);
-    let h = row * items.len() as i32 + 2 * pad;
+    let h = items.iter().map(|i| row_h(&i.0)).sum::<i32>() + 2 * pad;
     let full = Rect::xywh(
         0,
         0,
@@ -2800,16 +2895,21 @@ fn open_menu(st: &mut State, kind: MenuKind) {
     y = y.min(full.bottom - h).max(0);
     x = x.min(full.right - w).max(0);
     let rect = Rect::xywh(x, y, w, h);
+    let mut top = y + pad;
     let items = items
         .into_iter()
-        .enumerate()
-        .map(|(i, (act, glyph, label, checked, enabled))| MenuItem {
-            act,
-            glyph,
-            label,
-            checked,
-            enabled,
-            rect: Rect::xywh(x + pad, y + pad + row * i as i32, w - 2 * pad, row),
+        .map(|(act, glyph, label, checked, enabled)| {
+            let rh = row_h(&act);
+            let r = Rect::xywh(x + pad, top, w - 2 * pad, rh);
+            top += rh;
+            MenuItem {
+                act,
+                glyph,
+                label,
+                checked,
+                enabled,
+                rect: r,
+            }
         })
         .collect();
     st.flyout = None;
@@ -2961,6 +3061,13 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
         Hot::Bar(id) => match id {
             Id::Close | Id::Delete | Id::Cancel | Id::RecCancel => return Some(Outcome::Cancelled),
             Id::RecStart => return record_outcome(st),
+            Id::RecMic if multi_mic(st) => {
+                if st.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Mics) {
+                    st.menu = None;
+                } else {
+                    open_menu(st, MenuKind::Mics);
+                }
+            }
             Id::RecMic => {
                 if st.mic_ok == Some(true) {
                     st.rec_mic = !st.rec_mic;
@@ -3156,6 +3263,17 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
                     };
                     prefs::save(&st.prefs);
                 }
+                Some(Act::MicMute) => st.rec_mic = !st.rec_mic,
+                Some(Act::Mic(i)) => {
+                    if let Some(m) = st.mics.get(i) {
+                        // Remembered like the original's SelectedMicrophoneId.
+                        let id = m.id.clone();
+                        st.mic_choice = Some(id.clone());
+                        // Picking a device means recording from it.
+                        st.rec_mic = true;
+                        crate::app::update_settings(|s| s.recording.mic_device = Some(id));
+                    }
+                }
                 _ => {}
             }
         }
@@ -3196,6 +3314,62 @@ fn dump_text(st: &State) -> String {
         st.prefs.highlighter_color,
         st.ink.strokes.len(),
     );
+    o += &format!("focus {:?}\nhover {:?}\n", st.focus, st.hover);
+    // Recording bar audio choices.
+    o += &format!(
+        "rec_mic {}\nrec_sys {}\nmics {}\nmic_menu {}\nmic_choice {}\nmic_picked {}\nsettings_mic_device {}\n",
+        st.rec_mic,
+        st.rec_sys,
+        st.mics
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>()
+            .join("|"),
+        st.menu
+            .as_ref()
+            .filter(|m| m.kind == MenuKind::Mics)
+            .map(|m| {
+                m.items
+                    .iter()
+                    .filter(|it| it.act != Act::Separator)
+                    .map(|it| {
+                        let mark = if it.checked || it.glyph == glyphs::CHECK {
+                            "*"
+                        } else {
+                            ""
+                        };
+                        format!("{mark}{}", it.label)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .unwrap_or_default(),
+        st.mic_choice.as_deref().unwrap_or("-"),
+        picked_mic(st).map(|m| m.id.as_str()).unwrap_or("-"),
+        crate::app::settings()
+            .recording
+            .mic_device
+            .as_deref()
+            .unwrap_or("-"),
+    );
+    // Where things are (window client px), so tests can click them.
+    for b in bars(st) {
+        for (id, r) in &b.items {
+            o += &format!(
+                "item {id:?} {} {} {} {}\n",
+                r.left, r.top, r.right, r.bottom
+            );
+        }
+    }
+    if let Some(m) = &st.menu {
+        for (i, it) in m.items.iter().enumerate() {
+            let r = &it.rect;
+            o += &format!(
+                "menu_item {i} {} {} {} {} {}\n",
+                r.left, r.top, r.right, r.bottom, it.label
+            );
+        }
+    }
     for s in &st.ink.strokes {
         o += &match s {
             Stroke::Free {
@@ -3541,9 +3715,7 @@ fn release(st: &mut State, p: Point, t_up: std::time::Instant) -> Option<(HWND, 
                 // takes the capture bar's place; Start records.
                 st.sel = Some(r);
                 st.toast = None;
-                if st.mic_ok.is_none() {
-                    st.mic_ok = Some(!crate::recorder::list_mics().is_empty());
-                }
+                load_mics(st);
                 None
             } else if markup {
                 enter_markup(st, r);
@@ -3811,6 +3983,17 @@ fn stamp(mut o: Outcome, t_up: std::time::Instant) -> Outcome {
     o
 }
 
+/// A modifier held on the keyboard. Hidden-desktop tests (a fixed test
+/// frame) drive the overlay with posted keys only; the real keyboard, which
+/// someone may be using on the visible desktop, must not change them.
+fn real_key_down(vk: VIRTUAL_KEY) -> bool {
+    static POSTED_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *POSTED_ONLY.get_or_init(|| std::env::var_os("GRAVESNIP_TEST_FRAME").is_some()) {
+        return false;
+    }
+    unsafe { GetKeyState(vk.0 as i32) < 0 }
+}
+
 fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
     STATE.with(|s| {
         let mut b = s.borrow_mut();
@@ -3826,14 +4009,14 @@ fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
         if !down {
             return None;
         }
-        let ctrl = st.ctrl || unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        let ctrl = st.ctrl || real_key_down(VK_CONTROL);
         let mut out = None;
         let menus = st.menu.is_some() || st.flyout.is_some();
         if st.edit.is_some() && !(menus && vk == VK_ESCAPE.0) && edit_key(st, vk, ctrl) {
             invalidate_all(st);
             return None;
         }
-        let shift = st.shift || unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let shift = st.shift || real_key_down(VK_SHIFT);
         if let Some(o) = nav_key(st, vk, ctrl, shift) {
             invalidate_all(st);
             return o.map(|o| (st.notify, o));

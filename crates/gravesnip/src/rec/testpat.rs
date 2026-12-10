@@ -15,7 +15,8 @@
 //! audio off unless `SNIP_TEST_SYSTEM=1`, then decodes the MP4's audio
 //! track and reports peak and RMS per channel next to each source's own
 //! counters. `GRAVESNIP_TEST_MIC_SINE` (rec/audio.rs) replaces the device
-//! with a sine.
+//! with a sine. `SNIP_TEST_SWITCH_MIC=<endpoint id>` switches mic halfway,
+//! as the bar's mic menu does.
 
 use super::engine::{Recording, Stats};
 use gravesnip_core::geometry::Rect;
@@ -333,7 +334,16 @@ pub fn run(args: &[String]) -> i32 {
         if std::env::var("SNIP_TEST_UI").is_ok() {
             return ui_flow(region, mon, seconds, &out, &mut painter, dc, hwnd, n);
         }
-        let rec = match Recording::start(region, mon, cfg, None, true, false, out.clone()) {
+        let rec = match Recording::start(
+            region,
+            mon,
+            cfg,
+            false,
+            String::new(),
+            true,
+            false,
+            out.clone(),
+        ) {
             Ok(r) => r,
             Err(e) => {
                 write_json(
@@ -621,11 +631,12 @@ fn audio_run(seconds: f64, out: &std::path::Path, codec: Codec) -> i32 {
         super::audio::mic_source_id(crate::app::settings().recording.mic_device.as_deref())
     });
     let system = std::env::var("SNIP_TEST_SYSTEM").is_ok_and(|v| v == "1");
-    let rec = match Recording::start(
+    let mut rec = match Recording::start(
         region,
         mon,
         cfg,
-        Some(mic),
+        true,
+        mic,
         system,
         false,
         out.to_path_buf(),
@@ -639,7 +650,15 @@ fn audio_run(seconds: f64, out: &std::path::Path, codec: Codec) -> i32 {
             return 1;
         }
     };
-    std::thread::sleep(Duration::from_secs_f64(seconds));
+    // SNIP_TEST_SWITCH_MIC=<id>: switch device halfway, as the bar's mic
+    // menu does during a recording.
+    if let Ok(id) = std::env::var("SNIP_TEST_SWITCH_MIC") {
+        std::thread::sleep(Duration::from_secs_f64(seconds / 2.0));
+        rec.set_mic_device(id);
+        std::thread::sleep(Duration::from_secs_f64(seconds / 2.0));
+    } else {
+        std::thread::sleep(Duration::from_secs_f64(seconds));
+    }
     let (path, st) = match rec.stop_with_stats() {
         Ok(v) => v,
         Err(e) => {

@@ -136,6 +136,9 @@ pub(crate) struct Shared {
     /// Frames delivered by Windows.Graphics.Capture.
     pub captured: AtomicU64,
     pub sources: Mutex<Vec<Arc<audio::Source>>>,
+    /// Sources replaced during the recording (mic switched), kept for the
+    /// report.
+    pub retired: Mutex<Vec<Arc<audio::Source>>>,
 }
 
 /// What the engine ended up using, known once start() returns.
@@ -173,7 +176,8 @@ pub struct Recording {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<Result<Stats>>>,
     out: PathBuf,
-    mic: Option<String>,
+    /// Mic endpoint id ("" = default device), used whenever the mic is on.
+    mic: String,
     pub info: StartInfo,
 }
 
@@ -188,12 +192,15 @@ struct Params {
 impl Recording {
     /// Starts recording `region` (virtual-desktop physical pixels) of
     /// `monitor`. Returns once the encoder is running and the first frame
-    /// has arrived. `mic`: `Some("")` is the default capture device.
+    /// has arrived. `mic`: on or off, and the endpoint id to record from
+    /// ("" is the default capture device).
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         region: Rect,
         monitor: crate::capture::Monitor,
         cfg: EncoderConfig,
-        mic: Option<String>,
+        mic_on: bool,
+        mic: String,
         system_audio: bool,
         show_cursor: bool,
         out: PathBuf,
@@ -202,7 +209,7 @@ impl Recording {
             clock: Clock::new(),
             stop: AtomicBool::new(false),
             discard: AtomicBool::new(false),
-            mic_on: AtomicBool::new(mic.is_some()),
+            mic_on: AtomicBool::new(mic_on),
             sys_on: AtomicBool::new(system_audio),
             frames: AtomicU64::new(0),
             unique: AtomicU64::new(0),
@@ -210,6 +217,7 @@ impl Recording {
             dropped: AtomicU64::new(0),
             captured: AtomicU64::new(0),
             sources: Mutex::new(Vec::new()),
+            retired: Mutex::new(Vec::new()),
         });
         if let Some(d) = out.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -253,8 +261,8 @@ impl Recording {
         if system_audio {
             rec.ensure_source(SourceKind::System);
         }
-        if let Some(id) = mic {
-            rec.ensure_source(SourceKind::Mic(id));
+        if mic_on {
+            rec.ensure_source(SourceKind::Mic(mic));
         }
         Ok(rec)
     }
@@ -294,8 +302,40 @@ impl Recording {
     pub fn set_mic(&self, on: bool) {
         self.shared.mic_on.store(on, Ordering::Relaxed);
         if on {
-            self.ensure_source(SourceKind::Mic(self.mic.clone().unwrap_or_default()));
+            self.ensure_source(SourceKind::Mic(self.mic.clone()));
         }
+    }
+    /// Records from another mic from now on ("" = default device). The old
+    /// device is closed; while the mic is muted the new one opens on unmute.
+    pub fn set_mic_device(&mut self, id: String) {
+        if self.mic == id {
+            return;
+        }
+        self.mic = id;
+        let old: Vec<Arc<audio::Source>> = {
+            let mut v = self.shared.sources.lock().unwrap();
+            let (mic, rest): (Vec<_>, Vec<_>) = v.drain(..).partition(|s| s.is_mic());
+            *v = rest;
+            mic
+        };
+        for s in old {
+            s.stop();
+            self.shared.retired.lock().unwrap().push(s);
+        }
+        if self.mic_on() {
+            self.ensure_source(SourceKind::Mic(self.mic.clone()));
+        }
+    }
+    /// The mic is on but its device could not be opened or stopped working.
+    pub fn mic_failed(&self) -> bool {
+        self.mic_on()
+            && self
+                .shared
+                .sources
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| s.is_mic() && !s.alive())
     }
     pub fn set_system_audio(&self, on: bool) {
         self.shared.sys_on.store(on, Ordering::Relaxed);
@@ -322,7 +362,8 @@ impl Recording {
                 .unwrap_or_else(|_| Err(err("engine thread panicked"))),
             None => Err(err("already stopped")),
         };
-        let sources = std::mem::take(&mut *self.shared.sources.lock().unwrap());
+        let mut sources = std::mem::take(&mut *self.shared.retired.lock().unwrap());
+        sources.extend(std::mem::take(&mut *self.shared.sources.lock().unwrap()));
         let mut reports = Vec::new();
         for s in sources {
             s.stop();

@@ -614,6 +614,54 @@ pub unsafe fn separator(cx: &Ctx, r: &Rect) {
     fill(cx.rt, rf(r), 0.0, cx.pal.separator());
 }
 
+/// A 1 px horizontal rule from `x0` to `x1` at row `y` (menu separator).
+pub unsafe fn hline(cx: &Ctx, x0: i32, x1: i32, y: i32) {
+    separator(cx, &Rect::new(x0, y, x1, y + 1));
+}
+
+/// The original's MultiMicrophoneToggleButton: 56x32, corner radius 3, no
+/// border or fill at rest, the mic glyph and an 8 px ChevronDownSmall 8 px
+/// apart, centred.
+pub unsafe fn mic_dropdown(cx: &Ctx, r: &Rect, glyph: &str, l: Look) {
+    let fr = rf(r);
+    let (bg, fg) = if l.disabled {
+        (0, disabled_text(cx.pal))
+    } else if l.pressed {
+        (cx.pal.subtle_pressed(), cx.pal.subtle_pressed_text())
+    } else if l.hover {
+        (cx.pal.subtle_hover(), cx.pal.subtle_hover_text())
+    } else {
+        (0, cx.pal.text())
+    };
+    fill(cx.rt, fr, cx.pxf(3.0), bg);
+    let content = cx.pxf(16.0 + 8.0 + 8.0);
+    let left = (fr.left + fr.right - content) / 2.0;
+    let g = D2D_RECT_F {
+        left,
+        top: fr.top,
+        right: left + cx.pxf(16.0),
+        bottom: fr.bottom,
+    };
+    cx.fonts
+        .draw(cx.rt, Face::Icon, cx.pxf(16.0), glyph, g, fg, true);
+    let c = D2D_RECT_F {
+        left: g.right + cx.pxf(8.0),
+        top: fr.top,
+        right: g.right + cx.pxf(16.0),
+        bottom: fr.bottom,
+    };
+    cx.fonts.draw(
+        cx.rt,
+        Face::Icon,
+        cx.pxf(8.0),
+        crate::glyphs::CHEVRON_DOWN_SMALL,
+        c,
+        fg,
+        true,
+    );
+    focus(cx, r, l, 3.0);
+}
+
 /// The keyboard focus visual around `r` (flyout swatches and slider).
 pub unsafe fn focus_ring(cx: &Ctx, r: &Rect, radius: f64) {
     let l = Look {

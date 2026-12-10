@@ -180,12 +180,19 @@ pub const RECORD_BAR: BarStyle = BarStyle {
 /// Start (accent, MinWidth 94, margin 0,0,4,0), the duration timer
 /// (margin 8,0,8,0), microphone and system audio toggles, a 1x24
 /// separator (margin 4,0,4,0) and Cancel. `start_w` and `timer_w` are the
-/// measured widths.
-pub fn record_bar(start_w: f64, timer_w: f64) -> Vec<Item> {
+/// measured widths. With more than one mic (`multi_mic`) the mic toggle
+/// is the 56 wide dropdown button (MultiMicrophoneToggleButton).
+pub fn record_bar(start_w: f64, timer_w: f64, multi_mic: bool) -> Vec<Item> {
     vec![
         item(Id::RecStart, start_w.max(94.0), 32.0, 1.0, 4.0),
         item(Id::RecTimer, timer_w, 20.0, 8.0, 8.0),
-        item(Id::RecMic, 32.0, 32.0, 0.0, 0.0),
+        item(
+            Id::RecMic,
+            if multi_mic { 56.0 } else { 32.0 },
+            32.0,
+            0.0,
+            0.0,
+        ),
         item(Id::RecSystem, 32.0, 32.0, 0.0, 0.0),
         sep(4.0, 4.0),
         item(Id::RecCancel, 32.0, 32.0, 0.0, 0.0),
@@ -442,6 +449,17 @@ mod tests {
             Some(Id::Close)
         );
         assert_eq!(focusable(&l.items).len(), 5);
+    }
+
+    #[test]
+    fn record_bar_mic_dropdown_is_56_wide() {
+        let one = lay_out(&RECORD_BAR, &record_bar(94.0, 60.0, false), 96);
+        let many = lay_out(&RECORD_BAR, &record_bar(94.0, 60.0, true), 96);
+        let mic = |l: &Laid| l.items.iter().find(|x| x.0 == Id::RecMic).unwrap().1;
+        assert_eq!(mic(&one).width(), 32);
+        assert_eq!(mic(&many).width(), 56);
+        assert_eq!(mic(&many).height(), 32);
+        assert_eq!(many.w - one.w, 24);
     }
 
     #[test]
