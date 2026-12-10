@@ -30,8 +30,18 @@ mod native {
     pub unsafe trait ISwapChainPanelNative: IUnknown {
         fn SetSwapChain(&self, chain: *mut core::ffi::c_void) -> HRESULT;
     }
+
+    /// Shows `chain` in a SwapChainPanel.
+    pub fn set_swap_chain(
+        panel: &snip_xaml::SwapChainPanel,
+        chain: &windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
+    ) -> windows_core::Result<()> {
+        use windows_core::Interface;
+        let native: ISwapChainPanelNative = panel.cast()?;
+        unsafe { native.SetSwapChain(chain.as_raw()).ok() }
+    }
 }
-use native::ISwapChainPanelNative;
+use native::set_swap_chain;
 
 /// Width breakpoints of the original layout (DIPs).
 const WIDE: f64 = 1024.0;
@@ -1181,10 +1191,7 @@ impl Win {
         if !self.has_chain {
             match self.surface.create_swap_chain(pw, ph) {
                 Ok(chain) => {
-                    if let Ok(native) = self.panel.cast::<ISwapChainPanelNative>() {
-                        unsafe {
-                            let _ = native.SetSwapChain(chain.as_raw());
-                        }
+                    if set_swap_chain(&self.panel, &chain).is_ok() {
                         self.has_chain = true;
                     }
                 }
@@ -1388,8 +1395,7 @@ fn replace(w: &mut Win, frame: &Frame, path: Option<PathBuf>) -> windows_core::R
             (w.ed.view.vh * w.scale).ceil() as u32,
         );
         let chain = surface.create_swap_chain(pw, ph)?;
-        let native = w.panel.cast::<ISwapChainPanelNative>()?;
-        unsafe { native.SetSwapChain(chain.as_raw()).ok()? };
+        set_swap_chain(&w.panel, &chain)?;
         let _ = surface.set_scale(w.scale);
     }
     w.surface = surface;
