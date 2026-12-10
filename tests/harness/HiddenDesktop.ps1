@@ -25,6 +25,7 @@ public static class HD {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int n);
   [DllImport("user32.dll")] public static extern IntPtr PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct SI { public int cb; public string r; public string desk; public string title; public int x,y,w,h,cx,cy,fill,flags; public short show, r2; public IntPtr r3, i, o, e; }
@@ -74,6 +75,31 @@ public static class HD {
         b.Save(path, ImageFormat.Png);
       }
       return "ok " + (r.R - r.L) + "x" + (r.B - r.T);
+    });
+  }
+  // Like Capture, but sizes the window so its visible frame (DWM extended
+  // frame bounds, without the invisible resize borders) is w x h and saves
+  // only that frame: the same framing as a screenshot of the window.
+  public static string CaptureFrame(string desk, string cls, int w, int h, string path) {
+    return OnDesktop(desk, d => {
+      IntPtr found = IntPtr.Zero;
+      EnumDesktopWindows(d, (hw, x) => { var c = new StringBuilder(256); GetClassName(hw, c, 256); if (IsWindowVisible(hw) && c.ToString() == cls) { found = hw; return false; } return true; }, IntPtr.Zero);
+      if (found == IntPtr.Zero) return "not found";
+      RECT r, f;
+      for (int i = 0; i < 2; i++) {
+        GetWindowRect(found, out r);
+        if (DwmGetWindowAttribute(found, 9, out f, 16) != 0) f = r;
+        int ew = (r.R - r.L) - (f.R - f.L), eh = (r.B - r.T) - (f.B - f.T);
+        SetWindowPos(found, IntPtr.Zero, 0, 0, w + ew, h + eh, 0x0002 | 0x0004 | 0x0010);
+        Thread.Sleep(600);
+      }
+      GetWindowRect(found, out r);
+      if (DwmGetWindowAttribute(found, 9, out f, 16) != 0) f = r;
+      using (var b = new Bitmap(r.R - r.L, r.B - r.T, PixelFormat.Format32bppArgb)) {
+        using (var g = Graphics.FromImage(b)) { IntPtr hdc = g.GetHdc(); PrintWindow(found, hdc, 2); g.ReleaseHdc(hdc); }
+        using (var c = b.Clone(new Rectangle(f.L - r.L, f.T - r.T, f.R - f.L, f.B - f.T), PixelFormat.Format32bppArgb)) c.Save(path, ImageFormat.Png);
+      }
+      return "ok " + (f.R - f.L) + "x" + (f.B - f.T) + " borders " + (f.L - r.L) + "," + (f.T - r.T) + "," + (r.R - f.R) + "," + (r.B - f.B);
     });
   }
 }
