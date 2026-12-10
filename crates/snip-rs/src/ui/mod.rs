@@ -10,6 +10,9 @@
 
 pub mod firstrun;
 pub mod canvas;
+pub mod editor;
+mod editor_cmds;
+mod editor_xaml;
 pub mod home;
 pub mod markup;
 pub mod settings;

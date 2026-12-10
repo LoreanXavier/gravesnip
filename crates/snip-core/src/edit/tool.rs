@@ -694,6 +694,32 @@ impl Editor {
         }
     }
 
+    /// Pointer moving with no button down: only the eraser outline follows.
+    pub fn hover(&mut self, vp: Pt) -> Fx {
+        self.hover = Some(self.view.to_image(vp));
+        if self.tool == Tool::Eraser {
+            Fx::redraw()
+        } else {
+            Fx::default()
+        }
+    }
+
+    /// The pointer was taken away mid-gesture: undo what the gesture did.
+    pub fn pointer_cancel(&mut self) -> Fx {
+        match std::mem::replace(&mut self.drag, Drag::None) {
+            Drag::Erase(Some(before)) | Drag::Edit { before, .. } => {
+                self.doc = before;
+                self.version += 1;
+                Fx {
+                    doc: true,
+                    redraw: true,
+                    ..Fx::default()
+                }
+            }
+            _ => Fx::redraw(),
+        }
+    }
+
     pub fn pointer_exit(&mut self) -> Fx {
         self.hover = None;
         Fx::redraw()

@@ -137,3 +137,4 @@ Windows.UI.Xaml.Controls.Primitives.IFlyoutBase5
 Windows.UI.Xaml.FocusState
 Windows.UI.Xaml.Controls.ISwapChainPanel
 Windows.UI.Xaml.Controls.ContentDialogButton
+Windows.UI.Xaml.Shapes.Shape

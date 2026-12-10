@@ -15,7 +15,9 @@ const FONT: &str = "Segoe Fluent Icons,Segoe MDL2 Assets";
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
-    static ROOT: RefCell<Option<x::FrameworkElement>> = const { RefCell::new(None) };
+    /// Every window built from this page (the main window and extra
+    /// editor windows), keyed by HWND; the capture controls act on all.
+    static ROOT: RefCell<Vec<(isize, x::FrameworkElement)>> = const { RefCell::new(Vec::new()) };
     static SETTINGS: RefCell<Option<x::FrameworkElement>> = const { RefCell::new(None) };
     static RECORD: Cell<bool> = const { Cell::new(false) };
     static MODE: Cell<usize> = const { Cell::new(0) };
@@ -79,7 +81,7 @@ fn page_xaml() -> String {
         r#"<Grid {NS} x:Name="Shell" Background="Transparent">
 <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 <Grid x:Name="TopBar" BorderThickness="0,0,0,1" BorderBrush="{{ThemeResource CardStrokeColorDefaultBrush}}">
-  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <StackPanel Orientation="Horizontal" Padding="16,0,0,0" Spacing="8" VerticalAlignment="Center">
     <Button x:Name="NewCapture" MinWidth="76" Height="32" Padding="11,0,12,0" {new_tip}>
       <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="{plus}" FontSize="16" FontFamily="{FONT}" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}"/><TextBlock Text="{new}" VerticalAlignment="Center"/></StackPanel>
@@ -103,17 +105,22 @@ fn page_xaml() -> String {
     <Border Width="1" Height="32" Margin="2,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
     <Button x:Name="TextExtractor" Width="36" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
   </StackPanel>
-  <Button x:Name="More" Grid.Column="1" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
+  <Grid x:Name="EditorMiddle" Grid.Column="1"/>
+  <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+  <Grid x:Name="EditorRight"/>
+  <Button x:Name="More" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
     {more}
     <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight">
       <MenuFlyoutItem x:Name="OpenFile" Text="{open}"><MenuFlyoutItem.Icon>{openi}</MenuFlyoutItem.Icon><MenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control" Key="O"/></MenuFlyoutItem.KeyboardAccelerators></MenuFlyoutItem>
       <MenuFlyoutItem x:Name="OpenSettings" Text="{settings}"><MenuFlyoutItem.Icon>{gear}</MenuFlyoutItem.Icon></MenuFlyoutItem>
     </MenuFlyout></Button.Flyout>
   </Button>
+  </StackPanel>
 </Grid>
 <Grid x:Name="Landing" Grid.Row="1">
   <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14"/>
 </Grid>
+<Grid x:Name="EditorBody" Grid.Row="1" Visibility="Collapsed"/>
 <Grid x:Name="SettingsHost" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"/>
 </Grid>"#,
         new_tip = tip(tr(S::NewTip)),
@@ -181,12 +188,64 @@ fn set_kind(record: bool) {
     });
 }
 
-fn with_root(f: impl FnOnce(&x::FrameworkElement)) {
-    ROOT.with(|r| {
-        if let Some(root) = r.borrow().as_ref() {
-            f(root)
-        }
-    });
+fn with_root(f: impl Fn(&x::FrameworkElement)) {
+    let roots: Vec<x::FrameworkElement> = ROOT.with(|r| r.borrow().iter().map(|(_, e)| e.clone()).collect());
+    for root in &roots {
+        f(root);
+    }
+}
+
+fn with_main(f: impl FnOnce(&x::FrameworkElement)) {
+    if let Some(root) = page(main_hwnd()) {
+        f(&root);
+    }
+}
+
+/// The page of a window built here (main or extra editor window).
+pub fn page(hwnd: HWND) -> Option<x::FrameworkElement> {
+    ROOT.with(|r| r.borrow().iter().find(|(h, _)| *h == hwnd.0 as isize).map(|(_, e)| e.clone()))
+}
+
+/// Makes sure the main window exists; returns it.
+pub fn main_window() -> Option<HWND> {
+    ensure_window().then(main_hwnd)
+}
+
+/// Another window with the same top bar, for "Multiple windows".
+pub fn new_window() -> Option<HWND> {
+    let root = build().ok()?;
+    super::set_theme(&root, super::is_dark());
+    let el = root.cast::<x::UIElement>().ok()?;
+    let h = super::create_window(tr(S::AppName), &el, (1100, 720), (500, 360)).ok()?;
+    ROOT.with(|r| r.borrow_mut().push((h.0 as isize, root)));
+    Some(h)
+}
+
+/// Removes a window's page when the window goes away.
+pub fn forget(hwnd: HWND) {
+    ROOT.with(|r| r.borrow_mut().retain(|(h, _)| *h != hwnd.0 as isize));
+    if hwnd == main_hwnd() {
+        MAIN.store(0, Ordering::SeqCst);
+        SETTINGS.with(|r| *r.borrow_mut() = None);
+    }
+}
+
+/// Switches a window between the landing hint and the editor.
+pub fn show_editor(hwnd: HWND, on: bool) {
+    if let Some(root) = page(hwnd) {
+        set_visible(&root, "SettingsHost", false);
+        set_visible(&root, "TopBar", true);
+        set_visible(&root, "Landing", !on);
+        set_visible(&root, "EditorBody", on);
+        set_visible(&root, "EditorMiddle", on);
+        set_visible(&root, "EditorRight", on);
+        set_visible(&root, "More", !on);
+    }
+}
+
+/// Opens the settings page in the main window (from any window).
+pub fn settings_from(_hwnd: HWND) {
+    open_settings();
 }
 
 fn new_capture() {
@@ -253,11 +312,12 @@ fn ensure_window() -> bool {
     match super::create_window(tr(S::AppName), &el, (1100, 720), (500, 360)) {
         Ok(h) => {
             MAIN.store(h.0 as isize, Ordering::SeqCst);
-            ROOT.with(|r| *r.borrow_mut() = Some(root));
-            super::on_close(h, || {
-                MAIN.store(0, Ordering::SeqCst);
-                ROOT.with(|r| *r.borrow_mut() = None);
-                SETTINGS.with(|r| *r.borrow_mut() = None);
+            ROOT.with(|r| r.borrow_mut().push((h.0 as isize, root)));
+            super::on_close(h, move || {
+                if !super::editor::confirm_close(h) {
+                    return false;
+                }
+                forget(h);
                 true
             });
             true
@@ -284,11 +344,13 @@ pub fn open_settings() {
 }
 
 fn show_home() {
-    with_root(|root| {
+    let editing = super::editor::has_doc(main_hwnd());
+    with_main(|root| {
         set_visible(root, "SettingsHost", false);
         set_visible(root, "TopBar", true);
-        set_visible(root, "Landing", true);
+        set_visible(root, "Landing", !editing);
     });
+    show_editor(main_hwnd(), editing);
 }
 
 fn show_settings() {
@@ -296,7 +358,7 @@ fn show_settings() {
     if !have {
         match super::settings::build(|| show_home()) {
             Ok(page) => {
-                with_root(|root| {
+                with_main(|root| {
                     if let (Some(host), Ok(el)) = (find::<x::Panel>(root, "SettingsHost"), page.cast::<x::UIElement>()) {
                         if let Ok(c) = host.Children() {
                             let _ = c.Append(&el);
@@ -313,9 +375,10 @@ fn show_settings() {
     } else {
         refresh_settings();
     }
-    with_root(|root| {
+    with_main(|root| {
         set_visible(root, "TopBar", false);
         set_visible(root, "Landing", false);
+        set_visible(root, "EditorBody", false);
         set_visible(root, "SettingsHost", true);
     });
 }

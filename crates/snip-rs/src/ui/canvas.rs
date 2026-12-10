@@ -99,12 +99,6 @@ pub fn gfx() -> Result<Rc<Gfx>> {
     Ok(g)
 }
 
-/// Forgets the device after a device-lost error so the next use
-/// recreates it.
-pub fn reset_gfx() {
-    GFX.with(|c| *c.borrow_mut() = None);
-}
-
 pub fn color(c: Rgba) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: c.r as f32 / 255.0,
