@@ -24,7 +24,12 @@ thread_local! {
     static DELAY: Cell<usize> = const { Cell::new(0) };
 }
 
-pub const MODES: [(&str, u32); 4] = [("rectangle", 0xF407), ("window", 0xF7ED), ("fullscreen", 0xE740), ("freeform", 0xF408)];
+pub const MODES: [(&str, u32); 4] = [
+    ("rectangle", 0xF407),
+    ("window", 0xF7ED),
+    ("fullscreen", 0xE740),
+    ("freeform", 0xF408),
+];
 pub const DELAYS: [u32; 4] = [0, 3, 5, 10];
 
 pub fn main_hwnd() -> HWND {
@@ -48,11 +53,17 @@ fn delay_label(i: usize) -> String {
 }
 
 fn icon(cp: u32, size: u32) -> String {
-    format!(r#"<FontIcon Glyph="{}" FontSize="{size}" FontFamily="{FONT}"/>"#, glyph(cp))
+    format!(
+        r#"<FontIcon Glyph="{}" FontSize="{size}" FontFamily="{FONT}"/>"#,
+        glyph(cp)
+    )
 }
 
 fn tip(text: &str) -> String {
-    format!(r#"ToolTipService.ToolTip="{0}" AutomationProperties.Name="{0}""#, esc(text))
+    format!(
+        r#"ToolTipService.ToolTip="{0}" AutomationProperties.Name="{0}""#,
+        esc(text)
+    )
 }
 
 /// One half of the snip/record switch: the selected half gets a raised
@@ -75,7 +86,14 @@ fn page_xaml() -> String {
     let mode_items: String = (0..MODES.len())
         .map(|i| format!(r#"<MenuFlyoutItem x:Name="Mode{i}" Text="{}"><MenuFlyoutItem.Icon>{}</MenuFlyoutItem.Icon></MenuFlyoutItem>"#, esc(mode_label(i)), icon(MODES[i].1, 16)))
         .collect();
-    let delay_items: String = (0..DELAYS.len()).map(|i| format!(r#"<MenuFlyoutItem x:Name="Delay{i}" Text="{}"/>"#, esc(&delay_label(i)))).collect();
+    let delay_items: String = (0..DELAYS.len())
+        .map(|i| {
+            format!(
+                r#"<MenuFlyoutItem x:Name="Delay{i}" Text="{}"/>"#,
+                esc(&delay_label(i))
+            )
+        })
+        .collect();
     let subtle = r#"Background="Transparent" BorderThickness="0" Padding="0" Height="32" VerticalAlignment="Center""#;
     format!(
         r#"<Grid {NS} x:Name="Shell" Background="Transparent">
@@ -147,10 +165,19 @@ fn page_xaml() -> String {
 
 /// The landing hint: "Press ⊞ + Shift + S to start a snip", keys in bold.
 fn set_hint(root: &x::FrameworkElement) {
-    let Some(t) = find::<x::TextBlock>(root, "Hint") else { return };
+    let Some(t) = find::<x::TextBlock>(root, "Hint") else {
+        return;
+    };
     let rec = RECORD.with(|r| r.get());
     let key = if rec { "R" } else { "S" };
-    let (press, rest) = (tr(S::Press), tr(if rec { S::PressToRecord } else { S::PressToSnip }));
+    let (press, rest) = (
+        tr(S::Press),
+        tr(if rec {
+            S::PressToRecord
+        } else {
+            S::PressToSnip
+        }),
+    );
     // Built as text so the bold runs come out of XAML, not code.
     // The Windows key is drawn as four squares in the text colour.
     let logo = r#"<Grid Width="11" Height="11" Margin="4,1,0,0" VerticalAlignment="Center"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions><Rectangle Margin="0,0,0.5,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Column="1" Margin="0.5,0,0,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Margin="0,0.5,0.5,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Grid.Column="1" Margin="0.5,0.5,0,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/></Grid>"#;
@@ -270,7 +297,10 @@ fn new_capture() {
 fn build() -> windows_core::Result<x::FrameworkElement> {
     let root = load(&page_xaml())?;
     let s = crate::app::settings();
-    let m = MODES.iter().position(|(n, _)| Some(*n) == s.last_mode.as_deref()).unwrap_or(0);
+    let m = MODES
+        .iter()
+        .position(|(n, _)| Some(*n) == s.last_mode.as_deref())
+        .unwrap_or(0);
     MODE.with(|c| c.set(m));
     if let Some(i) = find::<x::FontIcon>(&root, "ModeIcon") {
         let _ = i.SetGlyph(&char::from_u32(MODES[m].1).unwrap().to_string());
@@ -278,7 +308,7 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
     on_click(&root, "NewCapture", new_capture);
     on_click(&root, "KindSnip", || set_kind(false));
     on_click(&root, "KindRecord", || set_kind(true));
-    for i in 0..MODES.len() {
+    for (i, _) in MODES.iter().enumerate() {
         on_click(&root, &format!("Mode{i}"), move || {
             MODE.with(|c| c.set(i));
             with_root(|root| {
@@ -294,7 +324,9 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
             with_root(|root| set_visible(root, "DelaySlash", i == 0));
         });
     }
-    on_click(&root, "TextExtractor", || crate::app::post(vec!["--text".into()]));
+    on_click(&root, "TextExtractor", || {
+        crate::app::post(vec!["--text".into()])
+    });
     on_click(&root, "OpenSettings", show_settings);
     // Ctrl+V on the landing page opens the clipboard image in the editor
     // (the editor handles it itself once it shows an image).
@@ -346,7 +378,9 @@ fn ensure_window() -> bool {
         }
     };
     super::set_theme(&root, super::is_dark());
-    let Ok(el) = root.cast::<x::UIElement>() else { return false };
+    let Ok(el) = root.cast::<x::UIElement>() else {
+        return false;
+    };
     match super::create_window(tr(S::AppName), &el, (1100, 720), (500, 360)) {
         Ok(h) => {
             MAIN.store(h.0 as isize, Ordering::SeqCst);
@@ -394,10 +428,13 @@ fn show_home() {
 fn show_settings() {
     let have = SETTINGS.with(|s| s.borrow().is_some());
     if !have {
-        match super::settings::build(|| show_home()) {
+        match super::settings::build(show_home) {
             Ok(page) => {
                 with_main(|root| {
-                    if let (Some(host), Ok(el)) = (find::<x::Panel>(root, "SettingsHost"), page.cast::<x::UIElement>()) {
+                    if let (Some(host), Ok(el)) = (
+                        find::<x::Panel>(root, "SettingsHost"),
+                        page.cast::<x::UIElement>(),
+                    ) {
                         if let Ok(c) = host.Children() {
                             let _ = c.Append(&el);
                         }

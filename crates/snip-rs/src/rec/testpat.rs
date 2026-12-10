@@ -73,11 +73,35 @@ impl Painter {
             ..Default::default()
         };
         let mut bits = std::ptr::null_mut();
-        let bmp = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap_or_default();
+        let bmp =
+            CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap_or_default();
         SelectObject(dc, bmp.into());
-        let font = CreateFontW(h / 6, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Consolas"));
+        let font = CreateFontW(
+            h / 6,
+            0,
+            0,
+            0,
+            700,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY,
+            0,
+            w!("Consolas"),
+        );
         SelectObject(dc, font.into());
-        Painter { dc, bmp, bits: bits as *mut u32, w, h, font, seed: 0x1234_5678 }
+        Painter {
+            dc,
+            bmp,
+            bits: bits as *mut u32,
+            w,
+            h,
+            font,
+            seed: 0x1234_5678,
+        }
     }
 
     unsafe fn draw(&mut self, n: u64, target: HDC) {
@@ -111,9 +135,21 @@ impl Painter {
         SetBkMode(self.dc, TRANSPARENT);
         SetTextColor(self.dc, COLORREF(0x0000_FFFF));
         let mut text: Vec<u16> = format!("frame {n}").encode_utf16().collect();
-        let mut rc = RECT { left: 24, top: 24, right: self.w, bottom: self.h };
-        DrawTextW(self.dc, &mut text, &mut rc, DT_LEFT | DT_TOP | DT_SINGLELINE);
-        if FLASH_AT.load(std::sync::atomic::Ordering::Relaxed) != 0 && in_burst(super::engine::now_hns()) {
+        let mut rc = RECT {
+            left: 24,
+            top: 24,
+            right: self.w,
+            bottom: self.h,
+        };
+        DrawTextW(
+            self.dc,
+            &mut text,
+            &mut rc,
+            DT_LEFT | DT_TOP | DT_SINGLELINE,
+        );
+        if FLASH_AT.load(std::sync::atomic::Ordering::Relaxed) != 0
+            && in_burst(super::engine::now_hns())
+        {
             px.fill(0x00FF_FFFF);
         }
         let _ = BitBlt(target, 0, 0, self.w, self.h, Some(self.dc), 0, 0, SRCCOPY);
@@ -133,7 +169,10 @@ impl Drop for Painter {
 fn write_json(out: &std::path::Path, v: serde_json::Value) {
     let mut p = out.as_os_str().to_owned();
     p.push(".json");
-    let _ = std::fs::write(PathBuf::from(p), serde_json::to_string_pretty(&v).unwrap_or_default());
+    let _ = std::fs::write(
+        PathBuf::from(p),
+        serde_json::to_string_pretty(&v).unwrap_or_default(),
+    );
 }
 
 fn stats_json(s: &Stats, seconds: f64, paused: f64) -> serde_json::Value {
@@ -166,8 +205,16 @@ fn stats_json(s: &Stats, seconds: f64, paused: f64) -> serde_json::Value {
 
 pub fn run(args: &[String]) -> i32 {
     let seconds: f64 = args.first().and_then(|s| s.parse().ok()).unwrap_or(5.0);
-    let out = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| "test-record.mp4".into()));
-    let out = if out.is_relative() { std::env::current_dir().unwrap_or_default().join(out) } else { out };
+    let out = PathBuf::from(
+        args.get(1)
+            .cloned()
+            .unwrap_or_else(|| "test-record.mp4".into()),
+    );
+    let out = if out.is_relative() {
+        std::env::current_dir().unwrap_or_default().join(out)
+    } else {
+        out
+    };
     let codec = args.get(2).map(|s| parse_codec(s)).unwrap_or_default();
     let fps: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(60);
     let res = args.get(4).map(|s| parse_res(s)).unwrap_or_default();
@@ -195,14 +242,21 @@ pub fn run(args: &[String]) -> i32 {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Some(mon) = crate::capture::monitors().into_iter().find(|m| m.primary) else {
-            write_json(&out, serde_json::json!({"ok": false, "error": "no monitor"}));
+            write_json(
+                &out,
+                serde_json::json!({"ok": false, "error": "no monitor"}),
+            );
             return 2;
         };
         let (ww, wh) = (ww.min(mon.rect.width()), wh.min(mon.rect.height()));
         let x = mon.rect.left + (mon.rect.width() - ww) / 2;
         // The UI test puts the window at the top edge so the control bar
         // lands inside the recorded region (it must not show in the video).
-        let y = if std::env::var("SNIP_TEST_UI").is_ok() { mon.rect.top } else { mon.rect.top + (mon.rect.height() - wh) / 2 };
+        let y = if std::env::var("SNIP_TEST_UI").is_ok() {
+            mon.rect.top
+        } else {
+            mon.rect.top + (mon.rect.height() - wh) / 2
+        };
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -251,16 +305,29 @@ pub fn run(args: &[String]) -> i32 {
         let mut wr = RECT::default();
         let _ = GetWindowRect(hwnd, &mut wr);
         let region = Rect::new(wr.left, wr.top, wr.right, wr.bottom);
-        let settings = RecordingSettings { fps, codec, resolution: res, ..Default::default() };
+        let settings = RecordingSettings {
+            fps,
+            codec,
+            resolution: res,
+            ..Default::default()
+        };
         let refresh = refresh_rate(Some(&mon.name));
-        let cfg = settings.resolve(region.width() as u32, region.height() as u32, refresh, |c| super::engine::encoders_available().contains(&c));
+        let cfg = settings.resolve(
+            region.width() as u32,
+            region.height() as u32,
+            refresh,
+            |c| super::engine::encoders_available().contains(&c),
+        );
         if std::env::var("SNIP_TEST_UI").is_ok() {
             return ui_flow(region, mon, seconds, &out, &mut painter, dc, hwnd, n);
         }
         let rec = match Recording::start(region, mon, cfg, None, true, false, out.clone()) {
             Ok(r) => r,
             Err(e) => {
-                write_json(&out, serde_json::json!({"ok": false, "error": format!("start: {e:?}")}));
+                write_json(
+                    &out,
+                    serde_json::json!({"ok": false, "error": format!("start: {e:?}")}),
+                );
                 let _ = DestroyWindow(hwnd);
                 return 1;
             }
@@ -294,7 +361,11 @@ pub fn run(args: &[String]) -> i32 {
         let _ = DestroyWindow(hwnd);
         match r {
             Ok((_, s)) => {
-                let mut j = stats_json(&s, seconds + pause.map(|p| p.1).unwrap_or(0.0), pause.map(|p| p.1).unwrap_or(0.0));
+                let mut j = stats_json(
+                    &s,
+                    seconds + pause.map(|p| p.1).unwrap_or(0.0),
+                    pause.map(|p| p.1).unwrap_or(0.0),
+                );
                 j["pattern_frames_drawn"] = serde_json::json!(n);
                 j["refresh"] = serde_json::json!(refresh);
                 if std::env::var("SNIP_TEST_GIF").is_ok() {
@@ -307,7 +378,10 @@ pub fn run(args: &[String]) -> i32 {
                 0
             }
             Err(e) => {
-                write_json(&out, serde_json::json!({"ok": false, "error": format!("stop: {e:?}")}));
+                write_json(
+                    &out,
+                    serde_json::json!({"ok": false, "error": format!("stop: {e:?}")}),
+                );
                 1
             }
         }
@@ -318,7 +392,16 @@ pub fn run(args: &[String]) -> i32 {
 /// pauses for 1 s at 40 %, stops through the bar's Stop action and reports
 /// where the file was saved.
 #[allow(clippy::too_many_arguments)]
-unsafe fn ui_flow(region: Rect, mon: crate::capture::Monitor, seconds: f64, out: &std::path::Path, painter: &mut Painter, dc: HDC, hwnd: HWND, mut n: u64) -> i32 {
+unsafe fn ui_flow(
+    region: Rect,
+    mon: crate::capture::Monitor,
+    seconds: f64,
+    out: &std::path::Path,
+    painter: &mut Painter,
+    dc: HDC,
+    hwnd: HWND,
+    mut n: u64,
+) -> i32 {
     let pump = || {
         let mut msg = MSG::default();
         while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -354,7 +437,11 @@ unsafe fn ui_flow(region: Rect, mon: crate::capture::Monitor, seconds: f64, out:
     }
     let discard = std::env::var("SNIP_TEST_UI").is_ok_and(|v| v == "discard");
     let dir = crate::app::recordings_dir(&crate::app::settings());
-    let list = |d: &std::path::Path| -> Vec<PathBuf> { std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default() };
+    let list = |d: &std::path::Path| -> Vec<PathBuf> {
+        std::fs::read_dir(d)
+            .map(|r| r.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default()
+    };
     let before = list(&dir);
     super::ui::test_click(if discard { "discard" } else { "stop" });
     let t1 = Instant::now();
@@ -367,8 +454,16 @@ unsafe fn ui_flow(region: Rect, mon: crate::capture::Monitor, seconds: f64, out:
     let _ = DestroyWindow(hwnd);
     let saved = result.flatten();
     // Files that appeared in the recordings folder during this test.
-    let leftover: Vec<String> = list(&dir).into_iter().filter(|p| !before.contains(p) && Some(p) != saved.as_ref()).map(|p| p.display().to_string()).collect();
-    let in_progress: Vec<String> = before.iter().filter(|p| !list(&dir).contains(p)).map(|p| p.display().to_string()).collect();
+    let leftover: Vec<String> = list(&dir)
+        .into_iter()
+        .filter(|p| !before.contains(p) && Some(p) != saved.as_ref())
+        .map(|p| p.display().to_string())
+        .collect();
+    let in_progress: Vec<String> = before
+        .iter()
+        .filter(|p| !list(&dir).contains(p))
+        .map(|p| p.display().to_string())
+        .collect();
     write_json(
         out,
         serde_json::json!({
@@ -383,7 +478,11 @@ unsafe fn ui_flow(region: Rect, mon: crate::capture::Monitor, seconds: f64, out:
             "mics": super::audio::list_mics().len(),
         }),
     );
-    if saved.is_some() != discard { 0 } else { 1 }
+    if saved.is_some() != discard {
+        0
+    } else {
+        1
+    }
 }
 
 /// QPC (100 ns) origin of the A/V sync bursts; 0 = off.
@@ -403,15 +502,33 @@ fn in_burst(t_hns: i64) -> bool {
 fn start_tone() {
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::*;
-    FLASH_AT.store(super::engine::now_hns() + 5_000_000, std::sync::atomic::Ordering::Relaxed);
+    FLASH_AT.store(
+        super::engine::now_hns() + 5_000_000,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     std::thread::spawn(|| unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let r = (|| -> windows::core::Result<()> {
             let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
             let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
-            let fmt = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: 48000, nAvgBytesPerSec: 384000, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
-            client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 300_000, 0, &fmt, None)?;
+            let fmt = WAVEFORMATEX {
+                wFormatTag: 3,
+                nChannels: 2,
+                nSamplesPerSec: 48000,
+                nAvgBytesPerSec: 384000,
+                nBlockAlign: 8,
+                wBitsPerSample: 32,
+                cbSize: 0,
+            };
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                300_000,
+                0,
+                &fmt,
+                None,
+            )?;
             let size = client.GetBufferSize()?;
             let rc: IAudioRenderClient = client.GetService()?;
             client.Start()?;
@@ -424,7 +541,11 @@ fn start_tone() {
                     let p = rc.GetBuffer(n)? as *mut f32;
                     for i in 0..n as usize {
                         let t = now + ((pad as i64 + i as i64) * 10_000_000) / 48000;
-                        let v = if in_burst(t) { (phase * std::f32::consts::TAU).sin() * 0.1 } else { 0.0 };
+                        let v = if in_burst(t) {
+                            (phase * std::f32::consts::TAU).sin() * 0.1
+                        } else {
+                            0.0
+                        };
                         phase = (phase + 1000.0 / 48000.0).fract();
                         *p.add(i * 2) = v;
                         *p.add(i * 2 + 1) = v;
@@ -442,10 +563,18 @@ fn start_tone() {
 /// the primary display.
 pub(crate) fn refresh_rate(device: Option<&str>) -> u32 {
     unsafe {
-        let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+        let mut dm = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
         let name = device.map(windows::core::HSTRING::from);
-        let pn = name.as_ref().map(|n| windows::core::PCWSTR(n.as_ptr())).unwrap_or(windows::core::PCWSTR::null());
-        if EnumDisplaySettingsW(pn, ENUM_CURRENT_SETTINGS, &mut dm).as_bool() && dm.dmDisplayFrequency > 1 {
+        let pn = name
+            .as_ref()
+            .map(|n| windows::core::PCWSTR(n.as_ptr()))
+            .unwrap_or(windows::core::PCWSTR::null());
+        if EnumDisplaySettingsW(pn, ENUM_CURRENT_SETTINGS, &mut dm).as_bool()
+            && dm.dmDisplayFrequency > 1
+        {
             dm.dmDisplayFrequency
         } else {
             60

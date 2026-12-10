@@ -90,7 +90,13 @@ fn even(v: u32) -> u32 {
 impl RecordingSettings {
     /// Picks the output size, frame rate and bitrate for a capture region.
     /// `refresh` is the refresh rate of the monitor being recorded.
-    pub fn resolve(&self, src_w: u32, src_h: u32, refresh: u32, codec_ok: impl Fn(Codec) -> bool) -> EncoderConfig {
+    pub fn resolve(
+        &self,
+        src_w: u32,
+        src_h: u32,
+        refresh: u32,
+        codec_ok: impl Fn(Codec) -> bool,
+    ) -> EncoderConfig {
         let (mut w, mut h) = (src_w.max(2), src_h.max(2));
         if let Some(max_h) = self.resolution.max_height() {
             if h > max_h {
@@ -100,7 +106,11 @@ impl RecordingSettings {
         }
         let (w, h) = (even(w), even(h));
         let fps = self.fps.clamp(1, refresh.max(30));
-        let codec = if codec_ok(self.codec) { self.codec } else { Codec::H264 };
+        let codec = if codec_ok(self.codec) {
+            self.codec
+        } else {
+            Codec::H264
+        };
         // Bits per pixel per frame. H.264 needs more than HEVC/AV1 for the
         // same look; screen content is sharp text, so the numbers are higher
         // than for camera video.
@@ -144,7 +154,10 @@ mod tests {
 
     #[test]
     fn downscale_keeps_aspect() {
-        let s = RecordingSettings { resolution: Resolution::P1080, ..Default::default() };
+        let s = RecordingSettings {
+            resolution: Resolution::P1080,
+            ..Default::default()
+        };
         let c = s.resolve(3840, 2160, 60, |_| true);
         assert_eq!((c.width, c.height), (1920, 1080));
         // Never upscales.
@@ -154,7 +167,11 @@ mod tests {
 
     #[test]
     fn fps_limited_by_refresh_and_codec_fallback() {
-        let s = RecordingSettings { fps: 144, codec: Codec::Av1, ..Default::default() };
+        let s = RecordingSettings {
+            fps: 144,
+            codec: Codec::Av1,
+            ..Default::default()
+        };
         let c = s.resolve(1920, 1080, 60, |k| k != Codec::Av1);
         assert_eq!(c.fps, 60);
         assert_eq!(c.codec, Codec::H264);
@@ -162,7 +179,12 @@ mod tests {
 
     #[test]
     fn custom_bitrate() {
-        let s = RecordingSettings { quality: Quality::Custom, bitrate_kbps: 12_000, audio_bitrate_kbps: 999, ..Default::default() };
+        let s = RecordingSettings {
+            quality: Quality::Custom,
+            bitrate_kbps: 12_000,
+            audio_bitrate_kbps: 999,
+            ..Default::default()
+        };
         let c = s.resolve(1920, 1080, 60, |_| true);
         assert_eq!(c.bitrate_bps, 12_000_000);
         assert_eq!(c.audio_bitrate_bps, 320_000);

@@ -51,7 +51,11 @@ fn open(owner: HWND) -> bool {
 /// Bottom-up 32 bit DIB with an optional V5 header. Bottom-up because many
 /// programs still read the height sign wrong for top-down DIBs.
 fn dib(frame: &Frame, v5: bool) -> Option<HGLOBAL> {
-    let hdr = if v5 { std::mem::size_of::<BITMAPV5HEADER>() } else { std::mem::size_of::<BITMAPINFOHEADER>() };
+    let hdr = if v5 {
+        std::mem::size_of::<BITMAPV5HEADER>()
+    } else {
+        std::mem::size_of::<BITMAPINFOHEADER>()
+    };
     let row = frame.width as usize * 4;
     let size = hdr + row * frame.height as usize;
     unsafe {
@@ -107,7 +111,9 @@ fn dib(frame: &Frame, v5: bool) -> Option<HGLOBAL> {
 /// Puts the image on the clipboard. Returns once `CF_DIBV5` is set, which
 /// is what makes it pasteable.
 pub fn put_image(owner: HWND, frame: Frame) -> bool {
-    let Some(h) = dib(&frame, true) else { return false };
+    let Some(h) = dib(&frame, true) else {
+        return false;
+    };
     if !open(owner) {
         unsafe {
             let _ = GlobalFree(Some(h));
@@ -118,7 +124,11 @@ pub fn put_image(owner: HWND, frame: Frame) -> bool {
     let ok = unsafe {
         // May call `release` on this thread (we were the owner).
         let _ = EmptyClipboard();
-        *PENDING.lock().unwrap() = Some(Pending { generation, frame: frame.clone(), png: None });
+        *PENDING.lock().unwrap() = Some(Pending {
+            generation,
+            frame: frame.clone(),
+            png: None,
+        });
         let ok = SetClipboardData(CF_DIBV5.0 as u32, Some(HANDLE(h.0))).is_ok();
         if ok {
             // Promise, filled by the worker below or by `render`.
@@ -133,9 +143,14 @@ pub fn put_image(owner: HWND, frame: Frame) -> bool {
         let owner_raw = owner.0 as isize;
         std::thread::spawn(move || {
             unsafe {
-                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                let _ = windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_MULTITHREADED,
+                );
             }
-            let Ok(bytes) = imaging::encode(&frame, imaging::Format::Png) else { return };
+            let Ok(bytes) = imaging::encode(&frame, imaging::Format::Png) else {
+                return;
+            };
             let mut g = PENDING.lock().unwrap();
             if let Some(p) = g.as_mut().filter(|p| p.generation == generation) {
                 p.png = Some(std::sync::Arc::new(bytes));
@@ -193,7 +208,9 @@ pub fn render(format: u32) {
         let Some(p) = g.as_mut() else { return };
         if p.png.is_none() {
             // Asked before the worker finished: encode here.
-            p.png = imaging::encode(&p.frame, imaging::Format::Png).ok().map(std::sync::Arc::new);
+            p.png = imaging::encode(&p.frame, imaging::Format::Png)
+                .ok()
+                .map(std::sync::Arc::new);
         }
         p.png.clone()
     };
@@ -228,7 +245,9 @@ pub fn release() {
 pub fn put_text(owner: HWND, text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
-        let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) else { return false };
+        let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) else {
+            return false;
+        };
         let p = GlobalLock(h) as *mut u16;
         std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
         let _ = GlobalUnlock(h);
@@ -244,6 +263,7 @@ pub fn put_text(owner: HWND, text: &str) -> bool {
     }
 }
 
+#[allow(dead_code)] // editor paste (Ctrl+V), in progress on feat/editor
 /// Reads an image from the clipboard (for "paste into editor").
 pub fn get_image(owner: HWND) -> Option<Frame> {
     if !open(owner) {
@@ -280,6 +300,7 @@ pub fn get_image(owner: HWND) -> Option<Frame> {
 }
 
 /// Parses a packed DIB (BITMAPINFOHEADER + optional masks + pixels).
+#[allow(dead_code)] // used by get_image and the clipboard test
 pub fn dib_to_frame(b: &[u8]) -> Option<Frame> {
     if b.len() < 40 {
         return None;
@@ -318,7 +339,12 @@ pub fn dib_to_frame(b: &[u8]) -> Option<Frame> {
             px[d + 3] = 255;
         }
     }
-    Some(Frame { width: w as u32, height: hh as u32, stride: w as u32 * 4, bgra: px })
+    Some(Frame {
+        width: w as u32,
+        height: hh as u32,
+        stride: w as u32 * 4,
+        bgra: px,
+    })
 }
 
 #[cfg(test)]
@@ -338,7 +364,12 @@ mod tests {
         for (i, px) in bgra.chunks_mut(4).enumerate() {
             px.copy_from_slice(&[(i as u8).wrapping_mul(seed), seed, (i / 97) as u8, 255]);
         }
-        Frame { width: w, height: h, stride: w * 4, bgra }
+        Frame {
+            width: w,
+            height: h,
+            stride: w * 4,
+            bgra,
+        }
     }
 
     unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -368,17 +399,27 @@ mod tests {
     /// Reads what a pasting program would see, from another thread.
     fn read_formats() -> (Option<Frame>, Option<Frame>) {
         std::thread::spawn(|| unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
             assert!(open(HWND::default()));
             let dib = GetClipboardData(CF_DIB.0 as u32).ok().and_then(|h| {
                 let g = HGLOBAL(h.0);
-                let r = dib_to_frame(std::slice::from_raw_parts(GlobalLock(g) as *const u8, GlobalSize(g)));
+                let r = dib_to_frame(std::slice::from_raw_parts(
+                    GlobalLock(g) as *const u8,
+                    GlobalSize(g),
+                ));
                 let _ = GlobalUnlock(g);
                 r
             });
             let png = GetClipboardData(png_format()).ok().and_then(|h| {
                 let g = HGLOBAL(h.0);
-                let r = imaging::load_bytes(std::slice::from_raw_parts(GlobalLock(g) as *const u8, GlobalSize(g))).ok();
+                let r = imaging::load_bytes(std::slice::from_raw_parts(
+                    GlobalLock(g) as *const u8,
+                    GlobalSize(g),
+                ))
+                .ok();
                 let _ = GlobalUnlock(g);
                 r
             });
@@ -394,7 +435,11 @@ mod tests {
             && a.height == b.height
             && (0..a.height as usize).all(|y| {
                 let r = a.width as usize * 4;
-                a.bgra[y * a.stride as usize..][..r].iter().zip(&b.bgra[y * b.stride as usize..][..r]).enumerate().all(|(i, (x, y))| i % 4 == 3 || x == y)
+                a.bgra[y * a.stride as usize..][..r]
+                    .iter()
+                    .zip(&b.bgra[y * b.stride as usize..][..r])
+                    .enumerate()
+                    .all(|(i, (x, y))| i % 4 == 3 || x == y)
             })
     }
 
@@ -404,13 +449,43 @@ mod tests {
         unsafe {
             let ws = CreateWindowStationW(None, 0, 0x37F, None).expect("window station");
             SetProcessWindowStation(ws).unwrap();
-            let desk = CreateDesktopW(windows::core::w!("clip"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x01FF, None).expect("desktop");
+            let desk = CreateDesktopW(
+                windows::core::w!("clip"),
+                None,
+                None,
+                DESKTOP_CONTROL_FLAGS(0),
+                0x01FF,
+                None,
+            )
+            .expect("desktop");
             SetThreadDesktop(desk).unwrap();
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
             let inst = GetModuleHandleW(None).unwrap();
-            let wc = WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: inst.into(), lpszClassName: windows::core::w!("cliptest"), ..Default::default() };
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(proc_),
+                hInstance: inst.into(),
+                lpszClassName: windows::core::w!("cliptest"),
+                ..Default::default()
+            };
             RegisterClassW(&wc);
-            let owner = CreateWindowExW(Default::default(), windows::core::w!("cliptest"), None, WS_OVERLAPPED, 0, 0, 10, 10, None, None, Some(inst.into()), None).unwrap();
+            let owner = CreateWindowExW(
+                Default::default(),
+                windows::core::w!("cliptest"),
+                None,
+                WS_OVERLAPPED,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                Some(inst.into()),
+                None,
+            )
+            .unwrap();
 
             for seed in 1..=3u8 {
                 let f = frame(seed);
@@ -425,8 +500,14 @@ mod tests {
                 });
                 pump_until(&done);
                 let (dib, png) = reader.join().unwrap();
-                assert!(dib.as_ref().is_some_and(|d| same(d, &f)), "copy {seed}: CF_DIB missing or wrong");
-                assert!(png.as_ref().is_some_and(|p| same(p, &f)), "copy {seed}: PNG missing or wrong");
+                assert!(
+                    dib.as_ref().is_some_and(|d| same(d, &f)),
+                    "copy {seed}: CF_DIB missing or wrong"
+                );
+                assert!(
+                    png.as_ref().is_some_and(|p| same(p, &f)),
+                    "copy {seed}: PNG missing or wrong"
+                );
             }
             // After the owner is gone the last image must still be there.
             let f = frame(9);
@@ -441,18 +522,31 @@ mod tests {
             }
             let _ = DestroyWindow(owner);
             let (dib, png) = read_formats();
-            assert!(dib.as_ref().is_some_and(|d| same(d, &f)), "after exit: CF_DIB missing");
-            assert!(png.as_ref().is_some_and(|p| same(p, &f)), "after exit: PNG missing");
+            assert!(
+                dib.as_ref().is_some_and(|d| same(d, &f)),
+                "after exit: CF_DIB missing"
+            );
+            assert!(
+                png.as_ref().is_some_and(|p| same(p, &f)),
+                "after exit: PNG missing"
+            );
         }
     }
 
     #[test]
     fn clipboard_repeated_copies_paste() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["clipboard::tests::clipboard_inner", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .args([
+                "clipboard::tests::clipboard_inner",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success() && text.contains("1 passed"), "{text}");
     }
 }

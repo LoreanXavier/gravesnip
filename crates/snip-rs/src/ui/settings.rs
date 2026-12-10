@@ -1,7 +1,10 @@
 //! The settings page. Layout and sizes follow the original's settings page
 //! measured at 100% scale (see docs/parity.md); the markup is our own.
 
-use super::markup::{esc, find, glyph, load, on_checked, on_click, on_selection, on_toggled, on_value, set_enabled, set_on, set_text, set_visible, NS};
+use super::markup::{
+    esc, find, glyph, load, on_checked, on_click, on_selection, on_toggled, on_value, set_enabled,
+    set_on, set_text, set_visible, NS,
+};
 use crate::strings::{tr, S};
 use snip_core::recording::{Codec, Quality, Resolution};
 use snip_core::settings::{Settings, Theme};
@@ -16,14 +19,20 @@ const SUB_INDENT: i32 = 32;
 
 fn header(text: &str, first: bool) -> String {
     let top = if first { 14 } else { 24 };
-    format!(r#"<TextBlock Text="{}" FontSize="14" Margin="1,{top},0,5"/>"#, esc(text))
+    format!(
+        r#"<TextBlock Text="{}" FontSize="14" Margin="1,{top},0,5"/>"#,
+        esc(text)
+    )
 }
 
 fn texts(title: &str, sub: Option<&str>) -> String {
     let sub = sub
         .map(|s| format!(r#"<TextBlock Text="{}" FontSize="12" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}" TextWrapping="Wrap"/>"#, esc(s)))
         .unwrap_or_default();
-    format!(r#"<StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="{}" FontSize="14" TextWrapping="Wrap"/>{sub}</StackPanel>"#, esc(title))
+    format!(
+        r#"<StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="{}" FontSize="14" TextWrapping="Wrap"/>{sub}</StackPanel>"#,
+        esc(title)
+    )
 }
 
 fn toggle(name: &str, on: bool) -> String {
@@ -85,26 +94,46 @@ fn folder_row(title: &str, path_name: &str, change: &str, open: &str) -> String 
             esc(title),
             esc(tr(S::Change))
         ),
-        &format!(r#"<Button x:Name="{open}" Content="{}" Grid.Column="2" VerticalAlignment="Center"/>"#, esc(tr(S::OpenFolder))),
+        &format!(
+            r#"<Button x:Name="{open}" Content="{}" Grid.Column="2" VerticalAlignment="Center"/>"#,
+            esc(tr(S::OpenFolder))
+        ),
     )
 }
 
 fn combo(name: &str, items: &[String], selected: usize) -> String {
-    let items: String = items.iter().map(|i| format!(r#"<ComboBoxItem Content="{}"/>"#, esc(i))).collect();
-    format!(r#"<ComboBox x:Name="{name}" SelectedIndex="{selected}" MinWidth="200" Grid.Column="2" VerticalAlignment="Center">{items}</ComboBox>"#)
+    let items: String = items
+        .iter()
+        .map(|i| format!(r#"<ComboBoxItem Content="{}"/>"#, esc(i)))
+        .collect();
+    format!(
+        r#"<ComboBox x:Name="{name}" SelectedIndex="{selected}" MinWidth="200" Grid.Column="2" VerticalAlignment="Center">{items}</ComboBox>"#
+    )
 }
 
-const RESOLUTIONS: [Resolution; 4] = [Resolution::Native, Resolution::P1440, Resolution::P1080, Resolution::P720];
+const RESOLUTIONS: [Resolution; 4] = [
+    Resolution::Native,
+    Resolution::P1440,
+    Resolution::P1080,
+    Resolution::P720,
+];
 const FPS: [u32; 4] = [60, 30, 24, 120];
 const CODECS: [Codec; 3] = [Codec::H264, Codec::Hevc, Codec::Av1];
-const QUALITIES: [Quality; 4] = [Quality::Standard, Quality::High, Quality::Maximum, Quality::Custom];
+const QUALITIES: [Quality; 4] = [
+    Quality::Standard,
+    Quality::High,
+    Quality::Maximum,
+    Quality::Custom,
+];
 const AUDIO: [u32; 4] = [128, 192, 256, 320];
 
 pub fn page_xaml(s: &Settings) -> String {
     let r = &s.recording;
     let idx = |found: Option<usize>| found.unwrap_or(0);
     let mut o = String::new();
-    o += &format!(r#"<Grid {NS} x:Name="SettingsRoot" Background="Transparent"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>"#);
+    o += &format!(
+        r#"<Grid {NS} x:Name="SettingsRoot" Background="Transparent"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>"#
+    );
     // Header: back button and title
     o += &format!(
         r#"<StackPanel Orientation="Horizontal" Margin="0,14,0,0" Height="48"><Button x:Name="Back" Width="48" Height="48" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="{}" AutomationProperties.Name="{}"><FontIcon Glyph="{}" FontSize="16" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"/></Button><TextBlock Text="{}" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0,0,0"/></StackPanel>"#,
@@ -113,31 +142,78 @@ pub fn page_xaml(s: &Settings) -> String {
         glyph(0xE72B),
         esc(tr(S::Settings))
     );
-    o += &format!(r#"<ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><StackPanel Margin="{PAGE_MARGIN},0,{PAGE_MARGIN},24" MaxWidth="1600">"#);
+    o += &format!(
+        r#"<ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><StackPanel Margin="{PAGE_MARGIN},0,{PAGE_MARGIN},24" MaxWidth="1600">"#
+    );
 
     // Snipping
     o += &header(tr(S::SecSnipping), true);
-    o += &card(&texts(tr(S::AutoCopy), Some(tr(S::AutoCopyShotSub))), &toggle("AutoCopy", s.auto_copy_changes));
-    o += &expander("AutoSaveShotsExp", &texts(tr(S::AutoSaveShots), None), &toggle("AutoSaveShots", s.auto_save_screenshots), &folder_row(tr(S::ShotsSavedTo), "ShotsPath", "ShotsChange", "ShotsOpen"), s.auto_save_screenshots);
-    o += &card(&texts(tr(S::AskSaveShots), None), &toggle("AskSaveShots", s.ask_to_save_edited));
-    o += &card(&texts(tr(S::MultiWindows), Some(tr(S::MultiWindowsSub))), &toggle("MultiWindows", s.multiple_windows));
+    o += &card(
+        &texts(tr(S::AutoCopy), Some(tr(S::AutoCopyShotSub))),
+        &toggle("AutoCopy", s.auto_copy_changes),
+    );
+    o += &expander(
+        "AutoSaveShotsExp",
+        &texts(tr(S::AutoSaveShots), None),
+        &toggle("AutoSaveShots", s.auto_save_screenshots),
+        &folder_row(tr(S::ShotsSavedTo), "ShotsPath", "ShotsChange", "ShotsOpen"),
+        s.auto_save_screenshots,
+    );
+    o += &card(
+        &texts(tr(S::AskSaveShots), None),
+        &toggle("AskSaveShots", s.ask_to_save_edited),
+    );
+    o += &card(
+        &texts(tr(S::MultiWindows), Some(tr(S::MultiWindowsSub))),
+        &toggle("MultiWindows", s.multiple_windows),
+    );
     let border_rows = sub_row(
         &texts(tr(S::BorderColor), None),
         r#"<Button x:Name="BorderColor" Width="40" Height="40" Padding="6" Grid.Column="2"><Border x:Name="BorderSwatch" CornerRadius="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/></Button>"#,
     ) + &sub_row(
         &texts(tr(S::BorderThickness), None),
-        &format!(r#"<StackPanel Orientation="Horizontal" Grid.Column="2"><Slider x:Name="BorderThickness" Minimum="1" Maximum="24" StepFrequency="1" Value="{}" Width="140" VerticalAlignment="Center"/><TextBlock x:Name="BorderThicknessText" Width="32" Margin="12,0,0,0" VerticalAlignment="Center"/></StackPanel>"#, s.outline_thickness_clamped()),
+        &format!(
+            r#"<StackPanel Orientation="Horizontal" Grid.Column="2"><Slider x:Name="BorderThickness" Minimum="1" Maximum="24" StepFrequency="1" Value="{}" Width="140" VerticalAlignment="Center"/><TextBlock x:Name="BorderThicknessText" Width="32" Margin="12,0,0,0" VerticalAlignment="Center"/></StackPanel>"#,
+            s.outline_thickness_clamped()
+        ),
     );
-    o += &expander("BorderExp", &texts(tr(S::AddBorder), None), &toggle("AddBorder", s.snip_outline), &border_rows, false);
-    o += &card(&texts(tr(S::Hdr), Some(tr(S::HdrSub))), &toggle("Hdr", s.hdr_color_corrector));
+    o += &expander(
+        "BorderExp",
+        &texts(tr(S::AddBorder), None),
+        &toggle("AddBorder", s.snip_outline),
+        &border_rows,
+        false,
+    );
+    o += &card(
+        &texts(tr(S::Hdr), Some(tr(S::HdrSub))),
+        &toggle("Hdr", s.hdr_color_corrector),
+    );
 
     // Screen recording
     o += &header(tr(S::SecRecording), false);
-    o += &card(&texts(tr(S::AutoCopy), Some(tr(S::AutoCopyRecSub))), &toggle("AutoCopyRec", s.auto_copy_changes));
-    o += &expander("AutoSaveRecsExp", &texts(tr(S::AutoSaveRecs), None), &toggle("AutoSaveRecs", s.auto_save_recordings), &folder_row(tr(S::RecsSavedTo), "RecsPath", "RecsChange", "RecsOpen"), s.auto_save_recordings);
-    o += &card(&texts(tr(S::AskSaveRecs), None), &toggle("AskSaveRecs", s.ask_to_save_edited));
-    o += &card(&icon_texts(0xE720, tr(S::MicDefault)), &toggle("MicDefault", s.mic_on_by_default));
-    o += &card(&icon_texts(0xE7F3, tr(S::SysAudioDefault)), &toggle("SysAudioDefault", s.system_audio_on_by_default));
+    o += &card(
+        &texts(tr(S::AutoCopy), Some(tr(S::AutoCopyRecSub))),
+        &toggle("AutoCopyRec", s.auto_copy_changes),
+    );
+    o += &expander(
+        "AutoSaveRecsExp",
+        &texts(tr(S::AutoSaveRecs), None),
+        &toggle("AutoSaveRecs", s.auto_save_recordings),
+        &folder_row(tr(S::RecsSavedTo), "RecsPath", "RecsChange", "RecsOpen"),
+        s.auto_save_recordings,
+    );
+    o += &card(
+        &texts(tr(S::AskSaveRecs), None),
+        &toggle("AskSaveRecs", s.ask_to_save_edited),
+    );
+    o += &card(
+        &icon_texts(0xE720, tr(S::MicDefault)),
+        &toggle("MicDefault", s.mic_on_by_default),
+    );
+    o += &card(
+        &icon_texts(0xE7F3, tr(S::SysAudioDefault)),
+        &toggle("SysAudioDefault", s.system_audio_on_by_default),
+    );
     let res_items: Vec<String> = RESOLUTIONS
         .iter()
         .map(|r| match r {
@@ -148,33 +224,101 @@ pub fn page_xaml(s: &Settings) -> String {
         })
         .collect();
     let fps_items: Vec<String> = FPS.iter().map(|f| format!("{f} {}", tr(S::Fps))).collect();
-    let codec_items: Vec<String> = vec!["H.264 (MP4)".into(), "HEVC (MP4)".into(), "AV1 (MP4)".into()];
-    let q_items: Vec<String> = vec![tr(S::QStandard).into(), tr(S::QHigh).into(), tr(S::QMaximum).into(), tr(S::QCustom).into()];
+    let codec_items: Vec<String> = vec![
+        "H.264 (MP4)".into(),
+        "HEVC (MP4)".into(),
+        "AV1 (MP4)".into(),
+    ];
+    let q_items: Vec<String> = vec![
+        tr(S::QStandard).into(),
+        tr(S::QHigh).into(),
+        tr(S::QMaximum).into(),
+        tr(S::QCustom).into(),
+    ];
     let a_items: Vec<String> = AUDIO.iter().map(|a| format!("{a} kbps")).collect();
-    let quality_rows = sub_row(&texts(tr(S::Resolution), None), &combo("RecResolution", &res_items, idx(RESOLUTIONS.iter().position(|x| *x == r.resolution))))
-        + &sub_row(&texts(tr(S::FrameRate), None), &combo("RecFps", &fps_items, idx(FPS.iter().position(|x| *x == r.fps))))
-        + &sub_row(&texts(tr(S::VideoFormat), None), &combo("RecCodec", &codec_items, idx(CODECS.iter().position(|x| *x == r.codec))))
-        + &sub_row(&texts(tr(S::Quality), None), &combo("RecQuality", &q_items, idx(QUALITIES.iter().position(|x| *x == r.quality))))
-        + &sub_row(
-            &texts(tr(S::Bitrate), None),
-            &format!(r#"<muxc:NumberBox x:Name="RecBitrate" Value="{}" Minimum="500" Maximum="200000" SmallChange="1000" LargeChange="5000" SpinButtonPlacementMode="Compact" MinWidth="200" Grid.Column="2" VerticalAlignment="Center"/>"#, r.bitrate_kbps),
-        )
-        + &sub_row(&texts(tr(S::AudioQuality), None), &combo("RecAudio", &a_items, idx(AUDIO.iter().position(|x| *x == r.audio_bitrate_kbps))))
-        + &sub_row(&texts(tr(S::ShowCursor), None), &toggle("RecCursor", r.show_cursor));
-    o += &expander("RecQualityExp", &texts(tr(S::RecQuality), Some(tr(S::RecQualitySub))), "", &quality_rows, false);
+    let quality_rows = sub_row(
+        &texts(tr(S::Resolution), None),
+        &combo(
+            "RecResolution",
+            &res_items,
+            idx(RESOLUTIONS.iter().position(|x| *x == r.resolution)),
+        ),
+    ) + &sub_row(
+        &texts(tr(S::FrameRate), None),
+        &combo(
+            "RecFps",
+            &fps_items,
+            idx(FPS.iter().position(|x| *x == r.fps)),
+        ),
+    ) + &sub_row(
+        &texts(tr(S::VideoFormat), None),
+        &combo(
+            "RecCodec",
+            &codec_items,
+            idx(CODECS.iter().position(|x| *x == r.codec)),
+        ),
+    ) + &sub_row(
+        &texts(tr(S::Quality), None),
+        &combo(
+            "RecQuality",
+            &q_items,
+            idx(QUALITIES.iter().position(|x| *x == r.quality)),
+        ),
+    ) + &sub_row(
+        &texts(tr(S::Bitrate), None),
+        &format!(
+            r#"<muxc:NumberBox x:Name="RecBitrate" Value="{}" Minimum="500" Maximum="200000" SmallChange="1000" LargeChange="5000" SpinButtonPlacementMode="Compact" MinWidth="200" Grid.Column="2" VerticalAlignment="Center"/>"#,
+            r.bitrate_kbps
+        ),
+    ) + &sub_row(
+        &texts(tr(S::AudioQuality), None),
+        &combo(
+            "RecAudio",
+            &a_items,
+            idx(AUDIO.iter().position(|x| *x == r.audio_bitrate_kbps)),
+        ),
+    ) + &sub_row(
+        &texts(tr(S::ShowCursor), None),
+        &toggle("RecCursor", r.show_cursor),
+    );
+    o += &expander(
+        "RecQualityExp",
+        &texts(tr(S::RecQuality), Some(tr(S::RecQualitySub))),
+        "",
+        &quality_rows,
+        false,
+    );
 
     // Shortcuts
     o += &header(tr(S::SecShortcuts), false);
-    o += &card(&texts(tr(S::PrintScreen), None), &format!(r#"<HyperlinkButton x:Name="PrintScreenLink" Content="{}" Grid.Column="2" VerticalAlignment="Center"/>"#, esc(tr(S::ChangeInWindows))));
     o += &card(
-        &format!(r#"<StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="{}" FontSize="14"/><TextBlock x:Name="HandlerState" FontSize="12" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}"/></StackPanel>"#, esc(tr(S::DefaultHandler))),
-        &format!(r#"<Button x:Name="SetDefault" Content="{}" Grid.Column="2" VerticalAlignment="Center"/>"#, esc(tr(S::SetDefault))),
+        &texts(tr(S::PrintScreen), None),
+        &format!(
+            r#"<HyperlinkButton x:Name="PrintScreenLink" Content="{}" Grid.Column="2" VerticalAlignment="Center"/>"#,
+            esc(tr(S::ChangeInWindows))
+        ),
+    );
+    o += &card(
+        &format!(
+            r#"<StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="{}" FontSize="14"/><TextBlock x:Name="HandlerState" FontSize="12" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}"/></StackPanel>"#,
+            esc(tr(S::DefaultHandler))
+        ),
+        &format!(
+            r#"<Button x:Name="SetDefault" Content="{}" Grid.Column="2" VerticalAlignment="Center"/>"#,
+            esc(tr(S::SetDefault))
+        ),
     );
 
     // Startup and updates (ours)
     o += &header(tr(S::SecStartup), false);
-    o += &card(&texts(tr(S::StartAtLogin), Some(tr(S::StartAtLoginSub))), &toggle("StartAtLogin", s.start_at_login));
-    o += &card(&texts(tr(S::CheckUpdates), Some(tr(S::CheckUpdatesSub))), &toggle("CheckUpdates", s.check_for_updates));
+    o += &card(
+        &texts(tr(S::StartAtLogin), Some(tr(S::StartAtLoginSub))),
+        &toggle("StartAtLogin", s.start_at_login),
+    );
+    o += &card(
+        &texts(tr(S::CheckUpdates), Some(tr(S::CheckUpdatesSub))),
+        &toggle("CheckUpdates", s.check_for_updates),
+    );
 
     // Appearance
     o += &header(tr(S::SecAppearance), false);
@@ -187,7 +331,13 @@ pub fn page_xaml(s: &Settings) -> String {
         esc(tr(S::UseSystem)),
         s.theme == Theme::System
     );
-    o += &expander("ThemeExp", &texts(tr(S::AppTheme), None), "", &radios, false);
+    o += &expander(
+        "ThemeExp",
+        &texts(tr(S::AppTheme), None),
+        "",
+        &radios,
+        false,
+    );
 
     // About
     o += &format!(
@@ -219,17 +369,42 @@ fn folder_text(p: &std::path::Path) -> String {
 /// Fills in the parts that change while the page is open.
 pub fn refresh(root: &x::FrameworkElement) {
     let s = crate::app::settings();
-    set_text(root, "ShotsPath", &folder_text(&crate::app::screenshots_dir(&s)));
-    set_text(root, "RecsPath", &folder_text(&crate::app::recordings_dir(&s)));
-    set_text(root, "BorderThicknessText", &format!("{} px", s.outline_thickness_clamped()));
+    set_text(
+        root,
+        "ShotsPath",
+        &folder_text(&crate::app::screenshots_dir(&s)),
+    );
+    set_text(
+        root,
+        "RecsPath",
+        &folder_text(&crate::app::recordings_dir(&s)),
+    );
+    set_text(
+        root,
+        "BorderThicknessText",
+        &format!("{} px", s.outline_thickness_clamped()),
+    );
     if let Some(b) = find::<x::Border>(root, "BorderSwatch") {
         let (r, g, bl) = s.outline_color.rgb().unwrap_or((232, 17, 35));
-        if let Ok(brush) = x::SolidColorBrush::CreateInstanceWithColor(x::Color { a: 255, r, g, b: bl }) {
+        if let Ok(brush) = x::SolidColorBrush::CreateInstanceWithColor(x::Color {
+            a: 255,
+            r,
+            g,
+            b: bl,
+        }) {
             let _ = b.SetBackground(&brush);
         }
     }
     let default = crate::registration::is_default_handler();
-    set_text(root, "HandlerState", tr(if default { S::DefaultHandlerYes } else { S::DefaultHandlerNo }));
+    set_text(
+        root,
+        "HandlerState",
+        tr(if default {
+            S::DefaultHandlerYes
+        } else {
+            S::DefaultHandlerNo
+        }),
+    );
     set_visible(root, "SetDefault", !default);
     set_enabled(root, "RecBitrate", s.recording.quality == Quality::Custom);
     set_on(root, "AutoCopyRec", s.auto_copy_changes);
@@ -237,7 +412,9 @@ pub fn refresh(root: &x::FrameworkElement) {
 }
 
 /// Builds the page and wires every control to the settings store.
-pub fn build(on_back: impl Fn() + Send + Sync + 'static) -> windows_core::Result<x::FrameworkElement> {
+pub fn build(
+    on_back: impl Fn() + Send + Sync + 'static,
+) -> windows_core::Result<x::FrameworkElement> {
     use crate::app::update_settings as up;
     let root = load(&page_xaml(&crate::app::settings()))?;
     refresh(&root);
@@ -245,15 +422,21 @@ pub fn build(on_back: impl Fn() + Send + Sync + 'static) -> windows_core::Result
 
     on_toggled(&root, "AutoCopy", |v| up(|s| s.auto_copy_changes = v));
     on_toggled(&root, "AutoCopyRec", |v| up(|s| s.auto_copy_changes = v));
-    on_toggled(&root, "AutoSaveShots", |v| up(|s| s.auto_save_screenshots = v));
+    on_toggled(&root, "AutoSaveShots", |v| {
+        up(|s| s.auto_save_screenshots = v)
+    });
     on_toggled(&root, "AskSaveShots", |v| up(|s| s.ask_to_save_edited = v));
     on_toggled(&root, "AskSaveRecs", |v| up(|s| s.ask_to_save_edited = v));
     on_toggled(&root, "MultiWindows", |v| up(|s| s.multiple_windows = v));
     on_toggled(&root, "AddBorder", |v| up(|s| s.snip_outline = v));
     on_toggled(&root, "Hdr", |v| up(|s| s.hdr_color_corrector = v));
-    on_toggled(&root, "AutoSaveRecs", |v| up(|s| s.auto_save_recordings = v));
+    on_toggled(&root, "AutoSaveRecs", |v| {
+        up(|s| s.auto_save_recordings = v)
+    });
     on_toggled(&root, "MicDefault", |v| up(|s| s.mic_on_by_default = v));
-    on_toggled(&root, "SysAudioDefault", |v| up(|s| s.system_audio_on_by_default = v));
+    on_toggled(&root, "SysAudioDefault", |v| {
+        up(|s| s.system_audio_on_by_default = v)
+    });
     on_toggled(&root, "StartAtLogin", |v| up(|s| s.start_at_login = v));
     on_toggled(&root, "CheckUpdates", |v| up(|s| s.check_for_updates = v));
     on_toggled(&root, "RecCursor", |v| up(|s| s.recording.show_cursor = v));
@@ -262,14 +445,22 @@ pub fn build(on_back: impl Fn() + Send + Sync + 'static) -> windows_core::Result
         super::home::refresh_settings();
     });
 
-    on_selection(&root, "RecResolution", |i| up(|s| s.recording.resolution = RESOLUTIONS[i.clamp(0, 3) as usize]));
-    on_selection(&root, "RecFps", |i| up(|s| s.recording.fps = FPS[i.clamp(0, 3) as usize]));
-    on_selection(&root, "RecCodec", |i| up(|s| s.recording.codec = CODECS[i.clamp(0, 2) as usize]));
+    on_selection(&root, "RecResolution", |i| {
+        up(|s| s.recording.resolution = RESOLUTIONS[i.clamp(0, 3) as usize])
+    });
+    on_selection(&root, "RecFps", |i| {
+        up(|s| s.recording.fps = FPS[i.clamp(0, 3) as usize])
+    });
+    on_selection(&root, "RecCodec", |i| {
+        up(|s| s.recording.codec = CODECS[i.clamp(0, 2) as usize])
+    });
     on_selection(&root, "RecQuality", |i| {
         up(|s| s.recording.quality = QUALITIES[i.clamp(0, 3) as usize]);
         super::home::refresh_settings();
     });
-    on_selection(&root, "RecAudio", |i| up(|s| s.recording.audio_bitrate_kbps = AUDIO[i.clamp(0, 3) as usize]));
+    on_selection(&root, "RecAudio", |i| {
+        up(|s| s.recording.audio_bitrate_kbps = AUDIO[i.clamp(0, 3) as usize])
+    });
     if let Some(nb) = find::<x::NumberBox>(&root, "RecBitrate") {
         if let Ok(r) = nb.ValueChanged(|_, a| {
             if let Some(a) = a.as_ref() {
@@ -287,8 +478,16 @@ pub fn build(on_back: impl Fn() + Send + Sync + 'static) -> windows_core::Result
     on_checked(&root, "ThemeDark", || up(|s| s.theme = Theme::Dark));
     on_checked(&root, "ThemeSystem", || up(|s| s.theme = Theme::System));
 
-    on_click(&root, "ShotsOpen", || crate::registration::shell_open(&crate::app::screenshots_dir(&crate::app::settings()).to_string_lossy()));
-    on_click(&root, "RecsOpen", || crate::registration::shell_open(&crate::app::recordings_dir(&crate::app::settings()).to_string_lossy()));
+    on_click(&root, "ShotsOpen", || {
+        crate::registration::shell_open(
+            &crate::app::screenshots_dir(&crate::app::settings()).to_string_lossy(),
+        )
+    });
+    on_click(&root, "RecsOpen", || {
+        crate::registration::shell_open(
+            &crate::app::recordings_dir(&crate::app::settings()).to_string_lossy(),
+        )
+    });
     on_click(&root, "ShotsChange", || {
         if let Some(p) = crate::dialogs::pick_folder(super::home::main_hwnd()) {
             up(|s| s.screenshot_folder = Some(p));
@@ -302,16 +501,29 @@ pub fn build(on_back: impl Fn() + Send + Sync + 'static) -> windows_core::Result
         }
     });
     on_click(&root, "BorderColor", || {
-        let cur = crate::app::settings().outline_color.rgb().unwrap_or((232, 17, 35));
+        let cur = crate::app::settings()
+            .outline_color
+            .rgb()
+            .unwrap_or((232, 17, 35));
         if let Some((r, g, b)) = crate::dialogs::pick_color(super::home::main_hwnd(), cur) {
             up(|s| s.outline_color = snip_core::settings::Color(format!("#{r:02X}{g:02X}{b:02X}")));
             super::home::refresh_settings();
         }
     });
-    on_click(&root, "PrintScreenLink", || crate::registration::shell_open("ms-settings:easeofaccess-keyboard"));
-    on_click(&root, "SetDefault", || crate::registration::open_default_apps_page());
-    on_click(&root, "SourceLink", || crate::registration::shell_open(REPO));
-    on_click(&root, "LicenseLink", || crate::registration::shell_open(&format!("{REPO}/blob/main/LICENSE")));
-    on_click(&root, "Feedback", || crate::registration::shell_open(&format!("{REPO}/issues/new")));
+    on_click(&root, "PrintScreenLink", || {
+        crate::registration::shell_open("ms-settings:easeofaccess-keyboard")
+    });
+    on_click(&root, "SetDefault", || {
+        crate::registration::open_default_apps_page()
+    });
+    on_click(&root, "SourceLink", || {
+        crate::registration::shell_open(REPO)
+    });
+    on_click(&root, "LicenseLink", || {
+        crate::registration::shell_open(&format!("{REPO}/blob/main/LICENSE"))
+    });
+    on_click(&root, "Feedback", || {
+        crate::registration::shell_open(&format!("{REPO}/issues/new"))
+    });
     Ok(root)
 }

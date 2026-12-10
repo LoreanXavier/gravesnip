@@ -30,7 +30,9 @@ pub fn now_ms() -> u64 {
 }
 
 fn path() -> std::path::PathBuf {
-    crate::app::local_app_data().join("snip-rs").join("metrics.jsonl")
+    crate::app::local_app_data()
+        .join("snip-rs")
+        .join("metrics.jsonl")
 }
 
 pub fn event(name: &str, fields: &[(&str, f64)]) {
@@ -53,10 +55,17 @@ fn write(v: serde_json::Value) {
         let _ = std::fs::create_dir_all(d);
     }
     // Keep the file small: start over past 1 MB.
-    if std::fs::metadata(&p).map(|m| m.len() > 1 << 20).unwrap_or(false) {
+    if std::fs::metadata(&p)
+        .map(|m| m.len() > 1 << 20)
+        .unwrap_or(false)
+    {
         let _ = std::fs::remove_file(&p);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)
+    {
         let _ = writeln!(f, "{v}");
     }
 }

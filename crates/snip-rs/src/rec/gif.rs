@@ -8,7 +8,9 @@ use windows::core::{GUID, HSTRING};
 use windows::Win32::Foundation::GENERIC_WRITE;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::StructuredStorage::{InitPropVariantFromBuffer, PropVariantClear, PROPVARIANT};
+use windows::Win32::System::Com::StructuredStorage::{
+    InitPropVariantFromBuffer, PropVariantClear, PROPVARIANT,
+};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Variant::VT_UI2;
 
@@ -50,21 +52,33 @@ pub fn export_gif(mp4: &Path, out: &Path, fps: u32, max_width: u32) -> Result<()
         let cur = reader.GetCurrentMediaType(vs)?;
         let size = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
         let (w, h) = ((size >> 32) as u32, size as u32);
-        let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((w * 4) as i32);
+        let stride = cur
+            .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+            .map(|s| s as i32)
+            .unwrap_or((w * 4) as i32);
         let ow = w.min(max_width.max(16));
         let oh = ((h as u64 * ow as u64 + w as u64 / 2) / w.max(1) as u64).max(1) as u32;
 
-        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let wic: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let _ = std::fs::remove_file(out);
         let stream = wic.CreateStream()?;
         stream.InitializeFromFilename(&HSTRING::from(out.as_os_str()), GENERIC_WRITE.0)?;
         let enc = wic.CreateEncoder(&GUID_ContainerFormatGif, std::ptr::null())?;
         enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
         if let Ok(q) = enc.GetMetadataQueryWriter() {
-            let _ = set_meta(&q, &HSTRING::from("/appext/Application"), InitPropVariantFromBuffer(b"NETSCAPE2.0".as_ptr() as _, 11)?);
+            let _ = set_meta(
+                &q,
+                &HSTRING::from("/appext/Application"),
+                InitPropVariantFromBuffer(b"NETSCAPE2.0".as_ptr() as _, 11)?,
+            );
             // Sub-block: size 3, id 1, loop count 0 (forever).
             let data = [3u8, 1, 0, 0, 0];
-            let _ = set_meta(&q, &HSTRING::from("/appext/Data"), InitPropVariantFromBuffer(data.as_ptr() as _, data.len() as u32)?);
+            let _ = set_meta(
+                &q,
+                &HSTRING::from("/appext/Data"),
+                InitPropVariantFromBuffer(data.as_ptr() as _, data.len() as u32)?,
+            );
         }
 
         let interval = 10_000_000i64 / fps as i64;
@@ -76,7 +90,14 @@ pub fn export_gif(mp4: &Path, out: &Path, fps: u32, max_width: u32) -> Result<()
             let mut flags = 0u32;
             let mut ts = 0i64;
             let mut sample = None;
-            reader.ReadSample(vs, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample))?;
+            reader.ReadSample(
+                vs,
+                0,
+                None,
+                Some(&mut flags),
+                Some(&mut ts),
+                Some(&mut sample),
+            )?;
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 break;
             }
@@ -97,7 +118,11 @@ pub fn export_gif(mp4: &Path, out: &Path, fps: u32, max_width: u32) -> Result<()
             for y in 0..h as usize {
                 let sy = if stride < 0 { h as usize - 1 - y } else { y };
                 if (sy + 1) * pitch <= len as usize {
-                    std::ptr::copy_nonoverlapping(p.add(sy * pitch), px.as_mut_ptr().add(y * row), row);
+                    std::ptr::copy_nonoverlapping(
+                        p.add(sy * pitch),
+                        px.as_mut_ptr().add(y * row),
+                        row,
+                    );
                 }
             }
             buf.Unlock()?;
@@ -113,7 +138,14 @@ pub fn export_gif(mp4: &Path, out: &Path, fps: u32, max_width: u32) -> Result<()
             let pal = wic.CreatePalette()?;
             pal.InitializeFromBitmap(&src, 256, false)?;
             let conv = wic.CreateFormatConverter()?;
-            conv.Initialize(&src, &GUID_WICPixelFormat8bppIndexed, WICBitmapDitherTypeErrorDiffusion, &pal, 0.0, WICBitmapPaletteTypeCustom)?;
+            conv.Initialize(
+                &src,
+                &GUID_WICPixelFormat8bppIndexed,
+                WICBitmapDitherTypeErrorDiffusion,
+                &pal,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )?;
 
             let mut frame = None;
             let mut opts = None;

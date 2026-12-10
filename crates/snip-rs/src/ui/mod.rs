@@ -7,12 +7,14 @@
 //! come from the Microsoft.UI.Xaml.2.8 framework package, which we add to
 //! our process with the OS dynamic dependency API. We never touch the
 //! package itself.
+// The hand-declared COM interfaces below keep their C++ method names.
+#![allow(non_snake_case)]
 
-pub mod firstrun;
 pub mod canvas;
 pub mod editor;
 mod editor_cmds;
 mod editor_xaml;
+pub mod firstrun;
 pub mod home;
 pub mod markup;
 pub mod settings;
@@ -23,13 +25,16 @@ use std::sync::atomic::{AtomicIsize, AtomicU8, Ordering};
 use std::sync::mpsc;
 use windows::core::{w, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Dwm::{
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_core::{implement, interface, IUnknown, IUnknown_Vtbl, HRESULT, HSTRING, GUID};
+use windows_core::{implement, interface, IUnknown, GUID, HRESULT, HSTRING};
 
 const WM_UI_RUN: u32 = WM_APP + 1;
 
@@ -59,6 +64,7 @@ pub fn run(f: impl FnOnce() + Send + 'static) {
 }
 
 /// Whether XAML failed to start (missing framework package, old Windows).
+#[allow(dead_code)] // for callers that need a non-XAML fallback
 pub fn failed() -> bool {
     STATE.load(Ordering::SeqCst) == 3
 }
@@ -71,7 +77,10 @@ pub fn prewarm() {
 }
 
 fn start() {
-    if STATE.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    if STATE
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return;
     }
     let (tx, rx) = mpsc::channel::<Job>();
@@ -127,7 +136,21 @@ fn thread_main(rx: mpsc::Receiver<Job>, ready: mpsc::Sender<()>) {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let h = CreateWindowExW(Default::default(), w!("snip-rs.ui.msg"), w!(""), Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hinst.into()), None).unwrap_or_default();
+        let h = CreateWindowExW(
+            Default::default(),
+            w!("snip-rs.ui.msg"),
+            w!(""),
+            Default::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(hinst.into()),
+            None,
+        )
+        .unwrap_or_default();
         MSG_HWND.store(h.0 as isize, Ordering::SeqCst);
     }
     let _ = ready.send(());
@@ -154,9 +177,8 @@ fn thread_main(rx: mpsc::Receiver<Job>, ready: mpsc::Sender<()>) {
                 }
                 continue;
             }
-            let handled = WINDOWS.with(|w| {
-                w.borrow().iter().any(|h| pre_translate(&h.native2, &msg))
-            });
+            let handled =
+                WINDOWS.with(|w| w.borrow().iter().any(|h| pre_translate(&h.native2, &msg)));
             if !handled {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -219,26 +241,37 @@ fn add_winui_dependency() -> windows_core::Result<()> {
             windows::Win32::Security::PSID::default(),
             w!("Microsoft.UI.Xaml.2.8_8wekyb3d8bbwe"),
             PACKAGE_VERSION::default(),
-            PackageDependencyProcessorArchitectures_Neutral | PackageDependencyProcessorArchitectures_X64,
+            PackageDependencyProcessorArchitectures_Neutral
+                | PackageDependencyProcessorArchitectures_X64,
             PackageDependencyLifetimeKind_Process,
             PCWSTR::null(),
             CreatePackageDependencyOptions_None,
         )?;
         let mut ctx = PACKAGEDEPENDENCY_CONTEXT::default();
-        AddPackageDependency(PCWSTR(id.0), 0, AddPackageDependencyOptions_None, &mut ctx, None)?;
+        AddPackageDependency(
+            PCWSTR(id.0),
+            0,
+            AddPackageDependencyOptions_None,
+            &mut ctx,
+            None,
+        )?;
     }
     Ok(())
 }
 
 fn init_xaml() -> windows_core::Result<Core> {
     if std::env::var_os("SNIP_RS_NO_XAML").is_some() {
-        return Err(windows_core::Error::from_hresult(HRESULT(0x80070490u32 as i32)));
+        return Err(windows_core::Error::from_hresult(HRESULT(
+            0x80070490u32 as i32,
+        )));
     }
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     add_winui_dependency()?;
     // Order matters: Application subclass, then the manager, then
     // transparency, then the WinUI resources.
-    let app = x::Application::compose(XApp { provider: x::XamlControlsXamlMetaDataProvider::new()? })?;
+    let app = x::Application::compose(XApp {
+        provider: x::XamlControlsXamlMetaDataProvider::new()?,
+    })?;
     let manager = x::WindowsXamlManager::InitializeForCurrentThread()?;
     if let Ok(t) = x::Window::Current().and_then(|w| w.cast::<IXamlSourceTransparency>()) {
         unsafe {
@@ -246,18 +279,23 @@ fn init_xaml() -> windows_core::Result<Core> {
         }
     }
     let xcr = x::XamlControlsResources::new()?;
-    app.Resources()?.MergedDictionaries()?.Append(&xcr.cast::<x::ResourceDictionary>()?)?;
-    Ok(Core { _app: app, _manager: manager })
+    app.Resources()?
+        .MergedDictionaries()?
+        .Append(&xcr.cast::<x::ResourceDictionary>()?)?;
+    Ok(Core {
+        _app: app,
+        _manager: manager,
+    })
 }
 
 pub fn set_theme(e: &x::FrameworkElement, dark: bool) {
     if let Ok(f) = e.cast::<x::IFrameworkElement2>() {
-        let _ = f.SetRequestedTheme(if dark { x::ElementTheme::Dark } else { x::ElementTheme::Light });
+        let _ = f.SetRequestedTheme(if dark {
+            x::ElementTheme::Dark
+        } else {
+            x::ElementTheme::Light
+        });
     }
-}
-
-pub fn ready() -> bool {
-    STATE.load(Ordering::SeqCst) == 2
 }
 
 // ---------- windows ----------
@@ -272,7 +310,12 @@ pub fn is_dark() -> bool {
 
 /// Creates a window with Mica and a XAML island showing `root`. Must be
 /// called on the XAML thread.
-pub fn create_window(title: &str, root: &x::UIElement, size: (i32, i32), min: (i32, i32)) -> windows_core::Result<HWND> {
+pub fn create_window(
+    title: &str,
+    root: &x::UIElement,
+    size: (i32, i32),
+    min: (i32, i32),
+) -> windows_core::Result<HWND> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
         let dpi = GetDpiForWindow(GetDesktopWindow()).max(96) as i32;
@@ -302,7 +345,16 @@ pub fn create_window(title: &str, root: &x::UIElement, size: (i32, i32), min: (i
         let _ = GetClientRect(hwnd, &mut rc);
         let _ = SetWindowPos(island, None, 0, 0, rc.right, rc.bottom, SWP_SHOWWINDOW);
         source.SetContent(root)?;
-        WINDOWS.with(|w| w.borrow_mut().push(Host { hwnd, island, source, native2, min, on_close: None }));
+        WINDOWS.with(|w| {
+            w.borrow_mut().push(Host {
+                hwnd,
+                island,
+                source,
+                native2,
+                min,
+                on_close: None,
+            })
+        });
         Ok(hwnd)
     }
 }
@@ -311,10 +363,25 @@ pub fn create_window(title: &str, root: &x::UIElement, size: (i32, i32), min: (i
 pub fn apply_frame(hwnd: HWND) {
     unsafe {
         let backdrop: i32 = 2; // DWMSBT_MAINWINDOW
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &backdrop as *const _ as _,
+            4,
+        );
         let dark: i32 = is_dark() as i32;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, 4);
-        let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const _ as _,
+            4,
+        );
+        let m = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
     }
 }
@@ -336,10 +403,6 @@ pub fn show(hwnd: HWND) {
     }
 }
 
-pub fn windows() -> Vec<HWND> {
-    WINDOWS.with(|w| w.borrow().iter().map(|h| h.hwnd).collect())
-}
-
 unsafe extern "system" fn msg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
@@ -348,7 +411,8 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     unsafe {
         match msg {
             WM_SIZE => {
-                let island = WINDOWS.with(|w| w.borrow().iter().find(|h| h.hwnd == hwnd).map(|h| h.island));
+                let island =
+                    WINDOWS.with(|w| w.borrow().iter().find(|h| h.hwnd == hwnd).map(|h| h.island));
                 if let Some(island) = island {
                     let (cw, ch) = ((lp.0 & 0xFFFF) as i32, ((lp.0 >> 16) & 0xFFFF) as i32);
                     let _ = SetWindowPos(island, None, 0, 0, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -356,7 +420,8 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 LRESULT(0)
             }
             WM_GETMINMAXINFO => {
-                let min = WINDOWS.with(|w| w.borrow().iter().find(|h| h.hwnd == hwnd).map(|h| h.min));
+                let min =
+                    WINDOWS.with(|w| w.borrow().iter().find(|h| h.hwnd == hwnd).map(|h| h.min));
                 if let Some((mw, mh)) = min {
                     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
                     let info = &mut *(lp.0 as *mut MINMAXINFO);
@@ -367,7 +432,8 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             WM_SETFOCUS => {
                 // Give keyboard focus to the island.
-                let island = WINDOWS.with(|w| w.borrow().iter().find(|h| h.hwnd == hwnd).map(|h| h.island));
+                let island =
+                    WINDOWS.with(|w| w.borrow().iter().find(|h| h.hwnd == hwnd).map(|h| h.island));
                 if let Some(i) = island {
                     let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(i));
                 }
@@ -376,7 +442,12 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_CLOSE => {
                 // Take the handler out while it runs: it may open dialogs
                 // that pump messages and re-enter this window procedure.
-                let cb = WINDOWS.with(|w| w.borrow_mut().iter_mut().find(|h| h.hwnd == hwnd).and_then(|h| h.on_close.take()));
+                let cb = WINDOWS.with(|w| {
+                    w.borrow_mut()
+                        .iter_mut()
+                        .find(|h| h.hwnd == hwnd)
+                        .and_then(|h| h.on_close.take())
+                });
                 let close = match cb {
                     Some(mut f) => {
                         let r = f();
@@ -422,7 +493,11 @@ pub fn theme_changed() {
         WINDOWS.with(|w| {
             for h in w.borrow().iter() {
                 apply_frame(h.hwnd);
-                if let Ok(c) = h.source.Content().and_then(|c| c.cast::<x::FrameworkElement>()) {
+                if let Ok(c) = h
+                    .source
+                    .Content()
+                    .and_then(|c| c.cast::<x::FrameworkElement>())
+                {
                     set_theme(&c, dark);
                 }
             }

@@ -29,7 +29,10 @@ use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY
 
 fn main() {
     let t0 = metrics::qpc();
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--after-watchdog").collect();
+    let args: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| a != "--after-watchdog")
+        .collect();
     let first = args.first().map(String::as_str).unwrap_or("");
     match first {
         "--test-record" => std::process::exit(recorder::test_record(&args[1..])),
@@ -60,7 +63,11 @@ fn main() {
             }
             // Stop a running resident first so nothing holds the exe.
             if instance::try_acquire().is_none() {
-                let _ = instance::forward(&instance::Forwarded { args: vec!["--quit".into()], cwd: String::new(), t0 });
+                let _ = instance::forward(&instance::Forwarded {
+                    args: vec!["--quit".into()],
+                    cwd: String::new(),
+                    t0,
+                });
             }
             registration::unregister();
             return;
@@ -69,7 +76,9 @@ fn main() {
     }
     let msg = instance::Forwarded {
         args,
-        cwd: std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
+        cwd: std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
         t0,
     };
     match instance::try_acquire() {

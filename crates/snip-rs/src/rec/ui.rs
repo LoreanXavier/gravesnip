@@ -16,8 +16,10 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: windows::core::PCWSTR = w!("snip-rs.recording");
@@ -114,7 +116,10 @@ fn unique(dir: &Path, name: &str) -> PathBuf {
         return p;
     }
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
-    (1..).map(|i| dir.join(format!("{stem} ({i}).{ext}"))).find(|p| !p.exists()).unwrap()
+    (1..)
+        .map(|i| dir.join(format!("{stem} ({i}).{ext}")))
+        .find(|p| !p.exists())
+        .unwrap()
 }
 
 fn make_window(x: i32, y: i32, w: i32, h: i32) -> HWND {
@@ -195,12 +200,24 @@ pub fn begin(region: Rect, monitor: Monitor, api: Option<(Option<String>, String
 // Drawing
 
 fn color(c: u32, a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: ((c >> 16) & 0xFF) as f32 / 255.0, g: ((c >> 8) & 0xFF) as f32 / 255.0, b: (c & 0xFF) as f32 / 255.0, a }
+    D2D1_COLOR_F {
+        r: ((c >> 16) & 0xFF) as f32 / 255.0,
+        g: ((c >> 8) & 0xFF) as f32 / 255.0,
+        b: (c & 0xFF) as f32 / 255.0,
+        a,
+    }
 }
 
 /// Renders into a premultiplied DIB with `draw` and pushes it to the
 /// layered window.
-fn present(hwnd: HWND, name: &str, d2d: &ID2D1Factory, w: i32, h: i32, draw: impl FnOnce(&ID2D1RenderTarget)) {
+fn present(
+    hwnd: HWND,
+    name: &str,
+    d2d: &ID2D1Factory,
+    w: i32,
+    h: i32,
+    draw: impl FnOnce(&ID2D1RenderTarget),
+) {
     unsafe {
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
@@ -225,13 +242,21 @@ fn present(hwnd: HWND, name: &str, d2d: &ID2D1Factory, w: i32, h: i32, draw: imp
         let old = SelectObject(mem, bmp.into());
         let props = D2D1_RENDER_TARGET_PROPERTIES {
             r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
             dpiX: 96.0,
             dpiY: 96.0,
             ..Default::default()
         };
         if let Ok(rt) = d2d.CreateDCRenderTarget(&props) {
-            let rc = RECT { left: 0, top: 0, right: w, bottom: h };
+            let rc = RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            };
             if rt.BindDC(mem, &rc).is_ok() {
                 rt.BeginDraw();
                 rt.Clear(Some(&color(0, 0.0)));
@@ -242,11 +267,29 @@ fn present(hwnd: HWND, name: &str, d2d: &ID2D1Factory, w: i32, h: i32, draw: imp
         snapshot(name, bits as *const u8, w, h);
         let mut wr = RECT::default();
         let _ = GetWindowRect(hwnd, &mut wr);
-        let pos = POINT { x: wr.left, y: wr.top };
+        let pos = POINT {
+            x: wr.left,
+            y: wr.top,
+        };
         let size = SIZE { cx: w, cy: h };
         let src = POINT { x: 0, y: 0 };
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-        let _ = UpdateLayeredWindow(hwnd, Some(screen), Some(&pos), Some(&size), Some(mem), Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA);
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let _ = UpdateLayeredWindow(
+            hwnd,
+            Some(screen),
+            Some(&pos),
+            Some(&size),
+            Some(mem),
+            Some(&src),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        );
         SelectObject(mem, old);
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);
@@ -270,42 +313,110 @@ pub(super) fn test_snapshots(dir: Option<PathBuf>) {
 }
 
 fn snapshot(name: &str, bits: *const u8, w: i32, h: i32) {
-    let Some(dir) = SNAPSHOTS.with(|s| s.borrow().clone()) else { return };
+    let Some(dir) = SNAPSHOTS.with(|s| s.borrow().clone()) else {
+        return;
+    };
     let src = unsafe { std::slice::from_raw_parts(bits, (w * h * 4) as usize) };
     let mut px = vec![0u8; src.len()];
-    for (o, i) in px.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+    for (o, i) in px
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<4>().0)
+    {
         let a = i[3] as u32;
         let over = |v: u8| (v as u32 + (255 - a) * 0x80 / 255).min(255) as u8;
         *o = [over(i[0]), over(i[1]), over(i[2]), 255];
     }
-    let f = crate::capture::Frame { width: w as u32, height: h as u32, stride: w as u32 * 4, bgra: px };
+    let f = crate::capture::Frame {
+        width: w as u32,
+        height: h as u32,
+        stride: w as u32 * 4,
+        bgra: px,
+    };
     let _ = crate::imaging::save(&f, &dir.join(format!("{name}.png")));
 }
 
-fn text(rt: &ID2D1RenderTarget, dw: &IDWriteFactory, s: &str, font: Font, r: D2D_RECT_F, c: D2D1_COLOR_F) {
-    let Font { family, size, weight } = font;
+fn text(
+    rt: &ID2D1RenderTarget,
+    dw: &IDWriteFactory,
+    s: &str,
+    font: Font,
+    r: D2D_RECT_F,
+    c: D2D1_COLOR_F,
+) {
+    let Font {
+        family,
+        size,
+        weight,
+    } = font;
     unsafe {
-        let Ok(fmt) = dw.CreateTextFormat(&HSTRING::from(family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")) else {
+        let Ok(fmt) = dw.CreateTextFormat(
+            &HSTRING::from(family),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!(""),
+        ) else {
             return;
         };
         let _ = fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        let Ok(b) = rt.CreateSolidColorBrush(&c, None) else { return };
+        let Ok(b) = rt.CreateSolidColorBrush(&c, None) else {
+            return;
+        };
         let t: Vec<u16> = s.encode_utf16().collect();
-        rt.DrawText(&t, &fmt, &r, &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        rt.DrawText(
+            &t,
+            &fmt,
+            &r,
+            &b,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
     }
 }
 
 /// The countdown square: white digit on a dark rounded square.
 fn paint_countdown(rt: &ID2D1RenderTarget, dw: &IDWriteFactory, n: u32, size: f32, dpi: u32) {
     unsafe {
-        let r = D2D_RECT_F { left: 0.0, top: 0.0, right: size, bottom: size };
+        let r = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: size,
+            bottom: size,
+        };
         let rad = to_px(24.0, dpi) as f32;
         if let Ok(b) = rt.CreateSolidColorBrush(&color(0x202020, 0.85), None) {
-            rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }, &b);
+            rt.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: r,
+                    radiusX: rad,
+                    radiusY: rad,
+                },
+                &b,
+            );
         }
     }
-    text(rt, dw, &n.to_string(), Font { family: "Segoe UI Variable Display", size: size * 0.6, weight: DWRITE_FONT_WEIGHT_SEMI_BOLD }, D2D_RECT_F { left: 0.0, top: -size * 0.04, right: size, bottom: size }, color(0xFFFFFF, 1.0));
+    text(
+        rt,
+        dw,
+        &n.to_string(),
+        Font {
+            family: "Segoe UI Variable Display",
+            size: size * 0.6,
+            weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        },
+        D2D_RECT_F {
+            left: 0.0,
+            top: -size * 0.04,
+            right: size,
+            bottom: size,
+        },
+        color(0xFFFFFF, 1.0),
+    );
 }
 
 struct BarView<'a> {
@@ -349,7 +460,16 @@ fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
     let p = |x: f64| to_px(x, dpi) as f32;
     unsafe {
         let rad = p(Bar::RADIUS);
-        let r = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: 0.5, top: 0.5, right: w as f32 - 0.5, bottom: h as f32 - 0.5 }, radiusX: rad, radiusY: rad };
+        let r = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: 0.5,
+                top: 0.5,
+                right: w as f32 - 0.5,
+                bottom: h as f32 - 0.5,
+            },
+            radiusX: rad,
+            radiusY: rad,
+        };
         if let Ok(b) = rt.CreateSolidColorBrush(&color(bg, 0.98), None) {
             rt.FillRoundedRectangle(&r, &b);
         }
@@ -357,27 +477,74 @@ fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
             rt.DrawRoundedRectangle(&r, &b, 1.0, None);
         }
         // Recording dot and elapsed time.
-        let dot = if v.paused || v.starting { 0x9A9A9A } else { 0xE81123 };
+        let dot = if v.paused || v.starting {
+            0x9A9A9A
+        } else {
+            0xE81123
+        };
         if let Ok(b) = rt.CreateSolidColorBrush(&color(dot, 1.0), None) {
             let c = windows_numerics::Vector2::new(p(Bar::PAD + 10.0), h as f32 / 2.0);
-            rt.FillEllipse(&D2D1_ELLIPSE { point: c, radiusX: p(4.0), radiusY: p(4.0) }, &b);
+            rt.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: c,
+                    radiusX: p(4.0),
+                    radiusY: p(4.0),
+                },
+                &b,
+            );
         }
         let secs = v.elapsed;
         let t = format!("{:02}:{:02}", secs / 60, secs % 60);
-        let tr = D2D_RECT_F { left: p(Bar::PAD + 18.0), top: 0.0, right: p(Bar::PAD + Bar::TIME_W), bottom: h as f32 };
-        text(rt, v.dw, &t, Font { family: "Segoe UI Variable Text", size: p(14.0), weight: DWRITE_FONT_WEIGHT_SEMI_BOLD }, tr, color(fg, 1.0));
+        let tr = D2D_RECT_F {
+            left: p(Bar::PAD + 18.0),
+            top: 0.0,
+            right: p(Bar::PAD + Bar::TIME_W),
+            bottom: h as f32,
+        };
+        text(
+            rt,
+            v.dw,
+            &t,
+            Font {
+                family: "Segoe UI Variable Text",
+                size: p(14.0),
+                weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            },
+            tr,
+            color(fg, 1.0),
+        );
         // Separator between transport and audio toggles.
-        if let (Some((_, a)), Ok(b)) = (buttons.get(3), rt.CreateSolidColorBrush(&color(stroke, 1.0), None)) {
+        if let (Some((_, a)), Ok(b)) = (
+            buttons.get(3),
+            rt.CreateSolidColorBrush(&color(stroke, 1.0), None),
+        ) {
             let x = a.left as f32 - p(Bar::SEP) / 2.0 - p(Bar::GAP) / 2.0;
-            rt.DrawLine(windows_numerics::Vector2::new(x, p(12.0)), windows_numerics::Vector2::new(x, h as f32 - p(12.0)), &b, 1.0, None);
+            rt.DrawLine(
+                windows_numerics::Vector2::new(x, p(12.0)),
+                windows_numerics::Vector2::new(x, h as f32 - p(12.0)),
+                &b,
+                1.0,
+                None,
+            );
         }
         for (btn, br) in &buttons {
             let rr = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F { left: br.left as f32, top: br.top as f32, right: br.right as f32, bottom: br.bottom as f32 },
+                rect: D2D_RECT_F {
+                    left: br.left as f32,
+                    top: br.top as f32,
+                    right: br.right as f32,
+                    bottom: br.bottom as f32,
+                },
                 radiusX: p(4.0),
                 radiusY: p(4.0),
             };
-            let fill = if v.pressed == Some(*btn) { Some(press) } else if v.hover == Some(*btn) { Some(hover) } else { None };
+            let fill = if v.pressed == Some(*btn) {
+                Some(press)
+            } else if v.hover == Some(*btn) {
+                Some(hover)
+            } else {
+                None
+            };
             if let Some(f) = fill {
                 if let Ok(b) = rt.CreateSolidColorBrush(&color(f, 1.0), None) {
                     rt.FillRoundedRectangle(&rr, &b);
@@ -390,8 +557,25 @@ fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
                 Btn::Mic => (GLYPH_MIC, !v.mic),
                 Btn::System => (GLYPH_VOLUME, !v.sys),
             };
-            let c = if v.starting { color(fg, 0.4) } else if *btn == Btn::Stop { color(0xE81123, 1.0) } else { color(fg, if off { 0.55 } else { 1.0 }) };
-            text(rt, v.dw, glyph, Font { family: crate::glyphs::font_family(), size: p(Bar::GLYPH), weight: DWRITE_FONT_WEIGHT_NORMAL }, rr.rect, c);
+            let c = if v.starting {
+                color(fg, 0.4)
+            } else if *btn == Btn::Stop {
+                color(0xE81123, 1.0)
+            } else {
+                color(fg, if off { 0.55 } else { 1.0 })
+            };
+            text(
+                rt,
+                v.dw,
+                glyph,
+                Font {
+                    family: crate::glyphs::font_family(),
+                    size: p(Bar::GLYPH),
+                    weight: DWRITE_FONT_WEIGHT_NORMAL,
+                },
+                rr.rect,
+                c,
+            );
             if off {
                 // Slash across a muted source.
                 if let Ok(b) = rt.CreateSolidColorBrush(&color(fg, 0.9), None) {
@@ -415,7 +599,14 @@ fn repaint_countdown() {
             let size = to_px(Bar::COUNTDOWN, s.monitor.dpi);
             let dpi = s.monitor.dpi;
             let dw = s.dwrite.clone();
-            present(s.countdown, &format!("countdown-{n}"), &s.d2d, size, size, |rt| paint_countdown(rt, &dw, n, size as f32, dpi));
+            present(
+                s.countdown,
+                &format!("countdown-{n}"),
+                &s.d2d,
+                size,
+                size,
+                |rt| paint_countdown(rt, &dw, n, size as f32, dpi),
+            );
         }
     });
 }
@@ -437,8 +628,16 @@ fn repaint_bar() {
             pressed: s.pressed,
             dw: &s.dwrite,
         };
-        let state = if view.starting { "inactive" } else if view.paused { "paused" } else { "recording" };
-        present(s.bar, &format!("bar-{dpi}-{state}"), &s.d2d, w, h, |rt| paint_bar(rt, &view, dpi));
+        let state = if view.starting {
+            "inactive"
+        } else if view.paused {
+            "paused"
+        } else {
+            "recording"
+        };
+        present(s.bar, &format!("bar-{dpi}-{state}"), &s.d2d, w, h, |rt| {
+            paint_bar(rt, &view, dpi)
+        });
     });
 }
 
@@ -474,15 +673,28 @@ fn start_recording() {
         let (w, h, _) = bar_layout(s.monitor.dpi);
         let m = to_px(Bar::MARGIN, s.monitor.dpi);
         let mon = &s.monitor.rect;
-        let x = ((s.region.left + s.region.right) / 2 - w / 2).clamp(mon.left, (mon.right - w).max(mon.left));
-        let y = if s.region.top - h - m >= mon.top { s.region.top - h - m } else { s.region.top + m };
+        let x = ((s.region.left + s.region.right) / 2 - w / 2)
+            .clamp(mon.left, (mon.right - w).max(mon.left));
+        let y = if s.region.top - h - m >= mon.top {
+            s.region.top - h - m
+        } else {
+            s.region.top + m
+        };
         s.bar = make_window(x, y, w, h);
         unsafe {
             let _ = ShowWindow(s.bar, SW_SHOWNOACTIVATE);
             let _ = SetTimer(Some(s.bar), TIMER_TICK, 250, None);
         }
         let settings = crate::app::settings();
-        (s.region, s.monitor.clone(), settings.recording, s.mic_on, s.sys_on, s.out.clone(), s.bar.0 as isize)
+        (
+            s.region,
+            s.monitor.clone(),
+            settings.recording,
+            s.mic_on,
+            s.sys_on,
+            s.out.clone(),
+            s.bar.0 as isize,
+        )
     }) else {
         return;
     };
@@ -493,11 +705,31 @@ fn start_recording() {
     std::thread::spawn(move || {
         let refresh = super::testpat::refresh_rate(Some(&monitor.name));
         let hw = super::engine::encoders_available();
-        let cfg = rs.resolve(region.width() as u32, region.height() as u32, refresh, |c| hw.contains(&c));
-        let r = Recording::start(region, monitor, cfg, mic.then(String::new), sys, rs.show_cursor, out);
+        let cfg = rs.resolve(
+            region.width() as u32,
+            region.height() as u32,
+            refresh,
+            |c| hw.contains(&c),
+        );
+        let r = Recording::start(
+            region,
+            monitor,
+            cfg,
+            mic.then(String::new),
+            sys,
+            rs.show_cursor,
+            out,
+        );
         let raw = Box::into_raw(Box::new(r));
         unsafe {
-            if PostMessageW(Some(HWND(bar as _)), WM_APP_STARTED, WPARAM(0), LPARAM(raw as isize)).is_err() {
+            if PostMessageW(
+                Some(HWND(bar as _)),
+                WM_APP_STARTED,
+                WPARAM(0),
+                LPARAM(raw as isize),
+            )
+            .is_err()
+            {
                 // The bar is gone; nobody can stop this recording.
                 if let Ok(rec) = *Box::from_raw(raw) {
                     rec.discard();
@@ -557,7 +789,12 @@ fn stop(discard: bool) {
             Some(rec.stop_with_stats())
         };
         unsafe {
-            let _ = PostMessageW(Some(HWND(bar as _)), WM_APP_STOPPED, WPARAM(0), LPARAM(Box::into_raw(Box::new(r)) as isize));
+            let _ = PostMessageW(
+                Some(HWND(bar as _)),
+                WM_APP_STOPPED,
+                WPARAM(0),
+                LPARAM(Box::into_raw(Box::new(r)) as isize),
+            );
         }
     });
 }
@@ -641,7 +878,9 @@ pub(super) fn test_result() -> Option<Option<PathBuf>> {
 
 fn hit(x: i32, y: i32, dpi: u32) -> Option<Btn> {
     let (_, _, v) = bar_layout(dpi);
-    v.into_iter().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map(|(b, _)| b)
+    v.into_iter()
+        .find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+        .map(|(b, _)| b)
 }
 
 fn click(b: Btn) {
@@ -680,7 +919,10 @@ fn click(b: Btn) {
 }
 
 fn xy(lp: LPARAM) -> (i32, i32) {
-    ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
+    (
+        (lp.0 & 0xFFFF) as i16 as i32,
+        ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+    )
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -718,7 +960,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 c
             })
             .unwrap_or(false);
-            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
             let _ = TrackMouseEvent(&mut tme);
             if changed {
                 repaint_bar();

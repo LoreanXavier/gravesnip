@@ -24,7 +24,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::core::{Interface, HSTRING, PWSTR};
 use windows::Foundation::TypedEventHandler;
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Win32::Foundation::*;
@@ -37,7 +39,9 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::*;
-use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
+use windows::Win32::System::WinRT::Direct3D11::{
+    CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
+};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
 pub type Result<T> = windows::core::Result<T>;
@@ -69,11 +73,21 @@ pub(crate) struct Clock {
 
 impl Clock {
     fn new() -> Clock {
-        Clock { st: Mutex::new(ClockState { start: now_hns(), paused_total: 0, pause_start: None }) }
+        Clock {
+            st: Mutex::new(ClockState {
+                start: now_hns(),
+                paused_total: 0,
+                pause_start: None,
+            }),
+        }
     }
     fn restart(&self) {
         let mut s = self.st.lock().unwrap();
-        *s = ClockState { start: now_hns(), paused_total: 0, pause_start: None };
+        *s = ClockState {
+            start: now_hns(),
+            paused_total: 0,
+            pause_start: None,
+        };
     }
     pub(crate) fn media_now(&self) -> i64 {
         let s = self.st.lock().unwrap();
@@ -199,7 +213,13 @@ impl Recording {
             let _ = std::fs::create_dir_all(d);
         }
         let (tx, rx) = mpsc::sync_channel::<Result<StartInfo>>(1);
-        let p = Params { region, monitor, cfg, show_cursor, out: out.clone() };
+        let p = Params {
+            region,
+            monitor,
+            cfg,
+            show_cursor,
+            out: out.clone(),
+        };
         let sh = shared.clone();
         let thread = std::thread::Builder::new()
             .name("rec-video".into())
@@ -221,7 +241,13 @@ impl Recording {
                 });
             }
         };
-        let rec = Recording { shared, thread: Some(thread), out, mic: mic.clone(), info };
+        let rec = Recording {
+            shared,
+            thread: Some(thread),
+            out,
+            mic: mic.clone(),
+            info,
+        };
         if system_audio {
             rec.ensure_source(SourceKind::System);
         }
@@ -289,7 +315,9 @@ impl Recording {
         self.shared.clock.resume();
         self.shared.stop.store(true, Ordering::SeqCst);
         let r = match self.thread.take() {
-            Some(t) => t.join().unwrap_or_else(|_| Err(err("engine thread panicked"))),
+            Some(t) => t
+                .join()
+                .unwrap_or_else(|_| Err(err("engine thread panicked"))),
             None => Err(err("already stopped")),
         };
         let sources = std::mem::take(&mut *self.shared.sources.lock().unwrap());
@@ -411,7 +439,12 @@ pub(crate) fn create_gpu(hmon: Option<isize>) -> Result<Gpu> {
         }
         let dxgi: IDXGIDevice = device.cast()?;
         let desc = dxgi.GetAdapter()?.GetDesc()?;
-        Ok(Gpu { device, ctx, luid: desc.AdapterLuid, name: wide(&desc.Description) })
+        Ok(Gpu {
+            device,
+            ctx,
+            luid: desc.AdapterLuid,
+            name: wide(&desc.Description),
+        })
     }
 }
 
@@ -450,28 +483,53 @@ pub(crate) fn hw_encoders(codec: Codec, luid: Option<LUID>) -> Vec<EncoderInfo> 
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let _ = MFStartup(MF_VERSION, MFSTARTUP_FULL);
-        let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
-        let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype(codec) };
+        let input = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Video,
+            guidSubtype: MFVideoFormat_NV12,
+        };
+        let output = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Video,
+            guidSubtype: subtype(codec),
+        };
         let mut attrs = None;
         if MFCreateAttributes(&mut attrs, 1).is_err() {
             return out;
         }
         let attrs = attrs.unwrap();
         if let Some(l) = luid {
-            let bytes = std::slice::from_raw_parts(&l as *const LUID as *const u8, std::mem::size_of::<LUID>());
+            let bytes = std::slice::from_raw_parts(
+                &l as *const LUID as *const u8,
+                std::mem::size_of::<LUID>(),
+            );
             let _ = attrs.SetBlob(&MFT_ENUM_ADAPTER_LUID, bytes);
         }
         let mut pp: *mut Option<IMFActivate> = std::ptr::null_mut();
         let mut n = 0u32;
         let flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
-        if MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER, flags, Some(&input), Some(&output), &attrs, &mut pp, &mut n).is_ok() && !pp.is_null() {
+        if MFTEnum2(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            flags,
+            Some(&input),
+            Some(&output),
+            &attrs,
+            &mut pp,
+            &mut n,
+        )
+        .is_ok()
+            && !pp.is_null()
+        {
             for i in 0..n as usize {
                 let a = std::ptr::read(pp.add(i));
                 if let Some(a) = a {
                     let at: IMFAttributes = a.cast().unwrap();
                     let name = attr_string(&at, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_default();
-                    let vendor = attr_string(&at, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute).unwrap_or_default();
-                    out.push(EncoderInfo { codec, name, vendor });
+                    let vendor = attr_string(&at, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute)
+                        .unwrap_or_default();
+                    out.push(EncoderInfo {
+                        codec,
+                        name,
+                        vendor,
+                    });
                 }
             }
             CoTaskMemFree(Some(pp as _));
@@ -482,29 +540,44 @@ pub(crate) fn hw_encoders(codec: Codec, luid: Option<LUID>) -> Vec<EncoderInfo> 
 
 /// Every hardware encoder on the machine, for diagnostics.
 pub fn encoder_report() -> Vec<EncoderInfo> {
-    [Codec::H264, Codec::Hevc, Codec::Av1].into_iter().flat_map(|c| hw_encoders(c, None)).collect()
+    [Codec::H264, Codec::Hevc, Codec::Av1]
+        .into_iter()
+        .flat_map(|c| hw_encoders(c, None))
+        .collect()
 }
 
 /// Hardware encoders on the adapter that drives the primary monitor (the
 /// one recordings normally run on).
 pub fn encoders_on_primary_adapter() -> Vec<EncoderInfo> {
-    let hmon = crate::capture::monitors().into_iter().find(|m| m.primary).map(|m| m.handle);
+    let hmon = crate::capture::monitors()
+        .into_iter()
+        .find(|m| m.primary)
+        .map(|m| m.handle);
     let luid = create_gpu(hmon).ok().map(|g| g.luid);
-    [Codec::H264, Codec::Hevc, Codec::Av1].into_iter().flat_map(|c| hw_encoders(c, luid)).collect()
+    [Codec::H264, Codec::Hevc, Codec::Av1]
+        .into_iter()
+        .flat_map(|c| hw_encoders(c, luid))
+        .collect()
 }
 
 /// Codecs with a hardware encoder on the primary monitor's adapter, so the
 /// settings page can grey out the rest.
 pub fn encoders_available() -> Vec<Codec> {
     let e = encoders_on_primary_adapter();
-    [Codec::H264, Codec::Hevc, Codec::Av1].into_iter().filter(|c| e.iter().any(|x| x.codec == *c)).collect()
+    [Codec::H264, Codec::Hevc, Codec::Av1]
+        .into_iter()
+        .filter(|c| e.iter().any(|x| x.codec == *c))
+        .collect()
 }
 
 /// AAC in Media Foundation takes only these byte rates (96/128/160/192 kbps).
 fn aac_bytes_per_sec(bps: u32) -> u32 {
     let opts = [12000u32, 16000, 20000, 24000];
     let want = bps / 8;
-    *opts.iter().min_by_key(|o| (**o as i64 - want as i64).abs()).unwrap()
+    *opts
+        .iter()
+        .min_by_key(|o| (**o as i64 - want as i64).abs())
+        .unwrap()
 }
 
 unsafe fn media_type() -> Result<IMFMediaType> {
@@ -536,7 +609,13 @@ unsafe fn video_type(cfg: &EncoderConfig, sub: windows::core::GUID) -> Result<IM
     Ok(t)
 }
 
-unsafe fn make_writer(out: &Path, cfg: &EncoderConfig, codec: Codec, hw: bool, mgr: &IMFDXGIDeviceManager) -> Result<Writer> {
+unsafe fn make_writer(
+    out: &Path,
+    cfg: &EncoderConfig,
+    codec: Codec,
+    hw: bool,
+    mgr: &IMFDXGIDeviceManager,
+) -> Result<Writer> {
     let _ = std::fs::remove_file(out);
     let mut attrs = None;
     MFCreateAttributes(&mut attrs, 6)?;
@@ -546,13 +625,19 @@ unsafe fn make_writer(out: &Path, cfg: &EncoderConfig, codec: Codec, hw: bool, m
     attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
     attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
     attrs.SetUINT32(&MF_LOW_LATENCY, 0)?;
-    let w = MFCreateSinkWriterFromURL(&HSTRING::from(out.as_os_str()), None::<&IMFByteStream>, &attrs)?;
+    let w = MFCreateSinkWriterFromURL(
+        &HSTRING::from(out.as_os_str()),
+        None::<&IMFByteStream>,
+        &attrs,
+    )?;
 
     let vout = video_type(cfg, subtype(codec))?;
     vout.SetUINT32(&MF_MT_AVG_BITRATE, cfg.bitrate_bps)?;
     match codec {
         Codec::H264 => vout.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?,
-        Codec::Hevc => vout.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8.0 as u32)?,
+        Codec::Hevc => {
+            vout.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8.0 as u32)?
+        }
         Codec::Av1 => {}
     }
     let vs = w.AddStream(&vout)?;
@@ -560,7 +645,10 @@ unsafe fn make_writer(out: &Path, cfg: &EncoderConfig, codec: Codec, hw: bool, m
     let mut enc = None;
     MFCreateAttributes(&mut enc, 4)?;
     let enc = enc.unwrap();
-    enc.SetUINT32(&CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32)?;
+    enc.SetUINT32(
+        &CODECAPI_AVEncCommonRateControlMode,
+        eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32,
+    )?;
     enc.SetUINT32(&CODECAPI_AVEncCommonMeanBitRate, cfg.bitrate_bps)?;
     enc.SetUINT32(&CODECAPI_AVEncMPVGOPSize, cfg.fps * 2)?;
     enc.SetUINT32(&CODECAPI_AVLowLatencyMode, 0)?;
@@ -576,7 +664,10 @@ unsafe fn make_writer(out: &Path, cfg: &EncoderConfig, codec: Codec, hw: bool, m
     aout.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
     aout.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio::RATE)?;
     aout.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-    aout.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, aac_bytes_per_sec(cfg.audio_bitrate_bps))?;
+    aout.SetUINT32(
+        &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+        aac_bytes_per_sec(cfg.audio_bitrate_bps),
+    )?;
     let as_ = w.AddStream(&aout)?;
     let ain = media_type()?;
     ain.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -596,7 +687,10 @@ unsafe fn make_writer(out: &Path, cfg: &EncoderConfig, codec: Codec, hw: bool, m
         loop {
             let mut cat = windows::core::GUID::zeroed();
             let mut t = None;
-            if ex.GetTransformForStream(vs, i, Some(&mut cat), &mut t).is_err() {
+            if ex
+                .GetTransformForStream(vs, i, Some(&mut cat), &mut t)
+                .is_err()
+            {
                 break;
             }
             i += 1;
@@ -605,18 +699,32 @@ unsafe fn make_writer(out: &Path, cfg: &EncoderConfig, codec: Codec, hw: bool, m
             }
             if let Some(a) = t.and_then(|t| t.GetAttributes().ok()) {
                 hardware = a.GetItem(&MFT_ENUM_HARDWARE_URL_Attribute, None).is_ok()
-                    || a.GetItem(&MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, None).is_ok();
-                encoder = attr_string(&a, &MFT_FRIENDLY_NAME_Attribute)
-                    .unwrap_or_else(|| if hardware { "hardware encoder".into() } else { "Microsoft software encoder".into() });
+                    || a.GetItem(&MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, None)
+                        .is_ok();
+                encoder = attr_string(&a, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| {
+                    if hardware {
+                        "hardware encoder".into()
+                    } else {
+                        "Microsoft software encoder".into()
+                    }
+                });
             }
         }
     }
-    Ok(Writer { w, encoder, hardware })
+    Ok(Writer {
+        w,
+        encoder,
+        hardware,
+    })
 }
 
 /// Tries the requested codec in hardware, then H.264 in hardware, then
 /// H.264 in software.
-unsafe fn open_writer(p: &Params, gpu: &Gpu, mgr: &IMFDXGIDeviceManager) -> Result<(Writer, Codec)> {
+unsafe fn open_writer(
+    p: &Params,
+    gpu: &Gpu,
+    mgr: &IMFDXGIDeviceManager,
+) -> Result<(Writer, Codec)> {
     let mut chain = Vec::new();
     if std::env::var("SNIP_TEST_SOFTWARE").is_err() {
         if !hw_encoders(p.cfg.codec, Some(gpu.luid)).is_empty() {
@@ -657,15 +765,27 @@ struct Converter {
 }
 
 impl Converter {
-    unsafe fn new(gpu: &Gpu, src: &ID3D11Texture2D, sw: u32, sh: u32, cfg: &EncoderConfig) -> Result<Converter> {
+    unsafe fn new(
+        gpu: &Gpu,
+        src: &ID3D11Texture2D,
+        sw: u32,
+        sh: u32,
+        cfg: &EncoderConfig,
+    ) -> Result<Converter> {
         let vdev: ID3D11VideoDevice = gpu.device.cast()?;
         let vctx: ID3D11VideoContext = gpu.ctx.cast()?;
         let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-            InputFrameRate: DXGI_RATIONAL { Numerator: cfg.fps, Denominator: 1 },
+            InputFrameRate: DXGI_RATIONAL {
+                Numerator: cfg.fps,
+                Denominator: 1,
+            },
             InputWidth: sw,
             InputHeight: sh,
-            OutputFrameRate: DXGI_RATIONAL { Numerator: cfg.fps, Denominator: 1 },
+            OutputFrameRate: DXGI_RATIONAL {
+                Numerator: cfg.fps,
+                Denominator: 1,
+            },
             OutputWidth: cfg.width,
             OutputHeight: cfg.height,
             Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
@@ -675,7 +795,12 @@ impl Converter {
         let ivd = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             FourCC: 0,
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 } },
+            Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
+                Texture2D: D3D11_TEX2D_VPIV {
+                    MipSlice: 0,
+                    ArraySlice: 0,
+                },
+            },
         };
         let mut input = None;
         vdev.CreateVideoProcessorInputView(src, &venum, &ivd, Some(&mut input))?;
@@ -685,17 +810,43 @@ impl Converter {
             v1.VideoProcessorSetOutputColorSpace1(&vp, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
         } else {
             // Usage 0, RGB full range; output BT.709 matrix, 16-235.
-            vctx.VideoProcessorSetStreamColorSpace(&vp, 0, &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 });
-            vctx.VideoProcessorSetOutputColorSpace(&vp, &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0x4 | 0x10 });
+            vctx.VideoProcessorSetStreamColorSpace(
+                &vp,
+                0,
+                &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 },
+            );
+            vctx.VideoProcessorSetOutputColorSpace(
+                &vp,
+                &D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+                    _bitfield: 0x4 | 0x10,
+                },
+            );
         }
         vctx.VideoProcessorSetStreamFrameFormat(&vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
         vctx.VideoProcessorSetStreamAutoProcessingMode(&vp, 0, false);
-        let srect = RECT { left: 0, top: 0, right: sw as i32, bottom: sh as i32 };
-        let drect = RECT { left: 0, top: 0, right: cfg.width as i32, bottom: cfg.height as i32 };
+        let srect = RECT {
+            left: 0,
+            top: 0,
+            right: sw as i32,
+            bottom: sh as i32,
+        };
+        let drect = RECT {
+            left: 0,
+            top: 0,
+            right: cfg.width as i32,
+            bottom: cfg.height as i32,
+        };
         vctx.VideoProcessorSetStreamSourceRect(&vp, 0, true, Some(&srect));
         vctx.VideoProcessorSetStreamDestRect(&vp, 0, true, Some(&drect));
         vctx.VideoProcessorSetOutputTargetRect(&vp, true, Some(&drect));
-        Ok(Converter { vdev, vctx, venum, vp, input, outputs: HashMap::new() })
+        Ok(Converter {
+            vdev,
+            vctx,
+            venum,
+            vp,
+            input,
+            outputs: HashMap::new(),
+        })
     }
 
     unsafe fn blt(&mut self, dst: &ID3D11Texture2D) -> Result<()> {
@@ -703,11 +854,15 @@ impl Converter {
         if !self.outputs.contains_key(&key) {
             let ovd = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
                 ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
+                Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                    Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+                },
             };
             let mut ov = None;
-            self.vdev.CreateVideoProcessorOutputView(dst, &self.venum, &ovd, Some(&mut ov))?;
-            self.outputs.insert(key, ov.ok_or_else(|| err("output view"))?);
+            self.vdev
+                .CreateVideoProcessorOutputView(dst, &self.venum, &ovd, Some(&mut ov))?;
+            self.outputs
+                .insert(key, ov.ok_or_else(|| err("output view"))?);
         }
         let ov = &self.outputs[&key];
         let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
@@ -715,7 +870,9 @@ impl Converter {
             pInputSurface: ManuallyDrop::new(Some(self.input.clone())),
             ..Default::default()
         };
-        let r = self.vctx.VideoProcessorBlt(&self.vp, ov, 0, std::slice::from_ref(&stream));
+        let r = self
+            .vctx
+            .VideoProcessorBlt(&self.vp, ov, 0, std::slice::from_ref(&stream));
         ManuallyDrop::drop(&mut stream.pInputSurface);
         r
     }
@@ -748,26 +905,46 @@ impl Drop for Capture {
     }
 }
 
-unsafe fn start_capture(hmon: isize, target: Arc<CaptureTarget>, shared: Arc<Shared>, cursor: bool, fps: u32) -> Result<Capture> {
+unsafe fn start_capture(
+    hmon: isize,
+    target: Arc<CaptureTarget>,
+    shared: Arc<Shared>,
+    cursor: bool,
+    fps: u32,
+) -> Result<Capture> {
     let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
     let item: GraphicsCaptureItem = interop.CreateForMonitor(HMONITOR(hmon as _))?;
     let size = item.Size()?;
     *target.pool_size.lock().unwrap() = size;
-    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&target.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
+    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+        &target.device,
+        DirectXPixelFormat::B8G8R8A8UIntNormalized,
+        2,
+        size,
+    )?;
     let t = target.clone();
-    pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(move |p, _| {
+    pool.FrameArrived(&TypedEventHandler::<
+        Direct3D11CaptureFramePool,
+        windows::core::IInspectable,
+    >::new(move |p, _| {
         let Some(p) = p.as_ref() else { return Ok(()) };
-        let Ok(frame) = p.TryGetNextFrame() else { return Ok(()) };
+        let Ok(frame) = p.TryGetNextFrame() else {
+            return Ok(());
+        };
         let r = (|| -> Result<()> {
             let cs = frame.ContentSize()?;
-            let tex: ID3D11Texture2D = frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
+            let tex: ID3D11Texture2D = frame
+                .Surface()?
+                .cast::<IDirect3DDxgiInterfaceAccess>()?
+                .GetInterface()?;
             let mut d = D3D11_TEXTURE2D_DESC::default();
             tex.GetDesc(&mut d);
             let mut b = t.region;
             b.right = b.right.min(d.Width);
             b.bottom = b.bottom.min(d.Height);
             if b.right > b.left && b.bottom > b.top {
-                t.ctx.CopySubresourceRegion(&t.latest, 0, 0, 0, 0, &tex, 0, Some(&b));
+                t.ctx
+                    .CopySubresourceRegion(&t.latest, 0, 0, 0, 0, &tex, 0, Some(&b));
                 shared.captured.fetch_add(1, Ordering::Relaxed);
             }
             let mut ps = t.pool_size.lock().unwrap();
@@ -786,7 +963,9 @@ unsafe fn start_capture(hmon: isize, target: Arc<CaptureTarget>, shared: Arc<Sha
     let _ = session.SetIsBorderRequired(false);
     // WGC caps delivery at 60 Hz by default; ask for twice the output rate
     // so every tick sees a fresh frame (Windows 11 24H2 and later).
-    let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { duration: 5_000_000 / fps.max(1) as i64 });
+    let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan {
+        duration: 5_000_000 / fps.max(1) as i64,
+    });
     session.StartCapture()?;
     Ok(Capture { session, pool })
 }
@@ -798,9 +977,14 @@ struct Timer(HANDLE);
 impl Timer {
     fn new() -> Timer {
         unsafe {
-            let h = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)
-                .or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0))
-                .unwrap_or_default();
+            let h = CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS.0,
+            )
+            .or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0))
+            .unwrap_or_default();
             Timer(h)
         }
     }
@@ -810,7 +994,8 @@ impl Timer {
         }
         unsafe {
             let due = -hns;
-            if !self.0.is_invalid() && SetWaitableTimer(self.0, &due, 0, None, None, false).is_ok() {
+            if !self.0.is_invalid() && SetWaitableTimer(self.0, &due, 0, None, None, false).is_ok()
+            {
                 WaitForSingleObject(self.0, INFINITE);
             } else {
                 std::thread::sleep(Duration::from_nanos(hns as u64 * 100));
@@ -838,7 +1023,11 @@ fn run(p: Params, shared: Arc<Shared>, init: mpsc::SyncSender<Result<StartInfo>>
     }
 }
 
-unsafe fn run_inner(p: &Params, shared: &Arc<Shared>, init: &mpsc::SyncSender<Result<StartInfo>>) -> Result<Stats> {
+unsafe fn run_inner(
+    p: &Params,
+    shared: &Arc<Shared>,
+    init: &mpsc::SyncSender<Result<StartInfo>>,
+) -> Result<Stats> {
     let gpu = create_gpu(Some(p.monitor.handle))?;
     let mut token = 0u32;
     let mut mgr = None;
@@ -859,7 +1048,10 @@ unsafe fn run_inner(p: &Params, shared: &Arc<Shared>, init: &mpsc::SyncSender<Re
         MipLevels: 1,
         ArraySize: 1,
         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_DEFAULT,
         BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
         CPUAccessFlags: 0,
@@ -871,7 +1063,11 @@ unsafe fn run_inner(p: &Params, shared: &Arc<Shared>, init: &mpsc::SyncSender<Re
     // Start black so a missing first frame is not garbage.
     {
         let mut rtv = None;
-        if gpu.device.CreateRenderTargetView(&latest, None, Some(&mut rtv)).is_ok() {
+        if gpu
+            .device
+            .CreateRenderTargetView(&latest, None, Some(&mut rtv))
+            .is_ok()
+        {
             if let Some(v) = rtv {
                 gpu.ctx.ClearRenderTargetView(&v, &[0.0, 0.0, 0.0, 1.0]);
             }
@@ -888,7 +1084,10 @@ unsafe fn run_inner(p: &Params, shared: &Arc<Shared>, init: &mpsc::SyncSender<Re
     let mut aattrs = None;
     MFCreateAttributes(&mut aattrs, 2)?;
     let aattrs = aattrs.unwrap();
-    aattrs.SetUINT32(&MF_SA_D3D11_BINDFLAGS, (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32)?;
+    aattrs.SetUINT32(
+        &MF_SA_D3D11_BINDFLAGS,
+        (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+    )?;
     aattrs.SetUINT32(&MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT.0 as u32)?;
     let nv12 = video_type(&p.cfg, MFVideoFormat_NV12)?;
     alloc.InitializeSampleAllocatorEx(6, 24, &aattrs, &nv12)?;
@@ -900,14 +1099,28 @@ unsafe fn run_inner(p: &Params, shared: &Arc<Shared>, init: &mpsc::SyncSender<Re
     let target = Arc::new(CaptureTarget {
         ctx: gpu.ctx.clone(),
         latest: latest.clone(),
-        region: D3D11_BOX { left: r.left as u32, top: r.top as u32, front: 0, right: r.right as u32, bottom: r.bottom as u32, back: 1 },
+        region: D3D11_BOX {
+            left: r.left as u32,
+            top: r.top as u32,
+            front: 0,
+            right: r.right as u32,
+            bottom: r.bottom as u32,
+            back: 1,
+        },
         device: wdev,
         pool_size: Mutex::new(Default::default()),
     });
-    let capture = start_capture(p.monitor.handle, target, shared.clone(), p.show_cursor, p.cfg.fps)?;
+    let capture = start_capture(
+        p.monitor.handle,
+        target,
+        shared.clone(),
+        p.show_cursor,
+        p.cfg.fps,
+    )?;
     // WGC sends the first frame right after StartCapture.
     let t = std::time::Instant::now();
-    while shared.captured.load(Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_millis(1000) {
+    while shared.captured.load(Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_millis(1000)
+    {
         std::thread::sleep(Duration::from_millis(2));
     }
 
