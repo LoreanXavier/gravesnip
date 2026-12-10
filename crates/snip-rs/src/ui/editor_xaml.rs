@@ -112,6 +112,13 @@ fn hex(c: u32) -> String {
     format!("#FF{c:06X}")
 }
 
+/// The ring around the selected swatch, named `name` (hidden at first).
+fn ring(name: &str) -> String {
+    format!(
+        r#"<Border x:Name="{name}" Visibility="Collapsed" Width="36" Height="36" CornerRadius="18" BorderThickness="2" BorderBrush="{{ThemeResource TextFillColorPrimaryBrush}}"/>"#
+    )
+}
+
 /// A grid of colour swatches named `{prefix}{i}`, six per row.
 fn swatches(prefix: &str, colors: &[(S, u32)], transparent: bool) -> String {
     let mut out = String::from(r#"<Grid ColumnSpacing="4" RowSpacing="4">"#);
@@ -128,7 +135,8 @@ fn swatches(prefix: &str, colors: &[(S, u32)], transparent: bool) -> String {
     let mut i = 0;
     if transparent {
         out += &format!(
-            r#"<Button x:Name="{prefix}T" Width="40" Height="40" Padding="0" CornerRadius="4" {t}><Grid Width="28" Height="28"><Border CornerRadius="14" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrongStrokeColorDefaultBrush}}"/><Line X1="6" Y1="22" X2="22" Y2="6" StrokeThickness="1.5" Stroke="&#x23;FFE81224"/></Grid></Button>"#,
+            r#"<Button x:Name="{prefix}T" Width="40" Height="40" Padding="0" CornerRadius="20" Background="Transparent" BorderThickness="0" {t}><Grid Width="36" Height="36">{ring}<Grid Width="28" Height="28"><Border CornerRadius="14" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrongStrokeColorDefaultBrush}}"/><Line X1="6" Y1="22" X2="22" Y2="6" StrokeThickness="1.5" Stroke="&#x23;FFE81224"/></Grid></Grid></Button>"#,
+            ring = ring(&format!("{prefix}TR")),
             t = tip(tr(S::EdTransparent))
         );
         i = 1;
@@ -136,7 +144,8 @@ fn swatches(prefix: &str, colors: &[(S, u32)], transparent: bool) -> String {
     for (k, (name, c)) in colors.iter().enumerate() {
         let (r, col) = (i / 6, i % 6);
         out += &format!(
-            r#"<Button x:Name="{prefix}{k}" Grid.Row="{r}" Grid.Column="{col}" Width="40" Height="40" Padding="0" CornerRadius="4" {t}><Border Width="28" Height="28" CornerRadius="14" Background="{bg}" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrokeColorDefaultBrush}}"/></Button>"#,
+            r#"<Button x:Name="{prefix}{k}" Grid.Row="{r}" Grid.Column="{col}" Width="40" Height="40" Padding="0" CornerRadius="20" Background="Transparent" BorderThickness="0" {t}><Grid Width="36" Height="36">{ring}<Border Width="28" Height="28" CornerRadius="14" Background="{bg}" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrokeColorDefaultBrush}}"/></Grid></Button>"#,
+            ring = ring(&format!("{prefix}{k}R")),
             t = tip(tr(*name)),
             bg = hex(*c)
         );

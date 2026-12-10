@@ -50,6 +50,9 @@ const WIDE: f64 = 1024.0;
 const COMPACT: f64 = 832.0;
 const TINY: f64 = 660.0;
 
+/// A named colour palette (see `editor_xaml`).
+type Palette = [(S, u32)];
+
 pub(super) struct Win {
     pub hwnd: HWND,
     pub ed: Editor,
@@ -286,6 +289,26 @@ impl Win {
     }
 
     /// Reflects editor state in the toolbars.
+    /// Rings the swatch of each palette that matches the current colour.
+    pub fn sync_swatches(&self) {
+        let b = &self.ed.brushes;
+        let sets: [(&str, &Palette, Rgba); 6] = [
+            ("EdPenC", &ex::PALETTE, b.pen),
+            ("EdHlC", &ex::HIGHLIGHTS, b.highlighter),
+            ("EdFillC", &ex::PALETTE, b.fill),
+            ("EdOutlineC", &ex::PALETTE, b.outline),
+            ("EdTextColorC", &ex::PALETTE, b.text.color),
+            ("EdTextHlC", &ex::HIGHLIGHTS, b.text.highlight),
+        ];
+        for (prefix, colors, cur) in sets {
+            for (i, (_, c)) in colors.iter().enumerate() {
+                let on = Rgba::rgb(*c) == Rgba { a: 255, ..cur };
+                self.vis(&format!("{prefix}{i}R"), on && cur.a > 0);
+            }
+            self.vis(&format!("{prefix}TR"), cur.a == 0);
+        }
+    }
+
     pub fn sync_tools(&self) {
         let t = &self.ed.tool;
         let sel = |n: &str, on: bool| self.vis(&format!("{n}Sel"), on);
@@ -317,6 +340,7 @@ impl Win {
         self.vis("EdTextBar", *t == Tool::Text);
         self.vis("EdCropBar", *t == Tool::Crop);
         self.vis("EdActionsBar", self.scanning);
+        self.sync_swatches();
         self.enable("EdUndo", self.ed.history.can_undo());
         self.enable("EdRedo", self.ed.history.can_redo());
         let b = &self.ed.brushes;
@@ -730,7 +754,10 @@ fn swatch_clicks(
         let c = Rgba::rgb(*c);
         if let Some(b) = find::<x::ButtonBase>(root, &format!("{prefix}{i}")) {
             if let Ok(r) = b.Click(move |_, _| {
-                with(h, |w| f(w, c));
+                with(h, |w| {
+                    f(w, c);
+                    w.sync_swatches();
+                });
             }) {
                 r.forget();
             }
@@ -738,7 +765,10 @@ fn swatch_clicks(
     }
     if let Some(b) = find::<x::ButtonBase>(root, &format!("{prefix}T")) {
         if let Ok(r) = b.Click(move |_, _| {
-            with(h, |w| f(w, Rgba::TRANSPARENT));
+            with(h, |w| {
+                f(w, Rgba::TRANSPARENT);
+                w.sync_swatches();
+            });
         }) {
             r.forget();
         }

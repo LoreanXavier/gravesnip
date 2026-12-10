@@ -190,6 +190,13 @@ since the hidden desktop has no mouse.
   an icon); crop bar; shapes bar in the light theme (forced on the page
   only, so the window behind it stays dark and the canvas looks grey: a
   full light check still needs the system in light mode).
+- Flyouts, opened with the `cmd flyout NAME` test hook and captured on
+  the hidden desktop: pen colour/size, fill and outline (swatches,
+  opacity, thickness), emoji grid, text highlight colours render inside the
+  window; More and the eraser menu are windowed popups
+  (`Xaml_WindowedPopupClass`) and were captured separately. The selected
+  colour now has a ring; the first swatch also shows the keyboard focus
+  ring when a flyout opens.
 - Pending (need real input): flyouts opening on click, context menus,
   scroll bars dragging, text box typing/caret, share sheet, print dialog,
   save dialog, ask-to-save dialog, toast fade, per-monitor DPI > 100%.

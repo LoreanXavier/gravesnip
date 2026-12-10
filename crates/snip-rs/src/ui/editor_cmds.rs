@@ -650,6 +650,26 @@ pub fn command(h: isize, c: &str) {
         "print" => print(h),
         "share" => share(h),
         "settings" => super::home::settings_from(hwnd(h)),
+        "flyout" => {
+            // Test hook: open a button's flyout (layout checks).
+            with(h, |w| {
+                let Some(el) = w.el::<x::FrameworkElement>(arg) else {
+                    return;
+                };
+                let fly = el
+                    .cast::<x::IButtonWithFlyout>()
+                    .ok()
+                    .and_then(|b| b.Flyout().ok());
+                match fly {
+                    Some(f) => {
+                        let _ = f.ShowAt(&el);
+                    }
+                    None => {
+                        let _ = x::FlyoutBase::ShowAttachedFlyout(&el);
+                    }
+                }
+            });
+        }
         "theme" => {
             // Test hook: force the page theme (light/dark checks).
             if let Some(root) = super::home::page(hwnd(h)) {
