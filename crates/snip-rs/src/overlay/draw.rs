@@ -1699,3 +1699,18 @@ pub unsafe fn tooltip_below(cx: &Ctx, item: &Rect, text: &str, bounds: &D2D_RECT
     }
     tooltip(cx, (x, y), text, bounds);
 }
+
+/// Keyboard pointer: a 1 px white cross with a dark outline, 24 DIP wide,
+/// where the arrow keys put it (the system cursor is not moved).
+pub unsafe fn crosshair(cx: &Ctx, at: (f32, f32)) {
+    let h = cx.pxf(12.0);
+    let (x, y) = (at.0.round() + 0.5, at.1.round() + 0.5);
+    for (argb, w) in [(0xB300_0000u32, 3.0f32), (0xFFFF_FFFF, 1.0)] {
+        if let Some(b) = brush(cx.rt, argb) {
+            cx.rt
+                .DrawLine(Vector2::new(x - h, y), Vector2::new(x + h, y), &b, w, None);
+            cx.rt
+                .DrawLine(Vector2::new(x, y - h), Vector2::new(x, y + h), &b, w, None);
+        }
+    }
+}
