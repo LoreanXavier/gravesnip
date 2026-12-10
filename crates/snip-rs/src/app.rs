@@ -5,7 +5,7 @@ use crate::capture::{self, Capturer, Frame};
 use crate::clipboard;
 use crate::instance::{self, Forwarded, InstanceLock};
 use crate::metrics;
-use crate::overlay::{self, Kind, Outcome, WM_APP_OVERLAY_DONE};
+use crate::overlay::{self, Kind, Outcome, Post, WM_APP_OVERLAY_DONE};
 use crate::registration;
 use crate::toast::{self, WM_APP_TOAST_CLICK};
 use snip_core::settings::{Settings, Theme};
@@ -374,14 +374,15 @@ fn on_overlay_done() {
                 respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
             }
         }
-        Outcome::Image { frame, mode, t_release, .. } => {
+        Outcome::Image { frame, mode, t_release, post, .. } => {
             let hwnd = with_app(|a| a.hwnd).unwrap();
             // Bug fix 2: clipboard first, before anything else runs.
             // SNIP_RS_TEST_QUIET: hidden-desktop tests leave the user's
             // clipboard (shared by the window station), screenshots folder
             // and notifications alone.
             let quiet = std::env::var_os("SNIP_RS_TEST_QUIET").is_some();
-            let copied = quiet || clipboard::put_image(hwnd, frame.clone());
+            // "Save to" from quick markup asks for a file instead.
+            let copied = quiet || post == Post::SaveTo || clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
             // In quiet test runs nothing was copied: no number to report.
             if !quiet {
@@ -402,7 +403,13 @@ fn on_overlay_done() {
             let (auto_save, dir) = (st.auto_save_screenshots, screenshots_dir(&st));
             let api_corr = api.map(|c| (c.redirect, c.correlation));
             let h = hwnd.0 as isize;
-            if !quiet {
+            if post == Post::SaveTo && (!quiet || std::env::var_os("SNIP_RS_TEST_SAVE_TO").is_some()) {
+                let (f, d, name) = (frame.clone(), dir.clone(), timestamp_name("Screenshot", "png"));
+                std::thread::spawn(move || overlay::save::save_as(&f, &d, &name));
+            }
+            // "Copy only" and "Save to" skip auto-save and the notification;
+            // a launch-API caller still gets its answer.
+            if !quiet && (post == Post::Normal || api_corr.is_some()) {
                 std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));
             }
         }

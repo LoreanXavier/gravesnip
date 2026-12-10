@@ -26,6 +26,7 @@ mod keys;
 pub mod layout;
 #[allow(dead_code)]
 mod prefs;
+pub mod save;
 #[allow(dead_code)]
 mod style;
 #[allow(dead_code)]
@@ -98,6 +99,17 @@ pub struct Request {
     pub allow_kind_switch: bool,
 }
 
+/// Follow-up of an image snip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Post {
+    /// Clipboard, then auto-save, notification and API reply.
+    Normal,
+    /// Clipboard only ("Copy only").
+    CopyOnly,
+    /// No clipboard; a Save As dialog ("Save to").
+    SaveTo,
+}
+
 pub enum Outcome {
     Cancelled,
     /// Image snip: the cropped frame (freeform outside area is white, like
@@ -107,6 +119,8 @@ pub enum Outcome {
         rect: Rect,
         mode: Mode,
         t_release: std::time::Instant,
+        /// What happens after the clipboard (quick markup's split button).
+        post: Post,
     },
     /// Recording region chosen.
     RecordRegion {
@@ -1522,14 +1536,19 @@ fn finish_image(st: &State, r: Rect, path: Option<&[Point]>) -> Option<Outcome> 
         rect: r,
         mode: st.mode,
         t_release: std::time::Instant::now(),
+        post: Post::Normal,
     })
 }
 
 /// Quick markup: the selection with the ink drawn in, as an image outcome.
-fn commit_markup(st: &State) -> Option<Outcome> {
+fn commit_markup(st: &State, how: Post) -> Option<Outcome> {
     let sel = st.sel?;
     let mut o = finish_image(st, sel, None)?;
-    if let Outcome::Image { frame, rect, .. } = &mut o {
+    if let Outcome::Image {
+        frame, rect, post, ..
+    } = &mut o
+    {
+        *post = how;
         if !st.ink.is_empty() {
             flatten(st, frame, Point::new(rect.left, rect.top));
         }
@@ -1594,6 +1613,10 @@ fn flatten(st: &State, frame: &mut Frame, origin: Point) {
 
 fn done(notify: HWND, o: Outcome) {
     let area = match &o {
+        // The Save As dialog must not sit under a closing overlay.
+        Outcome::Image {
+            post: Post::SaveTo, ..
+        } => None,
         Outcome::Image {
             rect,
             mode: Mode::Fullscreen,
@@ -1924,9 +1947,8 @@ fn open_menu(st: &mut State, kind: MenuKind) {
         }
         MenuKind::CaptureActions => {
             items.push((Act::Capture, glyphs::CAMERA, tr(S::OvCapture), false, true));
-            // Not wired yet: drawn disabled (docs/decisions/overlay.md).
-            items.push((Act::SaveTo, glyphs::SAVE, tr(S::OvSaveTo), false, false));
-            items.push((Act::CopyOnly, glyphs::COPY, tr(S::OvCopyOnly), false, false));
+            items.push((Act::SaveTo, glyphs::SAVE, tr(S::OvSaveTo), false, true));
+            items.push((Act::CopyOnly, glyphs::COPY, tr(S::OvCopyOnly), false, true));
         }
         MenuKind::Formats => {
             for f in color::Format::ALL {
@@ -2135,7 +2157,7 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
                 }
             }
             Id::QuickMarkup => toggle_markup(st),
-            Id::Capture => return commit_markup(st),
+            Id::Capture => return commit_markup(st, Post::Normal),
             Id::CaptureMenu => {
                 if st
                     .menu
@@ -2226,7 +2248,9 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
             match act {
                 Some(Act::Mode(m)) => return set_mode(st, m),
                 Some(Act::Shape(k)) => select_tool(st, InkTool::Shape(k)),
-                Some(Act::Capture) => return commit_markup(st),
+                Some(Act::Capture) => return commit_markup(st, Post::Normal),
+                Some(Act::SaveTo) => return commit_markup(st, Post::SaveTo),
+                Some(Act::CopyOnly) => return commit_markup(st, Post::CopyOnly),
                 Some(Act::Format(f)) => {
                     st.prefs.color_format = f;
                     prefs::save(&st.prefs);
@@ -2584,7 +2608,9 @@ fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
             }
         } else if st.phase == Phase::Markup && st.drag == Drag::None {
             match (ctrl, vk) {
-                (_, 0x0D) => out = commit_markup(st),
+                (_, 0x0D) => out = commit_markup(st, Post::Normal),
+                (true, 0x53) => out = commit_markup(st, Post::SaveTo),
+                (true, 0x43) => out = commit_markup(st, Post::CopyOnly),
                 (true, 0x42) => select_tool(st, InkTool::Pen),
                 (true, 0x48) => select_tool(st, InkTool::Highlighter),
                 (true, 0x45) => select_tool(st, InkTool::Eraser),

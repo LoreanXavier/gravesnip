@@ -16,12 +16,13 @@ Newest at the bottom of each section.
 - **Quick markup (MK-01, MK-02, MK-04, MK-08).**
   - The accent toggle sits after the mode dropdown on the capture bar; Ctrl+E toggles it while selecting. Its state persists in our own `overlay.json` (next to the app settings, which stay untouched), as the original persists its own.
   - Off: unchanged, mouse-up captures at once. On: mouse-up (or a click in window / full screen mode) keeps the selection with its eight handles and shows the floating bar under it (above it if there is no room, inside the bottom edge for a full-monitor selection). Dragging an edge or corner resizes; dragging outside starts a new selection and keeps the ink.
-  - Floating bar, in the original's order: Capture split button | pen, highlighter, stroke eraser, shapes | undo, redo | discard. Share and the text action (MK-06, MK-07) are not on the bar yet; the split menu shows "Save to" and "Copy only" disabled until MK-05 lands.
+  - Floating bar, in the original's order: Capture split button | pen, highlighter, stroke eraser, shapes | undo, redo | discard. Share and the text action (MK-06, MK-07) are not on the bar yet.
   - Clicking the active pen or highlighter again opens its flyout: ten colours (six for the highlighter, our own palette; the original uses the system InkToolbar palette) and a size slider (pen 1-24 DIP, default 2; highlighter 4-40, default 12; TUNE). Colour and size persist.
   - Keys while marking up: Enter or Ctrl+Enter captures, Esc closes an open menu first and otherwise discards, Ctrl+B pen, Ctrl+H highlighter, Ctrl+E eraser, Ctrl+Z / Ctrl+Y undo / redo.
   - Capture flattens the ink into the cropped frame with a software Direct2D target (the same drawing code as the screen) and hands it to the resident window like any snip, so the clipboard path and the capture animation are unchanged.
   - Freeform mode ignores the toggle and captures at once (ours; unknown what the original does).
-  - Not done yet: the first-use teaching tip, Share, text, Save to and Copy only.
+  - Split menu (MK-05): "Save to" (Ctrl+S) closes the overlay without the capture animation, skips the clipboard, auto-save and notification, and opens our own Save As dialog (PNG, JPG, GIF; starts in the screenshots folder with the usual "Screenshot <date> <time>.png" name) on its own thread. "Copy only" (Ctrl+C) puts the image on the clipboard and skips auto-save and the notification. A launch-API caller still gets its answer in both cases. Whether the original's "Save to" also copies is unknown; ours does not.
+  - Not done yet: the first-use teaching tip, Share, text.
 - **Mode dropdown.** The four mode buttons are replaced by the original's 56 DIP combo (current mode glyph + chevron) and a menu with Rectangle, Window, Full screen and Freeform.
 - **Glyphs.** The original's icon font code points are used where Segoe Fluent Icons has them; a unit test checks every glyph we use against the font's cmap. Where the font lacks the code point, the nearest glyph by shape (masks compared with IoU, then picked by eye) is used:
 
@@ -59,6 +60,7 @@ All are environment variables and do nothing unless set.
 - `tests/overlay/hidden-snip.ps1` drives all of this on the hidden desktop with posted mouse and key messages.
 - With `SNIP_RS_TEST_DUMP`, the image an outcome would put on the clipboard is also written as `outcome.png`.
 - `SNIP_RS_INSTANCE` also gives the overlay its own `overlay.<name>.json`, so test runs never change the user's quick markup state.
+- `SNIP_RS_TEST_SAVE_TO=<path>`: "Save to" writes there without showing the dialog (a dialog on the hidden desktop would wait forever).
 - With `SNIP_RS_TEST_QUIET`, text the colour picker or text extractor would copy goes to `copied.txt` in the dump folder instead of the clipboard.
 - hidden-snip.ps1 has a `keyup,vk` step; Ctrl shortcuts are sent as `key,17;key,69;keyup,17`.
 
