@@ -1122,6 +1122,29 @@ mod tests {
     }
 
     #[test]
+    fn cursors_per_tool() {
+        let mut e = ed();
+        let p = v(&e, 400.0, 250.0);
+        assert_eq!(e.cursor(p), Cursor::Cross);
+        e.set_tool(Tool::Text);
+        assert_eq!(e.cursor(p), Cursor::IBeam);
+        e.set_tool(Tool::None);
+        assert_eq!(e.cursor(p), Cursor::Arrow);
+        // A new rectangle: over it Move, on its corner a diagonal resize.
+        e.set_tool(Tool::Shape(Kind::Rectangle));
+        let m = Mods::default();
+        e.pointer_down(v(&e, 100.0, 100.0), m, Button::Left);
+        e.pointer_move(v(&e, 200.0, 180.0), m);
+        e.pointer_up(v(&e, 200.0, 180.0), m);
+        assert_eq!(e.cursor(v(&e, 100.0, 140.0)), Cursor::SizeWE);
+        assert_eq!(e.cursor(v(&e, 200.0, 180.0)), Cursor::SizeNWSE);
+        assert_eq!(e.cursor(v(&e, 600.0, 400.0)), Cursor::Cross);
+        e.set_tool(Tool::Crop);
+        assert_eq!(e.cursor(v(&e, 0.0, 0.0)), Cursor::SizeNWSE);
+        assert_eq!(e.cursor(v(&e, 400.0, 250.0)), Cursor::Move);
+    }
+
+    #[test]
     fn pen_stroke_undo_redo() {
         let mut e = ed();
         let fx = stroke(&mut e, &[(10.0, 10.0), (50.0, 50.0), (90.0, 20.0)]);

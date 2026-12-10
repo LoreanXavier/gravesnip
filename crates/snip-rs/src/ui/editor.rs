@@ -632,6 +632,33 @@ impl Win {
     }
 }
 
+/// Shows the tool's cursor over the canvas. XAML islands have no cursor
+/// API for system XAML, so the Win32 cursor is set after each pointer
+/// event; XAML resets it on the next WM_SETCURSOR, before the next move.
+fn set_cursor(c: snip_core::edit::tool::Cursor) {
+    use snip_core::edit::tool::Cursor as C;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        LoadCursorW, SetCursor, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL,
+        IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    };
+    let id = match c {
+        C::Arrow => IDC_ARROW,
+        C::Cross => IDC_CROSS,
+        C::Move => IDC_SIZEALL,
+        C::SizeNS => IDC_SIZENS,
+        C::SizeWE => IDC_SIZEWE,
+        C::SizeNWSE => IDC_SIZENWSE,
+        C::SizeNESW => IDC_SIZENESW,
+        C::IBeam => IDC_IBEAM,
+        C::Hand => IDC_HAND,
+    };
+    unsafe {
+        if let Ok(h) = LoadCursorW(None, id) {
+            SetCursor(Some(h));
+        }
+    }
+}
+
 fn panel_point(
     sender: &windows_core::Ref<windows_core::IInspectable>,
     a: &x::PointerRoutedEventArgs,
@@ -1049,6 +1076,7 @@ fn wire(w: &Win) {
                 w.pressed = b != Button::Right;
                 let fx = w.ed.pointer_down(p, m, b);
                 w.apply(fx, Some(p));
+                set_cursor(w.ed.cursor(p));
             });
             let _ = a.SetHandled(true);
         })
@@ -1067,6 +1095,7 @@ fn wire(w: &Win) {
                     w.ed.hover(p)
                 };
                 w.apply(fx, None);
+                set_cursor(w.ed.cursor(p));
             });
         })
         .map(|r| r.forget());
@@ -1088,6 +1117,7 @@ fn wire(w: &Win) {
                 w.pressed = false;
                 let fx = w.ed.pointer_up(p, m);
                 w.apply(fx, Some(p));
+                set_cursor(w.ed.cursor(p));
             }
         });
     };
