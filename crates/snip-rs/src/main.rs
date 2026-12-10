@@ -12,6 +12,7 @@ mod glyphs;
 mod imaging;
 mod instance;
 mod metrics;
+mod ocr;
 mod overlay;
 mod recorder;
 mod registration;

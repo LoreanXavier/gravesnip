@@ -141,4 +141,10 @@ strings! {
     DelaySeconds => "{0}-second delay", "{0} saniye gecikme";
     TextExtractor => "Text extractor", "Metin ayıklayıcı";
     OpenFile => "Open file", "Dosya aç";
+
+    // --- editor (strings for the editor window go below this line) ---
+
+    // --- overlay (strings for capture overlay modes go below this line) ---
+
+    // --- packaging (installer, updates) ---
 }

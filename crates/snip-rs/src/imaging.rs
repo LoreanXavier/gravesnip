@@ -159,3 +159,35 @@ unsafe fn decode_first(f: &IWICImagingFactory, dec: &IWICBitmapDecoder) -> windo
     let _ = conv.cast::<IWICBitmapSource>();
     Ok(Frame { width: w, height: h, stride, bgra: px })
 }
+
+/// Scales a frame by `s` (0 < s <= 1) with a box filter. Used to fit images
+/// under size limits (OCR); not meant for display.
+pub fn scale(f: &Frame, s: f32) -> Frame {
+    let w = ((f.width as f32 * s).round() as u32).max(1);
+    let h = ((f.height as f32 * s).round() as u32).max(1);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let y0 = (y as f32 / s) as u32;
+        let y1 = (((y + 1) as f32 / s) as u32).clamp(y0 + 1, f.height);
+        for x in 0..w {
+            let x0 = (x as f32 / s) as u32;
+            let x1 = (((x + 1) as f32 / s) as u32).clamp(x0 + 1, f.width);
+            let mut acc = [0u32; 4];
+            for sy in y0..y1 {
+                let row = (sy * f.stride) as usize;
+                for sx in x0..x1 {
+                    let i = row + sx as usize * 4;
+                    for c in 0..4 {
+                        acc[c] += f.bgra[i + c] as u32;
+                    }
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            let o = ((y * w + x) * 4) as usize;
+            for c in 0..4 {
+                out[o + c] = (acc[c] / n) as u8;
+            }
+        }
+    }
+    Frame { width: w, height: h, stride: w * 4, bgra: out }
+}
