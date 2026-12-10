@@ -54,6 +54,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_APP_OVERLAY_DONE: u32 = WM_APP + 10;
 const TIMER_ANIM: usize = 7;
+const TIMER_TOAST: usize = 8;
+/// Text extractor: the OCR worker finished scan `wparam`.
+const WM_APP_OCR: u32 = WM_APP + 78;
 /// Test hook: renders every overlay window offscreen into
 /// `$SNIP_RS_TEST_DUMP/state-<wparam>-<monitor>.png`.
 pub const WM_APP_TEST_DUMP: u32 = WM_APP + 77;
@@ -138,6 +141,8 @@ enum Drag {
     Ink,
     /// Quick markup: stroke eraser held down.
     Erase,
+    /// Text extractor: selecting recognised words.
+    Words,
     /// Size slider in the pen flyout.
     Slider,
 }
@@ -156,6 +161,9 @@ enum Act {
     Capture,
     SaveTo,
     CopyOnly,
+    Format(color::Format),
+    AutoCopy,
+    RemoveBreaks,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -163,6 +171,29 @@ enum MenuKind {
     Modes,
     Shapes,
     CaptureActions,
+    Formats,
+    TextOptions,
+}
+
+/// A tool that replaces the capture bar: colour picker or text extractor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Aux {
+    None,
+    ColorPicker,
+    TextExtractor,
+}
+
+/// Confirmation or error shown under the bar for a few seconds.
+struct Toast {
+    text: &'static str,
+    kind: ToastKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ToastKind {
+    Success,
+    Info,
+    Error,
 }
 
 struct MenuItem {
@@ -239,6 +270,15 @@ struct State {
     ctrl: bool,
     /// Width of the Capture part of the split button, DIP.
     capture_w: f64,
+    aux: Aux,
+    toast: Option<Toast>,
+    /// Text extractor: recognised words of the scanned area.
+    words: textsel::Words,
+    /// Text extractor: generation of the scan in flight (or last done).
+    ocr_gen: u64,
+    ocr_busy: bool,
+    /// Text extractor: word where a word selection started.
+    word_anchor: Option<usize>,
     blur: RefCell<Vec<(usize, Rect, Frame)>>,
     noise: Frame,
     shown_at: std::time::Instant,
@@ -406,6 +446,12 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         flyout: None,
         ctrl: false,
         capture_w,
+        aux: Aux::None,
+        toast: None,
+        words: textsel::Words::default(),
+        ocr_gen: 0,
+        ocr_busy: false,
+        word_anchor: None,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
         shown_at: std::time::Instant::now(),
@@ -468,6 +514,10 @@ pub fn restart(req: Request) {
 }
 
 fn reset_selection(st: &mut State) {
+    st.words = textsel::Words::default();
+    st.word_anchor = None;
+    st.ocr_busy = false;
+    st.ocr_gen += 1;
     st.sel = None;
     st.drag = Drag::None;
     st.path.clear();
@@ -585,6 +635,29 @@ fn win_at(st: &State, p: Point) -> usize {
         .unwrap_or(0)
 }
 
+/// Width of the colour format dropdown, DIP: padding, text, chevron.
+fn format_w(st: &State) -> f64 {
+    let t = st
+        .fonts
+        .measure(draw::Face::Text, 14.0, st.prefs.color_format.name())
+        .0 as f64;
+    (12.0 + t + 8.0 + 28.0).ceil()
+}
+
+fn copy_label(st: &State) -> &'static str {
+    if st.words.sel.is_some() {
+        tr(S::OvCopySelectedText)
+    } else {
+        tr(S::OvCopyAllText)
+    }
+}
+
+/// Width of the "Copy all text" button, DIP: icon, gap, text, padding.
+fn copy_w(st: &State) -> f64 {
+    let t = st.fonts.measure(draw::Face::Text, 14.0, copy_label(st)).0 as f64;
+    (12.0 + 16.0 + 8.0 + t + 12.0).ceil()
+}
+
 /// Bars on screen right now: the capture bar, and in quick markup the
 /// floating bar under the selection.
 fn bars(st: &State) -> Vec<Bar> {
@@ -594,17 +667,24 @@ fn bars(st: &State) -> Vec<Bar> {
     }
     let tb = toolbar_win(st);
     let w = &st.wins[tb];
-    let items = layout::main_bar(layout::MainBar {
-        kind_switch: st.req.allow_kind_switch,
-        snip: st.kind == Kind::Snip,
-        aux: false,
-    });
-    let l = layout::lay_out(&layout::CAPTURE_BAR, &items, w.mon.dpi);
+    let (style, items) = match st.aux {
+        Aux::None => (
+            layout::CAPTURE_BAR,
+            layout::main_bar(layout::MainBar {
+                kind_switch: st.req.allow_kind_switch,
+                snip: st.kind == Kind::Snip,
+                aux: st.kind == Kind::Snip && st.phase == Phase::Select,
+            }),
+        ),
+        Aux::ColorPicker => (layout::PICKER_BAR, layout::picker_bar(format_w(st))),
+        Aux::TextExtractor => (layout::TEXT_BAR, layout::text_bar(copy_w(st))),
+    };
+    let l = layout::lay_out(&style, &items, w.mon.dpi);
     let (x, y) = layout::main_bar_origin(w.mon.rect.width(), l.w, w.mon.dpi);
     v.push(Bar {
         win: tb,
         rect: Rect::xywh(x, y, l.w, l.h),
-        radius: layout::CAPTURE_BAR.radius,
+        radius: style.radius,
         acrylic: true,
         items: l.offset(x, y),
     });
@@ -840,14 +920,18 @@ fn render(
             let _ = rt.EndDraw(None, None);
             return;
         }
+        let picker = st.aux == Aux::ColorPicker;
         let dim = rt
             .CreateSolidColorBrush(&color(0x000000, D::DIM_ALPHA), None)
             .unwrap();
-        let sel_now = current_selection(st);
+        let sel_now = if picker { None } else { current_selection(st) };
         match &sel_now {
             Some(Sel::Rect(r)) => {
                 let rc = to_client(r).intersect(&full);
                 dim_around(rt, &full, &rc, &dim);
+                if st.aux == Aux::TextExtractor && st.drag != Drag::New {
+                    draw_words(st, &cx, bmp, r, origin);
+                }
                 if !rc.is_empty() {
                     if st.phase == Phase::Markup {
                         draw_ink_clipped(st, rt, r, origin);
@@ -884,6 +968,7 @@ fn render(
                     rt.DrawGeometry(&geo, &br, geometry::to_px(2.0, dpi) as f32, None);
                 }
             }
+            None if picker => {}
             None => {
                 rt.FillRectangle(&rf(&full), &dim);
             }
@@ -910,7 +995,78 @@ fn render(
         if let Some(f) = st.flyout.as_ref().filter(|f| f.win == idx) {
             draw_flyout(st, &cx, f);
         }
+        if let (Some(t), Some(bar)) = (
+            &st.toast,
+            all_bars.iter().find(|b| b.win == idx && b.acrylic),
+        ) {
+            let (g, c) = match t.kind {
+                ToastKind::Success => (glyphs::CHECK, 0xFF00_0000 | 0x6CCB5F),
+                ToastKind::Info => (glyphs::INFO, st.pal.accent_fill()),
+                ToastKind::Error => (glyphs::ERROR, 0xFF00_0000 | 0xFF99A4),
+            };
+            let c = if !st.pal.dark && t.kind == ToastKind::Success {
+                0xFF0F_7B0F
+            } else if !st.pal.dark && t.kind == ToastKind::Error {
+                0xFFC4_2B1C
+            } else {
+                c
+            };
+            draw::toast(&cx, &bar.rect, g, c, t.text);
+        }
+        if picker && st.menu.is_none() && w.mon.rect.contains(st.cur) && !on_chrome(st, st.cur) {
+            if let Some(b) = bmp {
+                let c = Point::new(st.cur.x - origin.x, st.cur.y - origin.y);
+                let rgb = pixel_at(st, st.cur).unwrap_or(0);
+                let text =
+                    st.prefs
+                        .color_format
+                        .format((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+                draw::magnifier(&cx, b, (c.x, c.y), &full, rgb, &text);
+            }
+        }
         let _ = rt.EndDraw(None, None);
+    }
+}
+
+/// Colour of the frozen frame at `p` (virtual px), 0xRRGGBB.
+fn pixel_at(st: &State, p: Point) -> Option<u32> {
+    let w = st.wins.iter().find(|w| w.mon.rect.contains(p))?;
+    let (x, y) = (
+        (p.x - w.mon.rect.left) as u32,
+        (p.y - w.mon.rect.top) as u32,
+    );
+    if x >= w.frame.width || y >= w.frame.height {
+        return None;
+    }
+    let o = (y * w.frame.stride + x * 4) as usize;
+    let px = &w.frame.bgra[o..o + 3];
+    Some((px[2] as u32) << 16 | (px[1] as u32) << 8 | px[0] as u32)
+}
+
+/// Text extractor result: everything in the scanned area but the words is
+/// masked; selected words get an accent highlight.
+unsafe fn draw_words(st: &State, cx: &Ctx, bmp: Option<&ID2D1Bitmap>, area: &Rect, origin: Point) {
+    if st.words.is_empty() {
+        return;
+    }
+    let rt = cx.rt;
+    let a = area.offset(-origin.x, -origin.y);
+    draw::fill(rt, rf(&a), 0.0, st.pal.text_mask());
+    let accent = style::argb(0.4, st.pal.accent_fill());
+    for (i, w) in st.words.words.iter().enumerate() {
+        let r = w.rect.offset(-origin.x, -origin.y);
+        if let Some(b) = bmp {
+            rt.DrawBitmap(
+                b,
+                Some(&rf(&r)),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                Some(&rf(&r)),
+            );
+        }
+        if st.words.is_selected(i) {
+            draw::fill(rt, rf(&r), cx.pxf(2.0), accent);
+        }
     }
 }
 
@@ -947,6 +1103,8 @@ fn look(st: &State, id: Id) -> Look {
         Some(MenuKind::Modes) => id == Id::ModeDrop,
         Some(MenuKind::Shapes) => id == Id::Shapes,
         Some(MenuKind::CaptureActions) => id == Id::CaptureMenu,
+        Some(MenuKind::Formats) => id == Id::Format,
+        Some(MenuKind::TextOptions) => id == Id::Options,
         None => false,
     };
     if open {
@@ -969,6 +1127,17 @@ unsafe fn draw_bar(st: &State, cx: &Ctx, bar: &Bar) {
             Id::Separator => draw::separator(cx, r),
             Id::KindSwitch => draw::kind_switch(cx, r, st.kind == Kind::Record, l),
             Id::ModeDrop => draw::dropdown(cx, r, glyphs::for_mode(st.mode), "", l),
+            Id::Format => draw::dropdown(cx, r, "", st.prefs.color_format.name(), l),
+            Id::CopyAll => draw::icon_text_button(
+                cx,
+                r,
+                glyphs::COPY,
+                copy_label(st),
+                Look {
+                    disabled: st.words.is_empty(),
+                    ..l
+                },
+            ),
             Id::QuickMarkup => draw::toggle_button(
                 cx,
                 r,
@@ -1244,6 +1413,15 @@ enum Sel {
     Path(Vec<Point>),
 }
 
+/// The text extractor always selects a rectangle.
+fn sel_mode(st: &State) -> Mode {
+    if st.aux == Aux::TextExtractor {
+        Mode::Rectangle
+    } else {
+        st.mode
+    }
+}
+
 fn current_selection(st: &State) -> Option<Sel> {
     if st.phase == Phase::Markup {
         return match st.drag {
@@ -1251,7 +1429,7 @@ fn current_selection(st: &State) -> Option<Sel> {
             _ => st.sel.map(Sel::Rect),
         };
     }
-    match st.mode {
+    match sel_mode(st) {
         Mode::Freeform => {
             if st.path.is_empty() {
                 None
@@ -1577,11 +1755,134 @@ fn dump_png(st: &State, i: usize, t: Option<f64>, path: &std::path::Path) {
 // Input
 
 /// Opens a menu under bar item `anchor`.
+fn show_toast(st: &mut State, text: &'static str, kind: ToastKind) {
+    st.toast = Some(Toast { text, kind });
+    if let Some(w) = st.wins.get(toolbar_win(st)) {
+        unsafe {
+            SetTimer(Some(w.hwnd), TIMER_TOAST, 3000, None);
+        }
+    }
+}
+
+/// Copies text: to the clipboard normally; in quiet test runs to
+/// `copied.txt` in the dump folder instead (the clipboard is shared with
+/// the user's desktop).
+fn put_text(st: &State, text: &str) -> bool {
+    if std::env::var_os("SNIP_RS_TEST_QUIET").is_some() {
+        if let Some(d) = dump_dir() {
+            let _ = std::fs::create_dir_all(&d);
+            let _ = std::fs::write(d.join("copied.txt"), text);
+        }
+        return true;
+    }
+    crate::clipboard::put_text(st.notify, text)
+}
+
+/// Colour picker click: copy the colour under `p` in the chosen format.
+fn copy_color(st: &mut State, p: Point) {
+    let Some(rgb) = pixel_at(st, p) else { return };
+    let text = st
+        .prefs
+        .color_format
+        .format((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    if put_text(st, &text) {
+        show_toast(st, tr(S::OvColorCopied), ToastKind::Success);
+    } else {
+        show_toast(st, tr(S::OvColorCopyFailed), ToastKind::Error);
+    }
+}
+
+/// Text extractor: copy the selected words, or all of them.
+fn copy_text(st: &mut State) {
+    if st.words.is_empty() {
+        return;
+    }
+    let rb = st.prefs.remove_line_breaks;
+    let text = st
+        .words
+        .selected_text(rb)
+        .unwrap_or_else(|| st.words.all_text(rb));
+    if put_text(st, &text) {
+        show_toast(st, tr(S::OvTextCopied), ToastKind::Success);
+    } else {
+        show_toast(st, tr(S::OvTextCopyFailed), ToastKind::Error);
+    }
+}
+
+fn word_slop(st: &State, p: Point) -> i32 {
+    geometry::to_px(4.0, st.wins[win_at(st, p)].mon.dpi)
+}
+
+/// OCR results handed from the worker thread to the UI thread.
+static OCR_RESULT: std::sync::Mutex<Option<(u64, Option<crate::ocr::Text>)>> =
+    std::sync::Mutex::new(None);
+
+/// Text extractor: scan `r` on a worker thread (OCR can take a while and
+/// the watchdog wants the UI thread responsive); WM_APP_OCR comes back.
+fn start_ocr(st: &mut State, r: Rect) {
+    st.ocr_gen += 1;
+    st.words = textsel::Words::default();
+    st.word_anchor = None;
+    st.sel = Some(r);
+    let min = geometry::to_px(16.0, st.wins[win_at(st, Point::new(r.left, r.top))].mon.dpi);
+    if r.width() < min || r.height() < min {
+        st.ocr_busy = false;
+        show_toast(st, tr(S::OvTooSmall), ToastKind::Error);
+        return;
+    }
+    let Some(Outcome::Image { frame, .. }) = finish_image(st, r, None) else {
+        return;
+    };
+    st.ocr_busy = true;
+    st.toast = None;
+    let gen = st.ocr_gen;
+    let hwnd = st.wins[toolbar_win(st)].hwnd.0 as isize;
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
+        }
+        let t = crate::ocr::recognize(&frame).ok();
+        *OCR_RESULT.lock().unwrap() = Some((gen, t));
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(hwnd as _)),
+                WM_APP_OCR,
+                WPARAM(gen as usize),
+                LPARAM(0),
+            );
+        }
+    });
+}
+
+fn ocr_done(st: &mut State) {
+    let Some((gen, text)) = OCR_RESULT.lock().unwrap().take() else {
+        return;
+    };
+    if gen != st.ocr_gen || st.aux != Aux::TextExtractor {
+        return;
+    }
+    st.ocr_busy = false;
+    let Some(sel) = st.sel else { return };
+    st.words = text
+        .map(|t| textsel::Words::from_ocr(&t, Point::new(sel.left, sel.top)))
+        .unwrap_or_default();
+    if st.words.is_empty() {
+        show_toast(st, tr(S::OvNoText), ToastKind::Error);
+    } else if st.prefs.auto_copy_text {
+        copy_text(st);
+    }
+}
+
 fn open_menu(st: &mut State, kind: MenuKind) {
     let anchor_id = match kind {
         MenuKind::Modes => Id::ModeDrop,
         MenuKind::Shapes => Id::Shapes,
         MenuKind::CaptureActions => Id::CaptureMenu,
+        MenuKind::Formats => Id::Format,
+        MenuKind::TextOptions => Id::Options,
     };
     let Some((win, anchor)) = bars(st).iter().find_map(|b| {
         b.items
@@ -1626,6 +1927,34 @@ fn open_menu(st: &mut State, kind: MenuKind) {
             // Not wired yet: drawn disabled (docs/decisions/overlay.md).
             items.push((Act::SaveTo, glyphs::SAVE, tr(S::OvSaveTo), false, false));
             items.push((Act::CopyOnly, glyphs::COPY, tr(S::OvCopyOnly), false, false));
+        }
+        MenuKind::Formats => {
+            for f in color::Format::ALL {
+                items.push((
+                    Act::Format(f),
+                    "",
+                    f.name(),
+                    st.prefs.color_format == f,
+                    true,
+                ));
+            }
+        }
+        MenuKind::TextOptions => {
+            let check = |on: bool| if on { glyphs::CHECK } else { " " };
+            items.push((
+                Act::AutoCopy,
+                check(st.prefs.auto_copy_text),
+                tr(S::OvAutoCopyText),
+                false,
+                true,
+            ));
+            items.push((
+                Act::RemoveBreaks,
+                check(st.prefs.remove_line_breaks),
+                tr(S::OvRemoveLineBreaks),
+                false,
+                true,
+            ));
         }
     }
     let dpi = st.wins[win].mon.dpi;
@@ -1842,6 +2171,43 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
                     open_menu(st, MenuKind::Shapes);
                 }
             }
+            Id::ColorPicker => {
+                reset_selection(st);
+                st.aux = Aux::ColorPicker;
+            }
+            Id::TextExtractor => {
+                reset_selection(st);
+                st.aux = Aux::TextExtractor;
+                show_toast(st, tr(S::OvDrawRegion), ToastKind::Info);
+            }
+            Id::Back => {
+                reset_selection(st);
+                st.aux = Aux::None;
+                st.toast = None;
+            }
+            Id::Format => {
+                if st
+                    .menu
+                    .as_ref()
+                    .is_some_and(|m| m.kind == MenuKind::Formats)
+                {
+                    st.menu = None;
+                } else {
+                    open_menu(st, MenuKind::Formats);
+                }
+            }
+            Id::Options => {
+                if st
+                    .menu
+                    .as_ref()
+                    .is_some_and(|m| m.kind == MenuKind::TextOptions)
+                {
+                    st.menu = None;
+                } else {
+                    open_menu(st, MenuKind::TextOptions);
+                }
+            }
+            Id::CopyAll => copy_text(st),
             Id::Undo => {
                 st.ink.undo();
             }
@@ -1861,6 +2227,18 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
                 Some(Act::Mode(m)) => return set_mode(st, m),
                 Some(Act::Shape(k)) => select_tool(st, InkTool::Shape(k)),
                 Some(Act::Capture) => return commit_markup(st),
+                Some(Act::Format(f)) => {
+                    st.prefs.color_format = f;
+                    prefs::save(&st.prefs);
+                }
+                Some(Act::AutoCopy) => {
+                    st.prefs.auto_copy_text = !st.prefs.auto_copy_text;
+                    prefs::save(&st.prefs);
+                }
+                Some(Act::RemoveBreaks) => {
+                    st.prefs.remove_line_breaks = !st.prefs.remove_line_breaks;
+                    prefs::save(&st.prefs);
+                }
                 _ => {}
             }
         }
@@ -1963,7 +2341,25 @@ fn on_down(hwnd: HWND, p: Point) -> Option<(HWND, Outcome)> {
             invalidate_all(st);
             return None;
         }
-        match st.mode {
+        if st.aux == Aux::ColorPicker {
+            copy_color(st, p);
+            invalidate_all(st);
+            return None;
+        }
+        if st.aux == Aux::TextExtractor {
+            if let Some(i) = st
+                .sel
+                .filter(|r| r.contains(p))
+                .and_then(|_| st.words.word_at(p, word_slop(st, p)))
+            {
+                st.drag = Drag::Words;
+                st.word_anchor = Some(i);
+                st.words.select(i, i);
+                invalidate_all(st);
+                return None;
+            }
+        }
+        match sel_mode(st) {
             Mode::Freeform => {
                 st.drag = Drag::Freeform;
                 st.path = vec![p];
@@ -2037,6 +2433,12 @@ fn on_move(p: Point) {
                 st.ink.erase_at((p.x as f32, p.y as f32), tol);
             }
             Drag::Slider => set_slider(st, p),
+            Drag::Words => {
+                if let (Some(a), Some(i)) = (st.word_anchor, st.words.word_at(p, word_slop(st, p)))
+                {
+                    st.words.select(a, i);
+                }
+            }
             _ => {}
         }
         if moved || prev_hover != st.hover {
@@ -2078,6 +2480,19 @@ fn on_up(p: Point, t_up: std::time::Instant) -> Option<(HWND, Outcome)> {
                 _ => {}
             }
             invalidate_all(st);
+            return None;
+        }
+        if st.aux == Aux::TextExtractor {
+            if drag == Drag::New {
+                let r = Rect::from_drag(st.start, p).intersect(&st.vrect);
+                if r.width() >= 2 && r.height() >= 2 {
+                    start_ocr(st, r);
+                }
+            }
+            invalidate_all(st);
+            return None;
+        }
+        if st.aux == Aux::ColorPicker {
             return None;
         }
         let markup = st.prefs.quick_markup && st.kind == Kind::Snip;
@@ -2181,7 +2596,11 @@ fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
                 }
                 _ => {}
             }
-        } else if ctrl && vk == 0x45 {
+        } else if st.aux == Aux::TextExtractor && ctrl && vk == 0x43 {
+            copy_text(st);
+        } else if st.aux == Aux::TextExtractor && ctrl && vk == 0x41 {
+            st.words.select_all();
+        } else if ctrl && vk == 0x45 && st.aux == Aux::None {
             toggle_markup(st);
         }
         invalidate_all(st);
@@ -2280,6 +2699,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_KEYDOWN | WM_KEYUP
             if is_animating() =>
         {
+            LRESULT(0)
+        }
+        WM_APP_OCR => {
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    ocr_done(st);
+                    invalidate_all(st);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_TOAST => {
+            let _ = KillTimer(Some(hwnd), TIMER_TOAST);
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    st.toast = None;
+                    invalidate_all(st);
+                }
+            });
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_ANIM => {

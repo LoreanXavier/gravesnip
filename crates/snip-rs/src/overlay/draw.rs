@@ -1060,3 +1060,214 @@ pub fn look(id: Id, hover: Option<Id>, pressed: Option<Id>, focused: Option<Id>)
         ..Default::default()
     }
 }
+
+/// Subtle button with an icon and a label (text extractor's "Copy all
+/// text").
+pub unsafe fn icon_text_button(cx: &Ctx, r: &Rect, glyph: &str, label: &str, l: Look) {
+    let fr = rf(r);
+    let rad = cx.pxf(4.0);
+    let (bg, fg) = if l.disabled {
+        (0, disabled_text(cx.pal))
+    } else if l.pressed {
+        (cx.pal.subtle_pressed(), cx.pal.subtle_pressed_text())
+    } else if l.hover {
+        (cx.pal.subtle_hover(), cx.pal.subtle_hover_text())
+    } else {
+        (0, cx.pal.text())
+    };
+    fill(cx.rt, fr, rad, bg);
+    let x = fr.left + cx.pxf(12.0);
+    let g = D2D_RECT_F {
+        left: x,
+        top: fr.top,
+        right: x + cx.pxf(16.0),
+        bottom: fr.bottom,
+    };
+    cx.fonts
+        .draw(cx.rt, Face::Icon, cx.pxf(16.0), glyph, g, fg, true);
+    let t = D2D_RECT_F {
+        left: x + cx.pxf(24.0),
+        top: fr.top,
+        right: fr.right,
+        bottom: fr.bottom,
+    };
+    cx.fonts
+        .draw(cx.rt, Face::Text, cx.pxf(14.0), label, t, fg, false);
+    focus(cx, r, l, 4.0);
+}
+
+/// InfoBar-like message centred under `below`: icon and one line of text.
+pub unsafe fn toast(cx: &Ctx, below: &Rect, glyph: &str, icon_argb: u32, text: &str) {
+    let size = cx.pxf(14.0);
+    let (tw, _) = cx.fonts.measure(Face::Text, size, text);
+    let h = cx.pxf(40.0);
+    let w = cx.pxf(16.0 + 16.0 + 12.0 + 16.0) + tw.ceil();
+    let x = ((below.left + below.right) as f32 / 2.0 - w / 2.0).round();
+    let y = below.bottom as f32 + cx.pxf(8.0);
+    let r = D2D_RECT_F {
+        left: x,
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    };
+    flyout_rect(cx, r);
+    let g = D2D_RECT_F {
+        left: x + cx.pxf(16.0),
+        top: y,
+        right: x + cx.pxf(32.0),
+        bottom: y + h,
+    };
+    cx.fonts
+        .draw(cx.rt, Face::Icon, cx.pxf(16.0), glyph, g, icon_argb, true);
+    let t = D2D_RECT_F {
+        left: x + cx.pxf(44.0),
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    };
+    cx.fonts
+        .draw(cx.rt, Face::Text, size, text, t, cx.pal.text(), false);
+}
+
+unsafe fn flyout_rect(cx: &Ctx, fr: D2D_RECT_F) {
+    let rad = cx.pxf(8.0);
+    fill(cx.rt, fr, rad, cx.pal.infobar_bg());
+    stroke(cx.rt, fr, rad, cx.pal.flyout_border(), 1.0);
+}
+
+/// Colour picker magnifier: `cells` x `cells` frame pixels around the
+/// pointer `at` (client px), zoomed into a 92 DIP rounded square, with the
+/// centre pixel outlined; under it the inspector with a 32 DIP swatch and
+/// the colour text. Placed down-right of the pointer, flipped at edges.
+pub unsafe fn magnifier(
+    cx: &Ctx,
+    bmp: &ID2D1Bitmap,
+    at: (i32, i32),
+    full: &Rect,
+    rgb: u32,
+    text: &str,
+) {
+    let rt = cx.rt;
+    let Ok(factory) = rt.GetFactory() else { return };
+    let cells = 11i32;
+    let size = cx.pxf(92.0);
+    let gap = cx.pxf(20.0);
+    let insp_h = cx.pxf(48.0);
+    let (tw, _) = cx.fonts.measure(Face::Semibold, cx.pxf(14.0), text);
+    let insp_w = (cx.pxf(8.0 + 32.0 + 12.0 + 12.0) + tw.ceil()).max(size);
+    let total_w = insp_w.max(size);
+    let total_h = size + cx.pxf(4.0) + insp_h;
+    let mut x = at.0 as f32 + gap;
+    let mut y = at.1 as f32 + gap;
+    if x + total_w > full.right as f32 {
+        x = at.0 as f32 - gap - total_w;
+    }
+    if y + total_h > full.bottom as f32 {
+        y = at.1 as f32 - gap - total_h;
+    }
+    let mx = (x + (total_w - size) / 2.0).round();
+    let my = y.round();
+    let dst = D2D_RECT_F {
+        left: mx,
+        top: my,
+        right: mx + size,
+        bottom: my + size,
+    };
+    let half = cells / 2;
+    let src = D2D_RECT_F {
+        left: (at.0 - half) as f32,
+        top: (at.1 - half) as f32,
+        right: (at.0 + half + 1) as f32,
+        bottom: (at.1 + half + 1) as f32,
+    };
+    let rad = cx.pxf(8.0);
+    fill(rt, dst, rad, 0xFF00_0000);
+    if let Ok(geo) = factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+        rect: dst,
+        radiusX: rad,
+        radiusY: rad,
+    }) {
+        if let Ok(layer) = rt.CreateLayer(None) {
+            let params = D2D1_LAYER_PARAMETERS {
+                contentBounds: dst,
+                geometricMask: std::mem::ManuallyDrop::new(Some(geo.into())),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                ..Default::default()
+            };
+            rt.PushLayer(&params, &layer);
+            rt.DrawBitmap(
+                bmp,
+                Some(&dst),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                Some(&src),
+            );
+            rt.PopLayer();
+            let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
+        }
+    }
+    let cell = size / cells as f32;
+    let c = D2D_RECT_F {
+        left: dst.left + cell * half as f32,
+        top: dst.top + cell * half as f32,
+        right: dst.left + cell * (half + 1) as f32,
+        bottom: dst.top + cell * (half + 1) as f32,
+    };
+    stroke(rt, c, 0.0, 0xFF00_0000, 1.0);
+    stroke(
+        rt,
+        D2D_RECT_F {
+            left: c.left - 1.0,
+            top: c.top - 1.0,
+            right: c.right + 1.0,
+            bottom: c.bottom + 1.0,
+        },
+        0.0,
+        0xFFFF_FFFF,
+        1.0,
+    );
+    stroke(rt, dst, rad, 0xFFFF_FFFF, cx.pxf(2.0));
+    let o = D2D_RECT_F {
+        left: dst.left - 1.0,
+        top: dst.top - 1.0,
+        right: dst.right + 1.0,
+        bottom: dst.bottom + 1.0,
+    };
+    stroke(rt, o, rad + 1.0, 0x6600_0000, 1.0);
+    // Inspector.
+    let ix = (x + (total_w - insp_w) / 2.0).round();
+    let iy = (dst.bottom + cx.pxf(4.0)).round();
+    let ir = D2D_RECT_F {
+        left: ix,
+        top: iy,
+        right: ix + insp_w,
+        bottom: iy + insp_h,
+    };
+    fill(rt, ir, rad, cx.pal.flyout_bg());
+    stroke(rt, ir, rad, cx.pal.flyout_border(), 1.0);
+    let s = D2D_RECT_F {
+        left: ix + cx.pxf(8.0),
+        top: iy + cx.pxf(8.0),
+        right: ix + cx.pxf(40.0),
+        bottom: iy + cx.pxf(40.0),
+    };
+    fill(rt, s, cx.pxf(4.0), 0xFF00_0000 | rgb);
+    stroke(rt, s, cx.pxf(4.0), cx.pal.bar_border(), 1.0);
+    let t = D2D_RECT_F {
+        left: ix + cx.pxf(52.0),
+        top: iy,
+        right: ir.right,
+        bottom: ir.bottom,
+    };
+    cx.fonts.draw(
+        rt,
+        Face::Semibold,
+        cx.pxf(14.0),
+        text,
+        t,
+        cx.pal.text(),
+        false,
+    );
+}

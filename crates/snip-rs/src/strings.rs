@@ -162,6 +162,8 @@ strings! {
     OvFormatTip => "Default color format", "Varsayılan renk biçimi";
     OvCopyAllText => "Copy all text", "Tüm metni kopyala";
     OvCopyAllTextTip => "Copy all text in the selected area", "Seçili alandaki tüm metni kopyala";
+    OvCopySelectedText => "Copy selected text", "Seçili metni kopyala";
+    OvColorFormat => "Color format", "Renk biçimi";
     OvMoreOptions => "More options", "Diğer seçenekler";
     OvCancelTip => "Cancel (Esc)", "İptal (Esc)";
     OvAutoCopyText => "Automatically copy text", "Metni otomatik olarak kopyala";

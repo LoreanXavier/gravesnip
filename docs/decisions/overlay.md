@@ -40,6 +40,10 @@ Newest at the bottom of each section.
   | Straight line | F4FC | E738 (horizontal line) |
   | Arrow | F2BD | EA4F (arrow up-left) |
 
+- **Colour picker (CP).** The eyedropper button on the capture bar swaps it for the original's colour picker bar: Back | format dropdown (HEX, RGB, HSL) | Cancel. The frozen frame is shown undimmed (ours: a dim would change what you see while picking). A 92 DIP magnifier (11 x 11 frame pixels, centre pixel outlined) and an inspector with a 32 DIP swatch and the value follow the pointer, flipping at screen edges. A click copies the value as text and shows "Color copied" under the bar; the overlay stays open for more picks (ours; the original's behaviour after a pick was not observed). The format persists.
+- **Text extractor (TX).** The text button swaps the bar for Back | Copy all text | More options | Cancel and shows "Draw a region to copy text". Drawing a rectangle runs Windows OCR on a worker thread (the watchdog needs the UI thread free); the result comes back as a posted message. Everything in the area but the recognised words is masked with TextActionsMaskFillBrush. Dragging across words selects them (accent highlight) and the button then reads "Copy selected text"; Ctrl+A selects all, Ctrl+C copies. More options has "Automatically copy text" and "Remove line breaks", both persisted. Regions under 16 DIP show "This region is too small to scan for text"; no words gives "There was no text detected". Lines are joined with CRLF, or spaces with line breaks removed.
+- **Toasts.** Confirmations and errors are an InfoBar-like box centred under the bar for 3 s (check, info or error glyph).
+
 ## Test hooks (outside the overlay's own files)
 
 All are environment variables and do nothing unless set.
@@ -55,6 +59,7 @@ All are environment variables and do nothing unless set.
 - `tests/overlay/hidden-snip.ps1` drives all of this on the hidden desktop with posted mouse and key messages.
 - With `SNIP_RS_TEST_DUMP`, the image an outcome would put on the clipboard is also written as `outcome.png`.
 - `SNIP_RS_INSTANCE` also gives the overlay its own `overlay.<name>.json`, so test runs never change the user's quick markup state.
+- With `SNIP_RS_TEST_QUIET`, text the colour picker or text extractor would copy goes to `copied.txt` in the dump folder instead of the clipboard.
 - hidden-snip.ps1 has a `keyup,vk` step; Ctrl shortcuts are sent as `key,17;key,69;keyup,17`.
 
 ## Pending visual checks (need the visible desktop, which is off-limits while the user works)

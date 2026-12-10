@@ -49,6 +49,9 @@ pub const UNDO: &str = "\u{E7A7}";
 pub const REDO: &str = "\u{E7A6}";
 pub const DELETE: &str = "\u{E74D}";
 pub const SAVE: &str = "\u{E74E}";
+pub const CHECK: &str = "\u{E73E}";
+pub const INFO: &str = "\u{E946}";
+pub const ERROR: &str = "\u{E783}";
 
 pub fn for_mode(m: Mode) -> &'static str {
     match m {
@@ -84,7 +87,7 @@ pub fn for_id(id: Id) -> &'static str {
 }
 
 #[cfg(test)]
-const ALL: [&str; 28] = [
+const ALL: [&str; 31] = [
     CAMERA,
     VIDEO,
     RECTANGLE,
@@ -113,6 +116,9 @@ const ALL: [&str; 28] = [
     REDO,
     DELETE,
     SAVE,
+    CHECK,
+    INFO,
+    ERROR,
 ];
 
 #[cfg(test)]
