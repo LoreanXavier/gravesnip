@@ -146,7 +146,12 @@ fn make_window(x: i32, y: i32, w: i32, h: i32) -> HWND {
 }
 
 /// Entry point from `recorder::start`. Returns at once.
-pub fn begin(region: Rect, monitor: Monitor, api: Option<(Option<String>, String)>) {
+pub fn begin(
+    region: Rect,
+    monitor: Monitor,
+    api: Option<(Option<String>, String)>,
+    audio: Option<(bool, bool)>,
+) {
     if S.with(|s| s.borrow().is_some()) {
         crate::metrics::note("recording_ignored", "already recording");
         return;
@@ -182,8 +187,8 @@ pub fn begin(region: Rect, monitor: Monitor, api: Option<(Option<String>, String
             rec: None,
             hover: None,
             pressed: None,
-            mic_on: settings.mic_on_by_default,
-            sys_on: settings.system_audio_on_by_default,
+            mic_on: audio.map_or(settings.mic_on_by_default, |a| a.0),
+            sys_on: audio.map_or(settings.system_audio_on_by_default, |a| a.1),
             discard: false,
             d2d,
             dwrite,

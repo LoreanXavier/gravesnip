@@ -417,7 +417,7 @@ unsafe fn ui_flow(
     };
     let t_begin = Instant::now();
     super::ui::test_snapshots(out.parent().map(|p| p.to_path_buf()));
-    super::ui::begin(region, mon, None);
+    super::ui::begin(region, mon, None, None);
     while !super::ui::test_recording() && t_begin.elapsed() < Duration::from_secs(10) {
         frame(&mut n);
     }
