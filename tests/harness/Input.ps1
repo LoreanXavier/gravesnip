@@ -1,0 +1,28 @@
+# Synthetic input and window helpers for the snip-rs test harness.
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
+public static class H {
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx, dy; public uint data, flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit, Size=40)] public struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public MOUSEINPUT mi; [FieldOffset(8)] public KEYBDINPUT ki; }
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int cb);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  static void Send(INPUT[] a) { SendInput((uint)a.Length, a, Marshal.SizeOf(typeof(INPUT))); }
+  static INPUT M(int x, int y, uint f) { var vx=GetSystemMetrics(76); var vy=GetSystemMetrics(77); var vw=GetSystemMetrics(78); var vh=GetSystemMetrics(79);
+    var i = new INPUT(); i.type=0; i.mi.dx = (int)Math.Round((x - vx) * 65535.0 / (vw - 1)); i.mi.dy = (int)Math.Round((y - vy) * 65535.0 / (vh - 1)); i.mi.flags = f | 0x8000 | 0x4000 | 0x1; return i; }
+  public static void Move(int x, int y) { Send(new[]{ M(x,y,0) }); }
+  public static void Down(int x, int y) { Send(new[]{ M(x,y,0), M(x,y,0x2) }); }
+  public static void Up(int x, int y) { Send(new[]{ M(x,y,0x4) }); }
+  public static void Key(ushort vk, bool ext) { var a = new INPUT[2]; a[0].type=1; a[0].ki.vk=vk; a[0].ki.flags = ext?1u:0u; a[1]=a[0]; a[1].ki.flags |= 2; Send(a); }
+  public static void Chord(ushort[] vks) { var l = new List<INPUT>(); foreach (var v in vks) { var i=new INPUT(); i.type=1; i.ki.vk=v; if (v==0x5B) i.ki.flags=1; l.Add(i);} for (int k=vks.Length-1;k>=0;k--) { var i=new INPUT(); i.type=1; i.ki.vk=vks[k]; i.ki.flags = 2 | (vks[k]==0x5B?1u:0u); l.Add(i);} Send(l.ToArray()); }
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+  public static int CountWindows(string cls) { int c = 0; EnumWindows((h,l) => { var sb = new StringBuilder(256); GetClassName(h, sb, 256); if (sb.ToString()==cls && IsWindowVisible(h)) c++; return true; }, IntPtr.Zero); return c; }
+}
+'@
+function Get-ClipImage { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::GetImage() }
+function Get-ClipFormats { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::GetDataObject().GetFormats() }

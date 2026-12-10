@@ -1,5 +1,75 @@
+#![windows_subsystem = "windows"]
+//! snip-rs: screen capture and recording for Windows.
+
+mod app;
+mod capture;
+mod clipboard;
+mod design;
+mod diagnose;
+mod editor;
+mod glyphs;
+mod imaging;
+mod instance;
+mod metrics;
+mod overlay;
+mod recorder;
+mod registration;
+mod sharing;
+mod strings;
+mod theme;
+mod toast;
+mod watchdog;
+
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+
 fn main() {
-    for a in std::env::args().skip(1) {
-        println!("{:?}", snip_core::uri::parse(&a));
+    let t0 = metrics::qpc();
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--after-watchdog").collect();
+    let first = args.first().map(String::as_str).unwrap_or("");
+    match first {
+        "--diagnose" => {
+            diagnose::run();
+            return;
+        }
+        "--register" => {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            let ok = registration::register().is_ok();
+            std::process::exit(if ok { 0 } else { 1 });
+        }
+        "--unregister" => {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            // Stop a running resident first so nothing holds the exe.
+            if instance::try_acquire().is_none() {
+                let _ = instance::forward(&instance::Forwarded { args: vec!["--quit".into()], cwd: String::new(), t0 });
+            }
+            registration::unregister();
+            return;
+        }
+        _ => {}
+    }
+    let msg = instance::Forwarded {
+        args,
+        cwd: std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
+        t0,
+    };
+    match instance::try_acquire() {
+        None => {
+            // Let the resident take the foreground we were given.
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+            }
+            let _ = instance::forward(&msg);
+        }
+        Some(lock) => {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            app::run(msg, lock);
+        }
     }
 }

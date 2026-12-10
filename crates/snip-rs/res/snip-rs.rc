@@ -1,0 +1,25 @@
+#include <winver.h>
+1 24 "snip-rs.manifest"
+1 ICON "app.ico"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "LoreanXavier"
+      VALUE "FileDescription", "snip-rs"
+      VALUE "FileVersion", "1.0.0"
+      VALUE "ProductName", "snip-rs"
+      VALUE "ProductVersion", "1.0.0"
+      VALUE "OriginalFilename", "snip-rs.exe"
+      VALUE "LegalCopyright", "MIT License"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

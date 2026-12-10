@@ -1,0 +1,476 @@
+//! The resident process: one hidden window that receives forwarded
+//! launches, owns the clipboard, and drives overlay, toast and save.
+
+use crate::capture::{self, Capturer, Frame};
+use crate::clipboard;
+use crate::instance::{self, Forwarded, InstanceLock};
+use crate::metrics;
+use crate::overlay::{self, Kind, Outcome, WM_APP_OVERLAY_DONE};
+use crate::registration;
+use crate::toast::{self, WM_APP_TOAST_CLICK};
+use snip_core::settings::{Settings, Theme};
+use snip_core::uri::{self, Mode, ModeSet, Request, Status};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU64, Ordering};
+use std::sync::Mutex;
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const WM_APP_FORWARD: u32 = WM_APP + 1;
+const TIMER_HEARTBEAT: usize = 1;
+const TIMER_DELAY: usize = 2;
+
+static QUEUE: Mutex<VecDeque<Forwarded>> = Mutex::new(VecDeque::new());
+static RESIDENT: AtomicU64 = AtomicU64::new(0);
+static THEME: AtomicI8 = AtomicI8::new(-1);
+pub static HEARTBEAT: AtomicU64 = AtomicU64::new(0);
+pub static OVERLAY_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn theme_override() -> Option<bool> {
+    match THEME.load(Ordering::Relaxed) {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// A capture started through the launch API waits for its answer here.
+struct ApiCall {
+    redirect: Option<String>,
+    correlation: String,
+    video: bool,
+}
+
+struct App {
+    hwnd: HWND,
+    capturer: Option<Capturer>,
+    settings: Settings,
+    settings_path: PathBuf,
+    api: Option<ApiCall>,
+    pending: Option<(overlay::Request, u64)>,
+    captures: Vec<PathBuf>,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(f)))
+}
+
+pub fn local_app_data() -> PathBuf {
+    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(|| std::env::temp_dir())
+}
+
+pub fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+        s.map(PathBuf::from)
+    }
+}
+
+pub fn screenshots_dir(s: &Settings) -> PathBuf {
+    s.screenshot_folder
+        .clone()
+        .or_else(|| known_folder(&FOLDERID_Screenshots))
+        .or_else(|| known_folder(&FOLDERID_Pictures).map(|p| p.join("Screenshots")))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+pub fn recordings_dir(s: &Settings) -> PathBuf {
+    s.recording_folder
+        .clone()
+        .or_else(|| known_folder(&FOLDERID_Videos).map(|p| p.join("Screen Recordings")))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// File name in the original's pattern: "Screenshot 2026-12-10 064512.png".
+pub fn timestamp_name(prefix: &str, ext: &str) -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{prefix} {:04}-{:02}-{:02} {:02}{:02}{:02}.{ext}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
+}
+
+fn unique(dir: &std::path::Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    (1..)
+        .map(|i| dir.join(format!("{stem} ({i}).{ext}")))
+        .find(|p| !p.exists())
+        .unwrap()
+}
+
+pub fn run(first: Forwarded, lock: InstanceLock) {
+    let settings_path = Settings::default_path(&local_app_data());
+    let settings = Settings::load(&settings_path);
+    apply_theme(&settings);
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst.into(),
+            lpszClassName: w!("snip-rs.resident"),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        overlay::register_class();
+        crate::editor::register_class();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("snip-rs.resident"),
+            w!("snip-rs"),
+            WS_OVERLAPPED,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(hinst.into()),
+            None,
+        )
+        .expect("resident window");
+        RESIDENT.store(hwnd.0 as u64, Ordering::SeqCst);
+        // Warm everything the hot path needs before the first hotkey.
+        let capturer = Capturer::new().ok();
+        APP.with(|a| {
+            *a.borrow_mut() = Some(App {
+                hwnd,
+                capturer,
+                settings,
+                settings_path,
+                api: None,
+                pending: None,
+                captures: Vec::new(),
+            })
+        });
+        let _ = SetTimer(Some(hwnd), TIMER_HEARTBEAT, 500, None);
+        crate::watchdog::start();
+        instance::serve(|m| {
+            QUEUE.lock().unwrap().push_back(m);
+            let h = HWND(RESIDENT.load(Ordering::SeqCst) as _);
+            unsafe {
+                let _ = PostMessageW(Some(h), WM_APP_FORWARD, WPARAM(0), LPARAM(0));
+            }
+        });
+        QUEUE.lock().unwrap().push_back(first);
+        let _ = PostMessageW(Some(hwnd), WM_APP_FORWARD, WPARAM(0), LPARAM(0));
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if crate::editor::pre_translate(&msg) {
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        clipboard::render_all(hwnd);
+    }
+    drop(lock);
+}
+
+fn apply_theme(s: &Settings) {
+    THEME.store(
+        match s.theme {
+            Theme::System => -1,
+            Theme::Light => 0,
+            Theme::Dark => 1,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+fn dispatch(m: Forwarded) {
+    let first = m.args.first().cloned().unwrap_or_default();
+    match first.as_str() {
+        "--background" => {}
+        "--quit" => unsafe { PostQuitMessage(0) },
+        "--settings" => crate::editor::open_settings(),
+        "" => crate::editor::open_home(),
+        a if a.to_ascii_lowercase().starts_with("ms-screenclip:") || a.to_ascii_lowercase().starts_with("ms-screensketch:") => {
+            handle_uri(a, m.t0)
+        }
+        a => {
+            let p = PathBuf::from(a);
+            let p = if p.is_relative() { PathBuf::from(&m.cwd).join(p) } else { p };
+            if p.is_file() {
+                crate::editor::open_file(&p);
+            } else {
+                crate::editor::open_home();
+            }
+        }
+    }
+}
+
+fn respond(redirect: &Option<String>, status: Status, corr: &str, token: Option<&str>, discover: Option<&str>) {
+    if let Some(r) = redirect {
+        let u = uri::response_uri(r, status, corr, token, discover);
+        registration::shell_open(&u);
+    }
+}
+
+fn new_correlation() -> String {
+    windows::core::GUID::new()
+        .map(|g| format!("{g:?}").to_ascii_lowercase())
+        .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".into())
+}
+
+fn handle_uri(u: &str, t0: u64) {
+    match uri::parse(u) {
+        Err(e) => {
+            let corr = e.correlation_id.unwrap_or_else(new_correlation);
+            respond(&e.redirect_uri, Status::BadRequest, &corr, None, None);
+        }
+        Ok(Request::Discover { common }) => {
+            let corr = common.correlation_id.unwrap_or_else(new_correlation);
+            respond(&common.redirect_uri, Status::Success, &corr, None, Some(&uri::discover_json()));
+        }
+        Ok(Request::Edit { file, .. }) => match file {
+            Some(f) => crate::editor::open_file(std::path::Path::new(&f)),
+            None => crate::editor::open_home(),
+        },
+        Ok(Request::Capture { video, mode, enabled, common, .. }) => {
+            // A newer request replaces an unanswered one; tell the old
+            // caller it was cancelled so it is not left waiting.
+            let prev = with_app(|a| a.api.take()).flatten();
+            if let Some(p) = prev {
+                respond(&p.redirect, Status::Cancelled, &p.correlation, None, None);
+            }
+            let corr = common.correlation_id.clone().unwrap_or_else(new_correlation);
+            with_app(|a| a.api = Some(ApiCall { redirect: common.redirect_uri.clone(), correlation: corr, video }));
+            let req = overlay::Request {
+                mode,
+                enabled,
+                kind: if video { Kind::Record } else { Kind::Snip },
+                allow_kind_switch: enabled.contains(Mode::RectangleRecord) && enabled.union(ModeSet::RECORD_ALL) != ModeSet::RECORD_ALL,
+            };
+            start_capture(req, 0, t0);
+        }
+        Ok(Request::Shell { mode, delay_seconds, .. }) => {
+            let last = with_app(|a| a.settings.last_mode.clone()).flatten();
+            let mode = mode.unwrap_or(match last.as_deref() {
+                Some("window") => Mode::Window,
+                Some("freeform") => Mode::Freeform,
+                _ => Mode::Rectangle,
+            });
+            let req = overlay::Request { mode, enabled: ModeSet::ALL, kind: Kind::Snip, allow_kind_switch: true };
+            start_capture(req, delay_seconds.unwrap_or(0), t0);
+        }
+    }
+}
+
+pub fn start_capture(req: overlay::Request, delay: u32, t0: u64) {
+    if overlay::is_open() {
+        // Bug fix 1: a trigger while the overlay is up restarts the
+        // selection on the same overlay. No new window, no new process.
+        overlay::restart(req);
+        metrics::event("overlay_restart", &[]);
+        return;
+    }
+    if delay > 0 {
+        with_app(|a| {
+            a.pending = Some((req, t0));
+            unsafe {
+                let _ = SetTimer(Some(a.hwnd), TIMER_DELAY, delay * 1000, None);
+            }
+        });
+        return;
+    }
+    let got = with_app(|a| {
+        let ms = capture::monitors();
+        let t = std::time::Instant::now();
+        let frames = match a.capturer.as_mut() {
+            Some(c) => c.capture_all(&ms, None),
+            None => ms.iter().map(|m| capture::gdi(&m.rect).unwrap_or_else(|_| Frame { width: 1, height: 1, stride: 4, bgra: vec![0, 0, 0, 255] })).collect(),
+        };
+        let backend = a.capturer.as_ref().map(|c| format!("{:?}", c.last_backend)).unwrap_or("Gdi".into());
+        (a.hwnd, ms, frames, t.elapsed().as_secs_f64() * 1000.0, backend)
+    });
+    let Some((hwnd, ms, frames, cap_ms, backend)) = got else { return };
+    overlay::open(hwnd, ms, frames, req);
+    OVERLAY_OPEN.store(true, Ordering::SeqCst);
+    unsafe {
+        let _ = DwmFlush();
+    }
+    let since_launch = if t0 != 0 { metrics::qpc_ms_since(t0) } else { -1.0 };
+    metrics::event(
+        "overlay_shown",
+        &[("capture_ms", cap_ms), ("launch_to_visible_ms", since_launch)],
+    );
+    metrics::note("capture_backend", &backend);
+}
+
+fn on_overlay_done() {
+    OVERLAY_OPEN.store(false, Ordering::SeqCst);
+    let Some(o) = overlay::take_outcome() else { return };
+    let api = with_app(|a| a.api.take()).flatten();
+    match o {
+        Outcome::Cancelled => {
+            if let Some(c) = api {
+                respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
+            }
+        }
+        Outcome::Image { frame, mode, t_release, .. } => {
+            let hwnd = with_app(|a| a.hwnd).unwrap();
+            // Bug fix 2: clipboard first, before anything else runs.
+            let copied = clipboard::put_image(hwnd, frame.clone());
+            let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
+            metrics::event("clipboard_set", &[("mouseup_to_clipboard_ms", clip_ms), ("ok", copied as i32 as f64), ("w", frame.width as f64), ("h", frame.height as f64)]);
+            let (auto_save, dir, id) = with_app(|a| {
+                a.settings.last_mode = Some(
+                    match mode {
+                        Mode::Window => "window",
+                        Mode::Freeform => "freeform",
+                        _ => "rectangle",
+                    }
+                    .into(),
+                );
+                let _ = a.settings.save(&a.settings_path);
+                a.captures.push(PathBuf::new());
+                (a.settings.auto_save_screenshots, screenshots_dir(&a.settings), a.captures.len() - 1)
+            })
+            .unwrap();
+            let api_corr = api.map(|c| (c.redirect, c.correlation));
+            let h = hwnd.0 as isize;
+            std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));
+        }
+        Outcome::RecordRegion { rect, monitor } => {
+            crate::recorder::start(rect, monitor, api.map(|c| (c.redirect, c.correlation)));
+        }
+        Outcome::TextExtract { frame, .. } => {
+            crate::editor::open_frame(frame, None);
+        }
+    }
+}
+
+/// Everything that is not on the clipboard path: save, toast, API reply.
+fn after_capture(hwnd: HWND, id: usize, frame: Frame, auto_save: bool, dir: PathBuf, api: Option<(Option<String>, String)>) {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    let path = if auto_save {
+        let _ = std::fs::create_dir_all(&dir);
+        let p = unique(&dir, &timestamp_name("Screenshot", "png"));
+        crate::imaging::save(&frame, &p).ok().map(|_| p)
+    } else {
+        None
+    };
+    let thumb = path.clone().or_else(|| {
+        let d = local_app_data().join("snip-rs").join("temp");
+        let _ = std::fs::create_dir_all(&d);
+        let p = d.join(format!("capture-{id}.png"));
+        crate::imaging::save(&frame, &p).ok().map(|_| p)
+    });
+    if let Some(t) = &thumb {
+        let t2 = t.clone();
+        unsafe {
+            let b = Box::new((id, t2));
+            let _ = PostMessageW(Some(hwnd), WM_APP + 30, WPARAM(0), LPARAM(Box::into_raw(b) as isize));
+        }
+        let _ = toast::show_capture(hwnd, id, t, path.is_some(), false);
+    }
+    if let Some((redirect, corr)) = api {
+        let token = thumb.as_ref().and_then(|p| crate::sharing::file_token(p).ok());
+        match token {
+            Some(t) => respond(&redirect, Status::Success, &corr, Some(&t), None),
+            None => respond(&redirect, Status::Internal, &corr, None, None),
+        }
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_APP_FORWARD => {
+            loop {
+                let m = QUEUE.lock().unwrap().pop_front();
+                match m {
+                    Some(m) => dispatch(m),
+                    None => break,
+                }
+            }
+            LRESULT(0)
+        }
+        WM_APP_OVERLAY_DONE => {
+            on_overlay_done();
+            LRESULT(0)
+        }
+        WM_APP_TOAST_CLICK => {
+            let p = with_app(|a| a.captures.get(wp.0).cloned()).flatten();
+            if let Some(p) = p.filter(|p| p.exists()) {
+                crate::editor::open_file(&p);
+            }
+            LRESULT(0)
+        }
+        m if m == WM_APP + 30 => {
+            let b = Box::from_raw(lp.0 as *mut (usize, PathBuf));
+            with_app(|a| {
+                if let Some(slot) = a.captures.get_mut(b.0) {
+                    *slot = b.1.clone();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wp.0 == TIMER_HEARTBEAT {
+                HEARTBEAT.store(metrics::now_ms(), Ordering::Relaxed);
+            } else if wp.0 == TIMER_DELAY {
+                let _ = KillTimer(Some(hwnd), TIMER_DELAY);
+                if let Some((req, t0)) = with_app(|a| a.pending.take()).flatten() {
+                    start_capture(req, 0, t0);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_RENDERFORMAT => {
+            clipboard::render(wp.0 as u32);
+            LRESULT(0)
+        }
+        WM_RENDERALLFORMATS => {
+            clipboard::render_all(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROYCLIPBOARD => {
+            clipboard::release();
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            crate::editor::theme_changed();
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+pub fn settings() -> Settings {
+    with_app(|a| a.settings.clone()).unwrap_or_default()
+}
+
+pub fn update_settings(f: impl FnOnce(&mut Settings)) {
+    with_app(|a| {
+        f(&mut a.settings);
+        let _ = a.settings.save(&a.settings_path);
+        apply_theme(&a.settings);
+        registration::set_start_at_login(a.settings.start_at_login);
+    });
+}
+
+pub fn resident_hwnd() -> HWND {
+    HWND(RESIDENT.load(Ordering::SeqCst) as _)
+}
+
+#[allow(dead_code)]
+fn _h(_: HSTRING) {}
