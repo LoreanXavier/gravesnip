@@ -19,7 +19,7 @@ fn hwnd(h: isize) -> HWND {
     HWND(h as _)
 }
 
-fn temp_dir() -> PathBuf {
+pub(super) fn temp_dir() -> PathBuf {
     let d = crate::app::local_app_data().join("snip-rs").join("temp");
     let _ = std::fs::create_dir_all(&d);
     d
@@ -27,7 +27,7 @@ fn temp_dir() -> PathBuf {
 
 /// Test scripts run on a hidden desktop of the same session, whose
 /// clipboard is the user's: they never touch it.
-fn scripted() -> bool {
+pub(super) fn scripted() -> bool {
     std::env::var_os("SNIP_RS_EDITOR_SCRIPT").is_some()
 }
 
@@ -137,6 +137,56 @@ fn save_dialog(owner: HWND, dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Save dialog for one file type (the recording player's MP4 and GIF).
+pub(super) fn save_one(
+    owner: HWND,
+    dir: &Path,
+    filter: &str,
+    ext: &str,
+    name: &str,
+) -> Option<PathBuf> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+        FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH,
+    };
+    let (fname, fspec, fext) = (
+        HSTRING::from(filter),
+        HSTRING::from(format!("*.{ext}")),
+        HSTRING::from(ext),
+    );
+    unsafe {
+        let d: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let specs = [COMDLG_FILTERSPEC {
+            pszName: PCWSTR(fname.as_ptr()),
+            pszSpec: PCWSTR(fspec.as_ptr()),
+        }];
+        d.SetFileTypes(&specs).ok()?;
+        d.SetDefaultExtension(&fext).ok()?;
+        let opts = d.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT;
+        d.SetOptions(opts).ok()?;
+        d.SetFileName(&HSTRING::from(name)).ok()?;
+        let _ = std::fs::create_dir_all(dir);
+        if let Ok(item) =
+            SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None)
+        {
+            let _ = d.SetFolder(&item);
+        }
+        d.Show(Some(owner)).ok()?;
+        let item = d.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        let mut path = PathBuf::from(s?);
+        if path.extension().is_none() {
+            path.set_extension(ext);
+        }
+        Some(path)
+    }
+}
+
 pub fn edit_in_paint(w: &mut Win) {
     let Some(f) = w.export() else { return };
     let p = temp_dir().join(crate::app::timestamp_name("Paint", "png"));
@@ -147,7 +197,7 @@ pub fn edit_in_paint(w: &mut Win) {
     }
 }
 
-fn shell_exec(owner: HWND, file: &str, args: &str) -> bool {
+pub(super) fn shell_exec(owner: HWND, file: &str, args: &str) -> bool {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let r = unsafe {
@@ -247,10 +297,10 @@ type Agile = windows_core::AgileReference<Item>;
 /// must be `Send + Sync` and `IStorageItem` is neither, so the items are
 /// held as agile references (storage items are agile objects).
 #[windows_core::implement(windows_collections::IIterable<windows::Storage::IStorageItem>)]
-struct StorageItems(Vec<Agile>);
+pub(super) struct StorageItems(Vec<Agile>);
 
 impl StorageItems {
-    fn of(item: Item) -> windows_core::Result<windows_collections::IIterable<Item>> {
+    pub(super) fn of(item: Item) -> windows_core::Result<windows_collections::IIterable<Item>> {
         Ok(StorageItems(vec![windows_core::AgileReference::new(&item)?]).into())
     }
 }

@@ -1,15 +1,18 @@
 //! Media work for the recording player that does not touch XAML: reading a
-//! video's duration and size, and writing a trimmed copy. Runs on worker
-//! threads (blocking WinRT calls), never on the XAML thread.
+//! video's duration and size, writing a trimmed copy, and putting the file
+//! on the clipboard. Probe and trim block, so they run on worker threads,
+//! never on the XAML thread.
 
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
-use windows::core::{Result, HSTRING};
+use windows::core::{w, Result, HSTRING};
 use windows::Foundation::TimeSpan;
 use windows::Media::Editing::{MediaClip, MediaComposition};
 use windows::Media::MediaProperties::MediaEncodingProfile;
 use windows::Media::Transcoding::TranscodeFailureReason;
 use windows::Storage::StorageFile;
+use windows::Win32::Foundation::{HANDLE, HWND};
 
 /// What the player needs to know about a file.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,6 +94,80 @@ pub fn trim(src: &Path, out: &Path, start: Duration, end: Duration) -> Result<()
     Ok(())
 }
 
+/// DROPFILES block for `paths`: header, then NUL-separated wide paths and
+/// a final NUL.
+pub fn drop_files(paths: &[&Path]) -> Vec<u8> {
+    let mut wide: Vec<u16> = Vec::new();
+    for p in paths {
+        wide.extend(p.as_os_str().encode_wide());
+        wide.push(0);
+    }
+    wide.push(0);
+    // DROPFILES: pFiles, pt.x, pt.y, fNC, fWide.
+    let mut b = Vec::with_capacity(20 + wide.len() * 2);
+    for v in [20u32, 0, 0, 0, 1] {
+        b.extend(v.to_le_bytes());
+    }
+    for w in wide {
+        b.extend(w.to_le_bytes());
+    }
+    b
+}
+
+/// Puts files on the clipboard as a copy (Explorer, chat and mail paste
+/// the file itself).
+pub fn put_files(owner: HWND, paths: &[&Path]) -> bool {
+    use windows::Win32::Foundation::GlobalFree;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Ole::CF_HDROP;
+    let global = |bytes: &[u8]| unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
+        let p = GlobalLock(h) as *mut u8;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+        let _ = GlobalUnlock(h);
+        Some(h)
+    };
+    let Some(files) = global(&drop_files(paths)) else {
+        return false;
+    };
+    // DROPEFFECT_COPY.
+    let Some(effect) = global(&1u32.to_le_bytes()) else {
+        unsafe {
+            let _ = GlobalFree(Some(files));
+        }
+        return false;
+    };
+    unsafe {
+        let mut open = false;
+        for _ in 0..50 {
+            if OpenClipboard(Some(owner)).is_ok() {
+                open = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if !open {
+            let _ = GlobalFree(Some(files));
+            let _ = GlobalFree(Some(effect));
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(files.0))).is_ok();
+        if !ok {
+            let _ = GlobalFree(Some(files));
+        }
+        let fmt = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+        if SetClipboardData(fmt, Some(HANDLE(effect.0))).is_err() {
+            let _ = GlobalFree(Some(effect));
+        }
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +194,19 @@ mod tests {
         let d = after.duration.as_secs_f64();
         assert!((d - 2.0).abs() < 0.15, "trimmed to {d} s");
         let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn drop_files_layout() {
+        let b = drop_files(&[Path::new("C:\\a.mp4")]);
+        assert_eq!(&b[..4], &20u32.to_le_bytes());
+        assert_eq!(&b[16..20], &1u32.to_le_bytes());
+        let wide: Vec<u16> = b[20..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        assert_eq!(String::from_utf16_lossy(&wide), "C:\\a.mp4\0\0");
     }
 }

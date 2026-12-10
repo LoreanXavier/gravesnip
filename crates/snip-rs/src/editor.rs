@@ -21,7 +21,21 @@ pub fn open_settings() {
 }
 
 pub fn open_file(p: &Path) {
-    crate::ui::editor::open_path(p);
+    if is_video(p) {
+        open_video(p);
+    } else {
+        crate::ui::editor::open_path(p);
+    }
+}
+
+fn is_video(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+}
+
+/// Opens a screen recording in the main window's player (after a
+/// recording, or from its notification).
+pub fn open_video(p: &Path) {
+    crate::ui::player::open(p.to_path_buf());
 }
 
 pub fn open_frame(f: Frame, p: Option<&Path>) {

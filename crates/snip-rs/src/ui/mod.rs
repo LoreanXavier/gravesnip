@@ -17,7 +17,9 @@ mod editor_xaml;
 pub mod firstrun;
 pub mod home;
 pub mod markup;
+pub mod player;
 pub mod player_media;
+mod player_xaml;
 pub mod settings;
 
 use snip_xaml as x;

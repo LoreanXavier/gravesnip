@@ -17,7 +17,6 @@ mod ui;
 pub use audio::list_mics;
 #[allow(unused_imports)]
 pub use engine::{encoder_report, encoders_available, EncoderInfo, Recording, StartInfo, Stats};
-#[allow(unused_imports)]
 pub use gif::export_gif;
 
 use crate::capture::Monitor;

@@ -105,6 +105,21 @@ pub fn has_doc(hwnd: HWND) -> bool {
     WINS.with(|ws| ws.borrow().iter().any(|w| w.hwnd == hwnd))
 }
 
+/// The window shows an image or a recording.
+pub fn has_content(hwnd: HWND) -> bool {
+    has_doc(hwnd) || super::player::has_video(hwnd)
+}
+
+/// Unsaved work in the window (edits, or a recording not yet saved) that
+/// the ask-to-save setting covers.
+fn needs_save(hwnd: HWND) -> bool {
+    let edited = with(key(hwnd), |w| {
+        w.ed.history.dirty() && w.ed.history.can_undo()
+    })
+    .unwrap_or(false);
+    (edited || super::player::unsaved(hwnd)) && crate::app::settings().ask_to_save_edited
+}
+
 impl Win {
     pub(super) fn el<T: Interface>(&self, name: &str) -> Option<T> {
         find::<T>(&self.ink, name)
@@ -1566,7 +1581,7 @@ pub fn open(frame: Frame, path: Option<PathBuf>) {
         return;
     };
     let multi = crate::app::settings().multiple_windows;
-    let hwnd = if multi && has_doc(main) {
+    let hwnd = if multi && has_content(main) {
         super::home::new_window().unwrap_or(main)
     } else {
         main
@@ -1580,6 +1595,7 @@ pub(super) fn load_into(hwnd: HWND, frame: Frame, path: Option<PathBuf>) {
     let h = key(hwnd);
     let go = move || {
         let hwnd = HWND(h as _);
+        super::player::drop_win(hwnd);
         let existing = with(h, |w| replace(w, &frame, path.clone()).is_ok());
         let ok = match existing {
             Some(ok) => ok,
@@ -1621,9 +1637,7 @@ fn open_failed(hwnd: HWND) {
 /// Cancel dialog (Cancel drops `then`).
 pub(super) fn ask_to_save(hwnd: HWND, then: impl FnOnce() + Send + 'static) {
     let h = key(hwnd);
-    let need = with(h, |w| w.ed.history.dirty() && w.ed.history.can_undo()).unwrap_or(false)
-        && crate::app::settings().ask_to_save_edited;
-    if !need {
+    if !needs_save(hwnd) {
         then();
         return;
     }
@@ -1651,7 +1665,12 @@ pub(super) fn ask_to_save(hwnd: HWND, then: impl FnOnce() + Send + 'static) {
             };
             super::run(move || match r {
                 x::ContentDialogResult::Primary => {
-                    if super::editor_cmds::save_as(h) {
+                    let saved = if super::player::has_video(HWND(h as _)) {
+                        super::player::save_as(h)
+                    } else {
+                        super::editor_cmds::save_as(h)
+                    };
+                    if saved {
                         then();
                     }
                 }
@@ -1671,21 +1690,26 @@ pub(super) fn ask_to_save(hwnd: HWND, then: impl FnOnce() + Send + 'static) {
 /// save dialog closes it later).
 pub fn confirm_close(hwnd: HWND) -> bool {
     let h = key(hwnd);
-    let need = with(h, |w| w.ed.history.dirty() && w.ed.history.can_undo()).unwrap_or(false)
-        && crate::app::settings().ask_to_save_edited;
-    if !need {
+    if !needs_save(hwnd) {
         drop_win(hwnd);
+        super::player::drop_win(hwnd);
         return true;
     }
     ask_to_save(hwnd, move || {
         let hwnd = HWND(h as _);
         drop_win(hwnd);
+        super::player::drop_win(hwnd);
         super::home::forget(hwnd);
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
         }
     });
     false
+}
+
+/// Forgets the window's image (a recording replaces it).
+pub(super) fn forget(hwnd: HWND) {
+    drop_win(hwnd);
 }
 
 fn drop_win(hwnd: HWND) {
@@ -1708,7 +1732,7 @@ pub fn open_path(p: &Path) {
         }
         Err(_) => {
             if let Some(main) = super::home::main_window() {
-                super::home::show_editor(main, has_doc(main));
+                super::home::show_view(main, super::home::content_view(main));
                 super::show(main);
                 open_failed(main);
             }

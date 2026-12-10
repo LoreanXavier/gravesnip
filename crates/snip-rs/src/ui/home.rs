@@ -124,8 +124,10 @@ fn page_xaml() -> String {
     <Button x:Name="TextExtractor" Width="36" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
   </StackPanel>
   <Grid x:Name="EditorMiddle" Grid.Column="1"/>
+  <Grid x:Name="PlayerMiddle" Grid.Column="1" HorizontalAlignment="Center" Visibility="Collapsed"/>
   <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
   <Grid x:Name="EditorRight"/>
+  <Grid x:Name="PlayerRight" Visibility="Collapsed"/>
   <Button x:Name="More" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
     {more}
     <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight">
@@ -139,6 +141,7 @@ fn page_xaml() -> String {
   <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14"/>
 </Grid>
 <Grid x:Name="EditorBody" Grid.Row="1" Visibility="Collapsed"/>
+<Grid x:Name="PlayerBody" Grid.Row="1" Visibility="Collapsed"/>
 <Grid x:Name="SettingsHost" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"/>
 </Grid>"#,
         new_tip = tip(tr(S::NewTip)),
@@ -263,20 +266,49 @@ pub fn forget(hwnd: HWND) {
     }
 }
 
-/// Switches a window between the landing hint and the editor.
-pub fn show_editor(hwnd: HWND, on: bool) {
+/// What a window's content area shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Landing,
+    Editor,
+    Player,
+}
+
+/// The view for what a window holds: a recording, an image, or nothing.
+pub fn content_view(hwnd: HWND) -> View {
+    if super::player::has_video(hwnd) {
+        View::Player
+    } else if super::editor::has_doc(hwnd) {
+        View::Editor
+    } else {
+        View::Landing
+    }
+}
+
+/// Switches a window between the landing hint, the editor and the
+/// recording player.
+pub fn show_view(hwnd: HWND, v: View) {
     if let Some(root) = page(hwnd) {
+        let (ed, pl) = (v == View::Editor, v == View::Player);
         set_visible(&root, "SettingsHost", false);
         set_visible(&root, "TopBar", true);
-        set_visible(&root, "Landing", !on);
-        set_visible(&root, "EditorBody", on);
-        set_visible(&root, "EditorMiddle", on);
-        set_visible(&root, "EditorRight", on);
-        set_visible(&root, "More", !on);
+        set_visible(&root, "Landing", v == View::Landing);
+        set_visible(&root, "EditorBody", ed);
+        set_visible(&root, "EditorMiddle", ed);
+        set_visible(&root, "EditorRight", ed);
+        set_visible(&root, "PlayerBody", pl);
+        set_visible(&root, "PlayerMiddle", pl);
+        set_visible(&root, "PlayerRight", pl);
+        set_visible(&root, "More", v == View::Landing);
         // The editor's own Scan text replaces the text extractor button.
-        set_visible(&root, "TextSep", !on);
-        set_visible(&root, "TextExtractor", !on);
+        set_visible(&root, "TextSep", !ed);
+        set_visible(&root, "TextExtractor", !ed);
     }
+}
+
+/// Switches a window between the landing hint and the editor.
+pub fn show_editor(hwnd: HWND, on: bool) {
+    show_view(hwnd, if on { View::Editor } else { View::Landing });
 }
 
 /// Opens the settings page in the main window (from any window).
@@ -338,9 +370,7 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
                 };
                 let ctrl =
                     unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0 };
-                if !ctrl || a.Key().map(|k| k.0).unwrap_or(0) != 86 {
-                    return;
-                }
+                let k = a.Key().map(|k| k.0).unwrap_or(0);
                 let me = s.cast::<windows_core::IUnknown>().ok();
                 let Some(h) = ROOT.with(|r| {
                     r.borrow()
@@ -351,7 +381,16 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
                     return;
                 };
                 let hwnd = HWND(h as _);
-                if !super::editor::has_doc(hwnd) && super::editor::paste(hwnd) {
+                if content_view(hwnd) == View::Player && settings_hidden(hwnd) {
+                    if super::player::on_key(h, k, ctrl) {
+                        let _ = a.SetHandled(true);
+                    }
+                    return;
+                }
+                if !ctrl || k != 86 {
+                    return;
+                }
+                if !super::editor::has_content(hwnd) && super::editor::paste(hwnd) {
                     let _ = a.SetHandled(true);
                 }
             })
@@ -416,13 +455,15 @@ pub fn open_settings() {
 }
 
 fn show_home() {
-    let editing = super::editor::has_doc(main_hwnd());
-    with_main(|root| {
-        set_visible(root, "SettingsHost", false);
-        set_visible(root, "TopBar", true);
-        set_visible(root, "Landing", !editing);
-    });
-    show_editor(main_hwnd(), editing);
+    show_view(main_hwnd(), content_view(main_hwnd()));
+}
+
+/// The settings page is not covering the window.
+fn settings_hidden(hwnd: HWND) -> bool {
+    page(hwnd)
+        .and_then(|r| find::<x::UIElement>(&r, "SettingsHost"))
+        .and_then(|e| e.Visibility().ok())
+        .is_none_or(|v| v == x::Visibility::Collapsed)
 }
 
 fn show_settings() {
@@ -454,8 +495,10 @@ fn show_settings() {
         set_visible(root, "TopBar", false);
         set_visible(root, "Landing", false);
         set_visible(root, "EditorBody", false);
+        set_visible(root, "PlayerBody", false);
         set_visible(root, "SettingsHost", true);
     });
+    super::player::pause(main_hwnd());
 }
 
 /// Re-reads settings into the open settings page, if any.

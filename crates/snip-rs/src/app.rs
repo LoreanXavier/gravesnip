@@ -564,6 +564,11 @@ pub fn recording_finished(path: Option<&std::path::Path>, api: Option<(Option<St
         })
         .unwrap_or(0);
         let _ = toast::show_recording(hwnd, id, p);
+        // Like the original, the player opens once a recording stops;
+        // recordings made for another app go back to it instead.
+        if api.is_none() {
+            crate::editor::open_video(p);
+        }
     }
     if let Some((redirect, corr)) = api {
         match path.and_then(|p| crate::sharing::file_token(p).ok()) {
@@ -645,7 +650,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let p = with_app(|a| a.captures.get(wp.0).cloned()).flatten();
             if let Some(p) = p.filter(|p| p.exists()) {
                 if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
-                    crate::registration::shell_open(&p.display().to_string());
+                    crate::editor::open_video(&p);
                 } else {
                     crate::editor::open_file(&p);
                 }
