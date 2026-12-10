@@ -142,6 +142,13 @@ strings! {
     TextExtractor => "Text extractor", "Metin ayıklayıcı";
     OpenFile => "Open file", "Dosya aç";
 
+    // First run (ours)
+    FirstRunTitle => "Open snip-rs with Windows + Shift + S", "Windows + Shift + S ile snip-rs'i açın";
+    FirstRunBody => "Windows decides which app opens when you press Windows + Shift + S or Print Screen. Only you can change that choice; snip-rs can't change it for you.", "Windows + Shift + S veya Print Screen tuşuna bastığınızda hangi uygulamanın açılacağına Windows karar verir. Bu seçimi yalnızca siz değiştirebilirsiniz; snip-rs bunu sizin yerinize yapamaz.";
+    FirstRunSteps => "On the next page, select MS-SCREENCLIP and choose snip-rs. You can switch back to Snipping Tool the same way at any time.", "Sonraki sayfada MS-SCREENCLIP öğesini seçin ve snip-rs'i seçin. Aynı yoldan istediğiniz zaman Ekran Alıntısı Aracı'na geri dönebilirsiniz.";
+    FirstRunOpen => "Open Settings", "Ayarları aç";
+    FirstRunLater => "Not now", "Şimdi değil";
+
     // --- editor (strings for the editor window go below this line) ---
 
     // --- overlay (strings for capture overlay modes go below this line) ---

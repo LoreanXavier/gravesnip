@@ -8,6 +8,7 @@
 //! our process with the OS dynamic dependency API. We never touch the
 //! package itself.
 
+pub mod firstrun;
 pub mod home;
 pub mod markup;
 pub mod settings;

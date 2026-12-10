@@ -117,6 +117,13 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     let settings_path = Settings::default_path(&local_app_data());
     let settings = Settings::load(&settings_path);
     apply_theme(&settings);
+    // Keep the handler keys pointing at this exe (it may have moved or been
+    // updated) and the sign-in entry in line with the setting.
+    if !registration::is_registered_here() {
+        let _ = registration::register();
+    }
+    registration::set_start_at_login(settings.start_at_login);
+    let interactive = first.args.first().map(String::as_str) != Some("--background");
     *SETTINGS.lock().unwrap() = Some((settings, settings_path));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -167,6 +174,13 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
             }
         });
         QUEUE.lock().unwrap().push_back(first);
+        if interactive {
+            crate::ui::run(crate::ui::firstrun::maybe_show);
+        } else {
+            // Signed in: get XAML ready in the background so the first
+            // window opens fast; nothing is shown.
+            crate::ui::prewarm();
+        }
         let _ = PostMessageW(Some(hwnd), WM_APP_FORWARD, WPARAM(0), LPARAM(0));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

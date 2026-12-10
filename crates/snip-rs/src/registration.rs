@@ -126,6 +126,12 @@ pub fn unregister() {
     notify_assoc_changed();
 }
 
+/// Whether the handler keys exist and point at the running exe.
+pub fn is_registered_here() -> bool {
+    read_str(HKEY_CURRENT_USER, &format!("Software\\Classes\\{PROGID_CLIP}\\shell\\open\\command"), None)
+        .is_some_and(|c| c == format!("\"{}\" \"%1\"", exe()))
+}
+
 pub fn set_start_at_login(on: bool) {
     if on {
         let _ = set_str(HKEY_CURRENT_USER, RUN, Some(APP_NAME), &format!("\"{}\" --background", exe()));

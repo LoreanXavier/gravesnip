@@ -53,6 +53,22 @@ fn tip(text: &str) -> String {
     format!(r#"ToolTipService.ToolTip="{0}" AutomationProperties.Name="{0}""#, esc(text))
 }
 
+/// One half of the snip/record switch: the selected half gets a raised
+/// fill and a short accent bar under the icon.
+fn segment(name: &str, cp: u32, selected: bool, tip: &str) -> String {
+    let vis = if selected { "Visible" } else { "Collapsed" };
+    format!(
+        r#"<Button x:Name="{name}" Padding="0" Background="Transparent" BorderThickness="0" {tip}>
+  <Grid Width="36" Height="30">
+    <Border x:Name="{name}Sel" Visibility="{vis}" CornerRadius="4" BorderThickness="1" Background="{{ThemeResource ControlFillColorDefaultBrush}}" BorderBrush="{{ThemeResource ControlStrokeColorDefaultBrush}}"/>
+    <FontIcon Glyph="{g}" FontSize="16" FontFamily="{FONT}"/>
+    <Border x:Name="{name}Pill" Visibility="{vis}" Width="16" Height="3" CornerRadius="1.5" VerticalAlignment="Bottom" Margin="0,0,0,2" Background="{{ThemeResource AccentFillColorDefaultBrush}}"/>
+  </Grid>
+</Button>"#,
+        g = glyph(cp)
+    )
+}
+
 fn page_xaml() -> String {
     let mode_items: String = (0..MODES.len())
         .map(|i| format!(r#"<MenuFlyoutItem x:Name="Mode{i}" Text="{}"><MenuFlyoutItem.Icon>{}</MenuFlyoutItem.Icon></MenuFlyoutItem>"#, esc(mode_label(i)), icon(MODES[i].1, 16)))
@@ -68,22 +84,24 @@ fn page_xaml() -> String {
     <Button x:Name="NewCapture" MinWidth="76" Height="32" Padding="11,0,12,0" {new_tip}>
       <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="{plus}" FontSize="16" FontFamily="{FONT}" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}"/><TextBlock Text="{new}" VerticalAlignment="Center"/></StackPanel>
     </Button>
-    <Border CornerRadius="4" BorderThickness="1" BorderBrush="{{ThemeResource CardStrokeColorDefaultBrush}}" Margin="8,0,0,0" Height="32">
+    <Border CornerRadius="5" BorderThickness="1" BorderBrush="{{ThemeResource CardStrokeColorDefaultBrush}}" Background="{{ThemeResource ControlAltFillColorSecondaryBrush}}" Margin="8,0,0,0" Height="32">
       <StackPanel Orientation="Horizontal">
-        <ToggleButton x:Name="KindSnip" Width="36" Height="30" Padding="0" BorderThickness="0" IsChecked="True" {snip_tip}>{cam}</ToggleButton>
-        <ToggleButton x:Name="KindRecord" Width="36" Height="30" Padding="0" BorderThickness="0" {rec_tip}>{vid}</ToggleButton>
+        {seg_snip}
+        {seg_rec}
       </StackPanel>
     </Border>
-    <Button x:Name="ModeButton" Width="48" Margin="16,0,0,0" {subtle} {mode_tip}>
+    <Button x:Name="ModeButton" Width="44" Margin="12,0,0,0" {subtle} {mode_tip}>
       <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon x:Name="ModeIcon" Glyph="{rect}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
       <Button.Flyout><MenuFlyout Placement="Bottom">{mode_items}</MenuFlyout></Button.Flyout>
     </Button>
-    <Button x:Name="DelayButton" Width="48" Margin="8,0,0,0" {subtle} {delay_tip}>
-      <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="{clock}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
+    <Button x:Name="DelayButton" Width="44" Margin="4,0,0,0" {subtle} {delay_tip}>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Grid Width="16" Height="16"><FontIcon x:Name="DelayIcon" Glyph="{clock}" FontSize="16" FontFamily="{FONT}"/><Line x:Name="DelaySlash" X1="1" Y1="1" X2="15" Y2="15" StrokeThickness="1.2" Stroke="{{Binding Foreground, ElementName=DelayIcon}}"/></Grid>
+        <FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
       <Button.Flyout><MenuFlyout Placement="Bottom">{delay_items}</MenuFlyout></Button.Flyout>
     </Button>
     <Border Width="1" Height="32" Margin="8,0,8,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
-    <Button x:Name="TextExtractor" Width="40" {subtle} {text_tip}>{textx}</Button>
+    <Button x:Name="TextExtractor" Width="40" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
   </StackPanel>
   <Button x:Name="More" Grid.Column="1" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
     {more}
@@ -101,17 +119,16 @@ fn page_xaml() -> String {
         new_tip = tip(tr(S::NewTip)),
         plus = glyph(0xE710),
         new = esc(tr(S::New)),
-        snip_tip = tip(tr(S::SnipMode)),
-        rec_tip = tip(tr(S::RecordMode)),
-        cam = icon(0xE722, 16),
-        vid = icon(0xE714, 16),
+        seg_snip = segment("KindSnip", 0xE722, true, &tip(tr(S::SnipMode))),
+        seg_rec = segment("KindRecord", 0xE714, false, &tip(tr(S::RecordMode))),
         mode_tip = tip(tr(S::SnippingMode)),
         rect = glyph(MODES[0].1),
         chev = glyph(0xE70D),
         delay_tip = tip(tr(S::Delay)),
-        clock = glyph(0xE916),
+        clock = glyph(0xE823),
         text_tip = tip(tr(S::TextExtractor)),
-        textx = icon(0xF4A5, 16),
+        scan = glyph(0xF1A2),
+        lines = glyph(0xE8E4),
         more_tip = tip(tr(S::MoreOptions)),
         more = icon(0xE712, 16),
         open = esc(tr(S::OpenFile)),
@@ -128,10 +145,11 @@ fn set_hint(root: &x::FrameworkElement) {
     let key = if rec { "R" } else { "S" };
     let (press, rest) = (tr(S::Press), tr(if rec { S::PressToRecord } else { S::PressToSnip }));
     // Built as text so the bold runs come out of XAML, not code.
+    // The Windows key is drawn as four squares in the text colour.
+    let logo = r#"<Grid Width="11" Height="11" Margin="4,1,0,0" VerticalAlignment="Center"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions><Rectangle Margin="0,0,0.5,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Column="1" Margin="0.5,0,0,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Margin="0,0.5,0.5,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Grid.Column="1" Margin="0.5,0.5,0,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/></Grid>"#;
     let xaml = format!(
-        r#"<TextBlock {NS} HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14">{p}<Run FontFamily="{FONT}" Text="{win}"/><Run FontWeight="SemiBold" Text=" + Shift + {key}"/> {rest}</TextBlock>"#,
-        p = if press.is_empty() { String::new() } else { format!("{} ", esc(press)) },
-        win = glyph(0xE782),
+        r#"<StackPanel {NS} Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock FontSize="14" Text="{p}"/>{logo}<TextBlock FontSize="14" FontWeight="SemiBold" Text=" + Shift + {key}"/><TextBlock FontSize="14" Text=" {rest}"/></StackPanel>"#,
+        p = esc(press),
         rest = esc(rest)
     );
     if let (Ok(new), Some(parent)) = (load(&xaml), find::<x::Panel>(root, "Landing")) {
@@ -148,11 +166,9 @@ fn set_hint(root: &x::FrameworkElement) {
 fn set_kind(record: bool) {
     RECORD.with(|r| r.set(record));
     with_root(|root| {
-        if let Some(t) = find::<x::ToggleButton>(root, "KindSnip") {
-            let _ = t.SetIsChecked(Some(!record));
-        }
-        if let Some(t) = find::<x::ToggleButton>(root, "KindRecord") {
-            let _ = t.SetIsChecked(Some(record));
+        for (n, on) in [("KindSnip", !record), ("KindRecord", record)] {
+            set_visible(root, &format!("{n}Sel"), on);
+            set_visible(root, &format!("{n}Pill"), on);
         }
         // Mode and delay apply to snips only.
         if let Some(c) = find::<x::Control>(root, "ModeButton") {
@@ -205,7 +221,10 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
         });
     }
     for i in 0..DELAYS.len() {
-        on_click(&root, &format!("Delay{i}"), move || DELAY.with(|c| c.set(i)));
+        on_click(&root, &format!("Delay{i}"), move || {
+            DELAY.with(|c| c.set(i));
+            with_root(|root| set_visible(root, "DelaySlash", i == 0));
+        });
     }
     on_click(&root, "TextExtractor", || crate::app::post(vec!["--text".into()]));
     on_click(&root, "OpenSettings", show_settings);

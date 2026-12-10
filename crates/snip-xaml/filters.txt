@@ -105,3 +105,5 @@ Windows.UI.Xaml.Documents.Run
 Windows.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs
 Windows.UI.Xaml.IFrameworkElement2
 Windows.Foundation.IClosable
+Windows.UI.Xaml.Shapes.Line
+Windows.UI.Xaml.Shapes.Rectangle
