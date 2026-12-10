@@ -10,7 +10,8 @@
 //!
 //! Audio check: `SNIP_TEST_AUDIO=1` records without a window or screen
 //! capture (black frames, `GRAVESNIP_TEST_HEADLESS`), with the mic on
-//! (`SNIP_TEST_MIC=<endpoint id>`, default device when unset) and system
+//! (`SNIP_TEST_MIC=<endpoint id>`; unset, the data folder's
+//! `recording.mic_device` as the recording bar resolves it) and system
 //! audio off unless `SNIP_TEST_SYSTEM=1`, then decodes the MP4's audio
 //! track and reports peak and RMS per channel next to each source's own
 //! counters. `GRAVESNIP_TEST_MIC_SINE` (rec/audio.rs) replaces the device
@@ -613,7 +614,12 @@ fn audio_run(seconds: f64, out: &std::path::Path, codec: Codec) -> i32 {
     let cfg = settings.resolve(320, 240, 60, |c| {
         super::engine::encoders_available().contains(&c)
     });
-    let mic = std::env::var("SNIP_TEST_MIC").unwrap_or_default();
+    // The device as a recording from the bar picks it: the saved choice
+    // while present, else the default. SNIP_TEST_MIC overrides.
+    crate::app::load_settings_once();
+    let mic = std::env::var("SNIP_TEST_MIC").unwrap_or_else(|_| {
+        super::audio::mic_source_id(crate::app::settings().recording.mic_device.as_deref())
+    });
     let system = std::env::var("SNIP_TEST_SYSTEM").is_ok_and(|v| v == "1");
     let rec = match Recording::start(
         region,
@@ -667,6 +673,7 @@ fn audio_run(seconds: f64, out: &std::path::Path, codec: Codec) -> i32 {
         Ok(l) => serde_json::json!({
             "ok": true,
             "duration_s": st.duration.as_secs_f64(),
+            "video_frames": st.frames,
             "audio_frames_written": st.audio_frames,
             "sources": sources,
             "decoded_frames": l.frames,

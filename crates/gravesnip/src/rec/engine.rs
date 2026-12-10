@@ -1220,6 +1220,18 @@ unsafe fn run_inner(
     drop(capture);
     let end = due(k);
     if fatal.is_none() && !shared.discard.load(Ordering::SeqCst) {
+        // The sources still run: give their last packets (device latency
+        // plus one poll) time to land so the file does not end in a gap.
+        // Loopback sends nothing while the system is silent, hence the cap.
+        let target = (end as i128 * audio::RATE as i128 / 10_000_000) as u64;
+        let t = std::time::Instant::now();
+        while t.elapsed() < Duration::from_millis(150) {
+            let srcs = shared.sources.lock().unwrap().clone();
+            if srcs.iter().all(|s| !s.alive() || s.covers(target)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let _ = mixer.write(w, 1, shared, end);
         w.Finalize()?;
     }

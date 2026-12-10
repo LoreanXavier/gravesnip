@@ -811,6 +811,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 static SETTINGS: std::sync::Mutex<Option<(Settings, PathBuf)>> = std::sync::Mutex::new(None);
 
 /// A copy of the current settings. Safe from any thread.
+/// For the command-line tools that run without the resident: loads the
+/// data folder's settings so `settings()` and `update_settings` see them.
+pub fn load_settings_once() {
+    let mut g = SETTINGS.lock().unwrap();
+    if g.is_none() {
+        let path = data_dir().join("settings.json");
+        *g = Some((Settings::load(&path), path));
+    }
+}
+
 pub fn settings() -> Settings {
     SETTINGS
         .lock()

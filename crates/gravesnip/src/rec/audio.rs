@@ -196,6 +196,10 @@ impl Source {
             let _ = h.join();
         }
     }
+    /// True once the timeline holds audio up to 48 kHz frame `pos`.
+    pub(crate) fn covers(&self, pos: u64) -> bool {
+        self.tl.lock().unwrap().end() >= pos
+    }
     pub(crate) fn report(&self) -> SourceReport {
         let d = self.diag.lock().unwrap().clone();
         SourceReport {
@@ -458,24 +462,57 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
     if let Err(e) = &r {
         src.attempt_failed(format!("{} autoconvert", parse_format(&want).describe()), e);
     }
-    let fmt = if r.is_ok() {
-        parse_format(&want)
-    } else {
-        let client2: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-        let mix = client2.GetMixFormat()?;
-        let f = parse_format(mix);
-        src.set_device(&name, format!("{} (mix format)", f.describe()));
-        let r = client2.Initialize(AUDCLNT_SHAREMODE_SHARED, base, buffer, 0, mix, None);
-        CoTaskMemFree(Some(mix as _));
-        if let Err(e) = &r {
-            src.attempt_failed(format!("{} mix format", f.describe()), e);
+    if r.is_ok() {
+        let fmt = parse_format(&want);
+        src.started(&name, format!("{} (autoconvert)", fmt.describe()));
+        return run_client(src, shared, client, fmt);
+    }
+    // The device's own shared-mode format; to_stereo and the resampler
+    // take any channel count, rate and 8/16/24/32-bit or float sample.
+    let mut last = r.err().unwrap_or_else(|| super::engine::err("audio init"));
+    let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+    let mix = client.GetMixFormat()?;
+    let f = parse_format(mix);
+    let r = client.Initialize(AUDCLNT_SHAREMODE_SHARED, base, buffer, 0, mix, None);
+    if let Err(e) = &r {
+        src.attempt_failed(format!("{} mix format", f.describe()), e);
+    }
+    // Last: whatever shared format the driver offers closest to ours.
+    let mut closest: *mut WAVEFORMATEX = std::ptr::null_mut();
+    let fallback = if r.is_err() {
+        let hr = client.IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, mix, Some(&mut closest));
+        if hr.is_ok() && !closest.is_null() {
+            Some(closest)
+        } else {
+            None
         }
-        r?;
-        src.started(&name, format!("{} (mix format)", f.describe()));
-        return run_client(src, shared, client2, f);
+    } else {
+        None
     };
-    src.started(&name, format!("{} (autoconvert)", fmt.describe()));
-    run_client(src, shared, client, fmt)
+    CoTaskMemFree(Some(mix as _));
+    if r.is_ok() {
+        src.started(&name, format!("{} (mix format)", f.describe()));
+        return run_client(src, shared, client, f);
+    }
+    if let Some(c) = fallback {
+        let f = parse_format(c);
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+        let r = client.Initialize(AUDCLNT_SHAREMODE_SHARED, base, buffer, 0, c, None);
+        CoTaskMemFree(Some(c as _));
+        match r {
+            Ok(()) => {
+                src.started(&name, format!("{} (closest match)", f.describe()));
+                return run_client(src, shared, client, f);
+            }
+            Err(e) => {
+                src.attempt_failed(format!("{} closest match", f.describe()), &e);
+                last = e;
+            }
+        }
+    } else if let Err(e) = r {
+        last = e;
+    }
+    Err(last)
 }
 
 unsafe fn run_client(
@@ -489,7 +526,10 @@ unsafe fn run_client(
     let mut rs = Resampler::new(fmt.rate);
     let mut tmp = Vec::new();
     let mut out = Vec::new();
-    while !src.quit.load(Ordering::SeqCst) && !shared.stop.load(Ordering::SeqCst) {
+    // Runs until the recording has written its last audio (Source::stop),
+    // not just until the engine stops: packets for the final 100 ms or so
+    // are still on their way then.
+    while !src.quit.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(5));
         loop {
             let n = cap.GetNextPacketSize()?;
@@ -568,7 +608,7 @@ unsafe fn sine_loop(src: &Source, shared: &Shared, t: TestSine) -> Result<()> {
     let t0 = super::engine::now_hns();
     let mut made: u64 = 0;
     let mut phase = 0f32;
-    while !src.quit.load(Ordering::SeqCst) && !shared.stop.load(Ordering::SeqCst) {
+    while !src.quit.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(5));
         // Like a device: whole 10 ms packets, stamped with the QPC time of
         // their first frame.
@@ -682,41 +722,89 @@ impl Mixer {
     }
 }
 
-/// Active capture endpoints as (id, friendly name), for the settings page.
-#[allow(dead_code)]
-pub fn list_mics() -> Vec<(String, String)> {
+/// An active capture endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mic {
+    /// Endpoint id exactly as MMDevice reports it. `GetDevice` takes other
+    /// spellings too (the GUIDs upper case, as Device Manager shows them),
+    /// but such a device then fails `Initialize` with 0x887C001A on some
+    /// endpoints, so ids are always taken from this list.
+    pub id: String,
+    pub name: String,
+    /// The default capture device (console role), what "" records from.
+    pub default: bool,
+}
+
+/// Active capture endpoints, the default device first, then in the order
+/// Windows lists them.
+///
+/// Test hook: `GRAVESNIP_TEST_MICS=<id>=<name>;<id>=<name>...` replaces the
+/// list (the first entry is the default); an empty value means no mic.
+pub fn list_mics() -> Vec<Mic> {
+    if let Ok(v) = std::env::var("GRAVESNIP_TEST_MICS") {
+        return v
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .enumerate()
+            .map(|(i, e)| {
+                let (id, name) = e.split_once('=').unwrap_or((e, e));
+                Mic {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    default: i == 0,
+                }
+            })
+            .collect();
+    }
     let mut v = Vec::new();
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(en) = enumerator() else { return v };
+        let default = en
+            .GetDefaultAudioEndpoint(eCapture, eConsole)
+            .ok()
+            .and_then(|d| endpoint_id(&d));
         let Ok(col) = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else {
             return v;
         };
         let n = col.GetCount().unwrap_or(0);
         for i in 0..n {
             let Ok(d) = col.Item(i) else { continue };
-            let id = match d.GetId() {
-                Ok(p) => {
-                    let s = p.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(p.0 as _));
-                    s
-                }
-                Err(_) => continue,
-            };
-            let name = d
-                .OpenPropertyStore(STGM_READ)
-                .and_then(|ps| ps.GetValue(&PKEY_Device_FriendlyName))
-                .and_then(|pv| {
-                    let p: PWSTR = PropVariantToStringAlloc(&pv)?;
-                    let s = p.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(p.0 as _));
-                    Ok(s)
-                })
-                .unwrap_or_else(|_| id.clone());
-            v.push((id, name));
+            let Some(id) = endpoint_id(&d) else { continue };
+            let name = friendly_name(&d).unwrap_or_else(|| id.clone());
+            let default = default.as_deref() == Some(id.as_str());
+            v.push(Mic { id, name, default });
         }
     }
+    // Stable: the default first, the rest as listed.
+    v.sort_by_key(|m| !m.default);
     v
+}
+
+unsafe fn endpoint_id(d: &IMMDevice) -> Option<String> {
+    let p = d.GetId().ok()?;
+    let s = p.to_string().ok();
+    CoTaskMemFree(Some(p.0 as _));
+    s
+}
+
+/// The mic a recording should open: the saved choice while it is plugged
+/// in, else the default device. None when there is no mic at all.
+pub fn resolve_mic<'a>(saved: Option<&str>, mics: &'a [Mic]) -> Option<&'a Mic> {
+    saved
+        .and_then(|id| mics.iter().find(|m| m.id.eq_ignore_ascii_case(id)))
+        .or_else(|| mics.iter().find(|m| m.default))
+        .or_else(|| mics.first())
+}
+
+/// The `SourceKind::Mic` id for a saved choice: the endpoint's own id
+/// spelling while it is present, "" (the default device) otherwise.
+pub fn mic_source_id(saved: Option<&str>) -> String {
+    let mics = list_mics();
+    match resolve_mic(saved, &mics) {
+        Some(m) if !m.default => m.id.clone(),
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]
@@ -790,6 +878,41 @@ mod tests {
             }
         }
         assert!((439..=441).contains(&up), "{up}");
+    }
+
+    fn mics() -> Vec<Mic> {
+        ["a", "b", "c"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Mic {
+                id: format!("{{0.0.1.00000000}}.{{{n}}}"),
+                name: n.to_uppercase(),
+                default: i == 1,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn saved_mic_is_used_while_present_else_the_default() {
+        let m = mics();
+        assert_eq!(resolve_mic(None, &m).unwrap().name, "B");
+        assert_eq!(
+            resolve_mic(Some("{0.0.1.00000000}.{c}"), &m).unwrap().name,
+            "C"
+        );
+        // GUID case differs from the endpoint's own spelling.
+        assert_eq!(
+            resolve_mic(Some("{0.0.1.00000000}.{C}"), &m).unwrap().id,
+            "{0.0.1.00000000}.{c}"
+        );
+        // Unplugged: back to the default.
+        assert_eq!(
+            resolve_mic(Some("{0.0.1.00000000}.{gone}"), &m)
+                .unwrap()
+                .name,
+            "B"
+        );
+        assert!(resolve_mic(Some("x"), &[]).is_none());
     }
 
     #[test]

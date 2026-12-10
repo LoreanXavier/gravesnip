@@ -107,6 +107,12 @@ fn check_sine(format: &str) {
     }
     let hz = f(&j["hz"]);
     assert!((431.0..449.0).contains(&hz), "{format} hz {hz}: {j}");
+    // Every written frame but the first packet's latency carries the mic,
+    // up to the end: only the AAC padding (about 15 ms) may be quiet.
+    let written = f(&j["audio_frames_written"]);
+    assert!(f(&m["mixed_frames"]) > written - 1500.0, "{format}: {j}");
+    let tail = f(&j["tail_silence_ms"]);
+    assert!(tail < 30.0, "{format} tail {tail} ms: {j}");
 }
 
 #[test]
@@ -127,6 +133,39 @@ fn mic_sine_stereo_44k_float() {
 #[test]
 fn mic_sine_stereo_16k_16bit() {
     check_sine("2x16000x16");
+}
+
+/// A mic that cannot be opened ends its own source only: the recording
+/// goes on with video and the other audio, and the failure is logged.
+#[test]
+fn mic_failure_keeps_recording() {
+    let run = Run::new("fail");
+    let j = run.record(
+        "2",
+        &[(
+            "SNIP_TEST_MIC",
+            "{0.0.1.00000000}.{00000000-0000-0000-0000-00000000dead}",
+        )],
+    );
+    let m = mic_source(&j);
+    assert_eq!(m["started"], false, "{j}");
+    assert!(
+        m["hresult"].as_str().is_some_and(|h| h.starts_with("0x8")),
+        "{j}"
+    );
+    assert!(f(&j["video_frames"]) >= 50.0, "{j}");
+    assert!(f(&j["decoded_frames"]) > 48000.0, "{j}");
+    let log = std::fs::read_to_string(run.data().join("metrics.jsonl")).unwrap();
+    let ev: Vec<serde_json::Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .filter(|e: &serde_json::Value| e["event"] == "recording_audio_source")
+        .collect();
+    assert!(
+        ev.iter()
+            .any(|e| e["source"] == "mic" && e["state"] == "fail" && e["hresult"] == m["hresult"]),
+        "{log}"
+    );
 }
 
 fn real_mic() -> (String, String) {

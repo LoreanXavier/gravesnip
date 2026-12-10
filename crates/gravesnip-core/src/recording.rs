@@ -55,6 +55,9 @@ pub struct RecordingSettings {
     pub bitrate_kbps: u32,
     pub audio_bitrate_kbps: u32,
     pub show_cursor: bool,
+    /// Capture endpoint id picked on the recording bar (the original's
+    /// `SelectedMicrophoneId`). None is the system default device.
+    pub mic_device: Option<String>,
 }
 
 impl Default for RecordingSettings {
@@ -67,6 +70,7 @@ impl Default for RecordingSettings {
             bitrate_kbps: 0,
             audio_bitrate_kbps: 192,
             show_cursor: true,
+            mic_device: None,
         }
     }
 }
@@ -195,5 +199,17 @@ mod tests {
         let s: RecordingSettings = serde_json::from_str(r#"{"fps":30}"#).unwrap();
         assert_eq!(s.fps, 30);
         assert_eq!(s.resolution, Resolution::Native);
+        assert_eq!(s.mic_device, None);
+    }
+
+    #[test]
+    fn mic_device_round_trips() {
+        let s = RecordingSettings {
+            mic_device: Some("{0.0.1.00000000}.{abc}".into()),
+            ..Default::default()
+        };
+        let j = serde_json::to_string(&s).unwrap();
+        let back: RecordingSettings = serde_json::from_str(&j).unwrap();
+        assert_eq!(back.mic_device.as_deref(), Some("{0.0.1.00000000}.{abc}"));
     }
 }

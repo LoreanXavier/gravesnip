@@ -716,11 +716,12 @@ fn start_recording() {
             refresh,
             |c| hw.contains(&c),
         );
+        // The picked mic while it is plugged in, else the default device.
         let r = Recording::start(
             region,
             monitor,
             cfg,
-            mic.then(String::new),
+            mic.then(|| super::audio::mic_source_id(rs.mic_device.as_deref())),
             sys,
             rs.show_cursor,
             out,
