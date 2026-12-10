@@ -235,8 +235,8 @@ pub fn ink_bar() -> String {
         r#"<StackPanel {NS} x:Name="EdInkBar" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="0">
 <StackPanel.Resources><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/></StackPanel.Resources>
 {pen}{hl}{eraser}{shapes}{text}{sep1}{crop}{scan}{sep2}
-<Button x:Name="EdUndo" Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {undo}>{undo_i}</Button>
-<Button x:Name="EdRedo" Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {redo}>{redo_i}</Button>
+<Button x:Name="EdUndo" Width="34" Height="36" Margin="1,0,0,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {undo}>{undo_i}</Button>
+<Button x:Name="EdRedo" Width="34" Height="36" Margin="1,0,0,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {redo}>{redo_i}</Button>
 </StackPanel>"#,
         pen = with_fly(tool("EdPen", tr(S::EdPen), &pen, true), &pen_fly),
         hl = with_fly(tool("EdHl", tr(S::EdHighlighter), &hl, true), &hl_fly),
@@ -246,7 +246,7 @@ pub fn ink_bar() -> String {
         sep1 = sep(),
         crop = tool("EdCrop", tr(S::EdCrop), &crop, false),
         scan = tool("EdScan", tr(S::EdScanText), &scan, false),
-        sep2 = sep(),
+        sep2 = sep().replace("6,0,6,0", "5,0,5,0"),
         undo = tip(tr(S::EdUndo)),
         redo = tip(tr(S::EdRedo)),
         undo_i = icon(0xE7A7, 16),

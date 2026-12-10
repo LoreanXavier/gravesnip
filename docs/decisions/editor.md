@@ -209,15 +209,21 @@ Coordinates are client pixels.
 | Selected tool box | 36x36 at y 37–72 | 36x36 at y 37–72 | 0 |
 | Ink toolbar icon pitch | 40 | 40 | 0 |
 | Gap across a separator (icon centres) | 54 | 54 | 0 |
-| Highlighter icon centre x | 486 | 458 | −28 |
+| Highlighter icon centre x | 486.5 | 464.5 | −22 (see below) |
+| Undo → Redo icon centres | 35 | 35 | 0 |
+| Scan → Undo across separator | 49.5 | 49.5 | 0 |
 | Edit in Paint icon / text centre x | 902 / 977 | 902 / 977 | 0 |
 | Save, Copy, Share icon centre x | 1022, 1062, 1103 | 1022, 1062, 1103 | 0 |
 | More icon centre x | 1158 | 1158 | 0 |
 
-The −28 px shift of the ink toolbar: our extra Text button widens the
-centred toolbar by 40 px (−20); the other 8 px is how the original sits
-4 px right of the window centre while ours is centred exactly. Icon centres
-are measured as the middle of the bright pixel columns in y 44–66.
+The ink toolbar shift is measured, not assumed. Undo and Redo in the
+original sit 35 px apart (34 px buttons), not 40, and the separator before
+them is 2 px narrower; ours now matches both. What is left: our extra Text
+button widens the centred toolbar by 40 px (−20 px left of it, +20 px right
+of it), and the original toolbar sits about 2 px right of the window
+centre (pen box 429 vs our 407 + 20 = 427; redo 744 vs 761 − 20 = 741),
+which we do not copy. Icon centres are the middle of the bright pixel
+columns in y 44–66 (threshold 70 for the disabled undo/redo).
 
 The dark canvas colour comes from two stacked `#4C3A3A3A` layers over the
 window background (one layer alone gives #272727, 5 levels too dark).
