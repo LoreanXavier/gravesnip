@@ -156,8 +156,8 @@ fn tool(name: &str, tip_text: &str, content: &str, chevron: bool) -> String {
         String::new()
     };
     format!(
-        r#"<Button x:Name="{name}" Width="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="4" {t}>
-  <Grid Width="40" Height="40">
+        r#"<Button x:Name="{name}" Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="4" {t}>
+  <Grid Width="36" Height="36">
     <Border x:Name="{name}Sel" Visibility="Collapsed" CornerRadius="4" BorderThickness="1" Background="{{ThemeResource SubtleFillColorSecondaryBrush}}" BorderBrush="{{ThemeResource AccentFillColorDefaultBrush}}"/>
     {content}
     {chev}
@@ -187,9 +187,10 @@ pub fn ink_bar() -> String {
         r#"<FontIcon Glyph="{}" FontSize="20" FontFamily="{FONT}"/>"#,
         glyph(0xE75C)
     );
-    // Overlapping square and circle, as in the original's shapes icon.
+    // Circle at the top left over a square at the bottom right, as in the
+    // original's shapes icon.
     let shapes = format!(
-        r#"<Grid Width="20" Height="20"><FontIcon Glyph="{}" FontSize="13" FontFamily="{FONT}" HorizontalAlignment="Left" VerticalAlignment="Top"/><FontIcon Glyph="{}" FontSize="13" FontFamily="{FONT}" HorizontalAlignment="Right" VerticalAlignment="Bottom"/></Grid>"#,
+        r#"<Grid Width="20" Height="20"><FontIcon Glyph="{}" FontSize="13" FontFamily="{FONT}" HorizontalAlignment="Right" VerticalAlignment="Bottom"/><FontIcon Glyph="{}" FontSize="13" FontFamily="{FONT}" HorizontalAlignment="Left" VerticalAlignment="Top"/></Grid>"#,
         glyph(0xE739),
         glyph(0xEA3A)
     );
@@ -225,8 +226,8 @@ pub fn ink_bar() -> String {
     );
     let with_fly = |b: String, fly: &str| {
         b.replacen(
-            "<Grid Width=\"40\" Height=\"40\">",
-            &format!("{fly}<Grid Width=\"40\" Height=\"40\">"),
+            "<Grid Width=\"36\" Height=\"36\">",
+            &format!("{fly}<Grid Width=\"36\" Height=\"36\">"),
             1,
         )
     };
@@ -234,8 +235,8 @@ pub fn ink_bar() -> String {
         r#"<StackPanel {NS} x:Name="EdInkBar" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="0">
 <StackPanel.Resources><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/></StackPanel.Resources>
 {pen}{hl}{eraser}{shapes}{text}{sep1}{crop}{scan}{sep2}
-<Button x:Name="EdUndo" Width="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {undo}>{undo_i}</Button>
-<Button x:Name="EdRedo" Width="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {redo}>{redo_i}</Button>
+<Button x:Name="EdUndo" Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {undo}>{undo_i}</Button>
+<Button x:Name="EdRedo" Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {redo}>{redo_i}</Button>
 </StackPanel>"#,
         pen = with_fly(tool("EdPen", tr(S::EdPen), &pen, true), &pen_fly),
         hl = with_fly(tool("EdHl", tr(S::EdHighlighter), &hl, true), &hl_fly),
@@ -275,18 +276,17 @@ fn menu_item(name: &str, text: &str, cp: u32, keys: &str) -> String {
 
 /// The command bar at the right of the top bar.
 pub fn command_bar() -> String {
-    let subtle =
-        r#"Width="40" Height="40" Padding="0" Background="Transparent" BorderThickness="0""#;
+    let subtle = r#"Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0""#;
     format!(
         r#"<StackPanel {NS} x:Name="EdCmdBar" Orientation="Horizontal" VerticalAlignment="Center" Spacing="0">
-<Button x:Name="EdPaint" MinWidth="40" MaxWidth="174" Height="40" Padding="12,0,12,0" Background="Transparent" BorderThickness="0" {paint_tip}>
+<Button x:Name="EdPaint" MinWidth="36" MaxWidth="174" Height="36" Margin="2,0,2,0" Padding="12,0,12,0" Background="Transparent" BorderThickness="0" {paint_tip}>
   <StackPanel Orientation="Horizontal" Spacing="8">{paint_i}<TextBlock x:Name="EdPaintText" Text="{paint}" VerticalAlignment="Center"/></StackPanel>
 </Button>
 <Button x:Name="EdSave" {subtle} {save_tip}>{save_i}</Button>
 <Button x:Name="EdCopy" {subtle} {copy_tip}>{copy_i}</Button>
 <Button x:Name="EdShare" {subtle} {share_tip}>{share_i}</Button>
 <Rectangle Width="1" Height="24" Margin="4,0,4,0" VerticalAlignment="Center" Fill="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
-<Button x:Name="EdMore" {subtle} Margin="0,0,8,0" {more_tip}>{more_i}
+<Button x:Name="EdMore" Width="36" Height="36" Margin="2,0,10,0" Padding="0" Background="Transparent" BorderThickness="0" {more_tip}>{more_i}
   <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight">
     <MenuFlyoutSubItem Text="{zoom}"><MenuFlyoutSubItem.Icon>{zoom_i}</MenuFlyoutSubItem.Icon>
       {z100}{zin}{zout}{zfit}
@@ -543,6 +543,7 @@ pub fn body() -> String {
   <ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="EdCanvasBg" Color="&#x23;80FFFFFF"/><SolidColorBrush x:Key="EdSepStroke" Color="&#x23;14000000"/></ResourceDictionary>
 </ResourceDictionary.ThemeDictionaries></ResourceDictionary></Grid.Resources>
 <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+<Border Background="{{ThemeResource EdCanvasBg}}"/>
 <Border Background="{{ThemeResource EdCanvasBg}}" BorderThickness="0,1,0,0" BorderBrush="{{ThemeResource EdSepStroke}}"/>
 <SwapChainPanel x:Name="EdPanel"/>
 <Grid x:Name="EdInput" Background="Transparent">

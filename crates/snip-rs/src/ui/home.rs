@@ -102,7 +102,7 @@ fn page_xaml() -> String {
         <FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
       <Button.Flyout><MenuFlyout Placement="Bottom">{delay_items}</MenuFlyout></Button.Flyout>
     </Button>
-    <Border Width="1" Height="32" Margin="2,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
+    <Border x:Name="TextSep" Width="1" Height="32" Margin="2,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
     <Button x:Name="TextExtractor" Width="36" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
   </StackPanel>
   <Grid x:Name="EditorMiddle" Grid.Column="1"/>
@@ -246,6 +246,9 @@ pub fn show_editor(hwnd: HWND, on: bool) {
         set_visible(&root, "EditorMiddle", on);
         set_visible(&root, "EditorRight", on);
         set_visible(&root, "More", !on);
+        // The editor's own Scan text replaces the text extractor button.
+        set_visible(&root, "TextSep", !on);
+        set_visible(&root, "TextExtractor", !on);
     }
 }
 

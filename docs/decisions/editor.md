@@ -158,3 +158,22 @@ since the hidden desktop has no mouse.
   save dialog, ask-to-save dialog, toast fade, per-monitor DPI > 100%.
 
 ## Parity measurements
+
+Reference: `re/parity/editor-orig-dark.png` (original, 1186x793 incl. 1 px
+frame, dark theme, 800x500 test image). Ours: hidden-desktop PrintWindow
+capture at the same client width (1184 px), same image, pen selected.
+Coordinates are client pixels.
+
+| Item | Original | Ours | Delta |
+|---|---|---|---|
+| Canvas background (dark) | #2C2C2C | #2C2C2C | 0 |
+| Image rectangle | 193,187 – 991,685 | 192,187 – 990,685 | 1 px x |
+| Top bar height | 48 | 48 | 0 |
+| Selected tool box | 36x36, y 37–72 | 36x36, y 37–72 | 0 |
+| Ink toolbar pitch | 40 | 40 | 0 |
+| Pen box x | 429 | 405 | −24 (our extra Text button, 40 px, centred) |
+| Command bar pitch | 40 | 40 | 0 |
+
+The dark canvas colour comes from two stacked `#4C3A3A3A` layers over the
+window background (one layer alone gives #272727, 5 levels too dark).
+
