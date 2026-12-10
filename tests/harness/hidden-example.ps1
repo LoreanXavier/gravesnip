@@ -11,8 +11,12 @@ param([string]$Exe, [string]$Args1 = '--settings', [string]$Out = 'tests/parity/
 $env:GRAVESNIP_INSTANCE = $Instance
 $env:GRAVESNIP_TEST_QUIET = '1'
 # Own data folder: default settings, nothing of the user's read or written.
-if (-not $env:GRAVESNIP_DATA_DIR) { $env:GRAVESNIP_DATA_DIR = Join-Path $env:TEMP 'gravesnip-parity\gravesnip' }
-New-Item -ItemType Directory -Force $env:GRAVESNIP_DATA_DIR | Out-Null
+# A folder the caller sets is left for the app to create, so a caller can
+# test the data migration from the old name (see docs/decisions.md).
+if (-not $env:GRAVESNIP_DATA_DIR) {
+  $env:GRAVESNIP_DATA_DIR = Join-Path $env:TEMP 'gravesnip-parity\gravesnip'
+  New-Item -ItemType Directory -Force $env:GRAVESNIP_DATA_DIR | Out-Null
+}
 $exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force (Split-Path ([IO.Path]::GetFullPath($Out))) | Out-Null
 $d = [HD]::Open($Desk); "desktop $d"
