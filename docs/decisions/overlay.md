@@ -1,0 +1,79 @@
+# Capture overlay: decisions and open questions
+
+Newest at the bottom of each section.
+
+## Decisions
+
+- **Capture feedback.** After a snip, the overlay passes the outcome to the resident window before it paints any animation frame. The clipboard is set from that message, which is handled before WM_PAINT and WM_TIMER. The overlay then plays the original's storyboards from re/notes/xaml.md 4.4 and closes:
+  - **Rectangle, window and freeform** use "screenshot taken": the accent flash goes from 0.4 to 0 and the white 4 DIP outline from 1 to 0, both linearly over 100 ms. The dim goes from 1 to 0 over 200 ms. A freeform snip instead fades its accent fill from 0.4 to 0 over 200 ms.
+  - **Full screen** uses "snapshot taken": the flash goes 0 → 0.4 → 0 and the outline 0 → 1 → 0, peaking at 167 ms of 300 ms.
+  - **Toolbar.** In both cases the toolbar slides up 72 DIP (spline 1,0 1,1, 167 ms). It stays fully opaque until 50 ms, then fades to 0 by 250 ms.
+  - **Input and new activations.** Input is ignored while the animation plays. A new activation replaces the animating overlay at once.
+  - **Guess.** The XAML does not say which storyboard the original plays for which mode, so this mapping is ours.
+- **Excluded from capture.** The overlay keeps `WDA_EXCLUDEFROMCAPTURE`, so the flash and the dim never end up in a capture. The original's overlay can be captured; ours deliberately cannot. A consequence: reference captures of our overlay come from the offscreen render dumps (see Test hooks), not from screen grabs.
+- **Dim colour.** The dim is now the original's SmokeOverlayBrush, #99000000, which is alpha 0.6. It was 0.5 before.
+- **Pixel tests.** PrintWindow on the hidden test desktop returns black for the overlay, whether or not the overlay is excluded from capture: the Direct2D HWND target does not render there. Visual checks therefore use the offscreen dump (same `render` function, software D2D target on a WIC bitmap).
+- **Quick markup (MK-01, MK-02, MK-04, MK-08).**
+  - The accent toggle sits after the mode dropdown on the capture bar; Ctrl+E toggles it while selecting. Its state persists in our own `overlay.json` (next to the app settings, which stay untouched), as the original persists its own.
+  - Off: unchanged, mouse-up captures at once. On: mouse-up (or a click in window / full screen mode) keeps the selection with its eight handles and shows the floating bar under it (above it if there is no room, inside the bottom edge for a full-monitor selection). Dragging an edge or corner resizes; dragging outside starts a new selection and keeps the ink.
+  - Floating bar, in the original's order: Capture split button | Share | pen, highlighter, stroke eraser, shapes | undo, redo | discard. The text action (MK-07) is not on the bar yet.
+  - Clicking the active pen or highlighter again opens its flyout: ten colours (six for the highlighter, our own palette; the original uses the system InkToolbar palette) and a size slider (pen 1-24 DIP, default 2; highlighter 4-40, default 12; TUNE). Colour and size persist.
+  - Keys while marking up: Enter or Ctrl+Enter captures, Esc closes an open menu first and otherwise discards, Ctrl+B pen, Ctrl+H highlighter, Ctrl+E eraser, Ctrl+Z / Ctrl+Y undo / redo.
+  - Capture flattens the ink into the cropped frame with a software Direct2D target (the same drawing code as the screen) and hands it to the resident window like any snip, so the clipboard path and the capture animation are unchanged.
+  - Freeform mode ignores the toggle and captures at once (ours; unknown what the original does).
+  - Split menu (MK-05): "Save to" (Ctrl+S) closes the overlay without the capture animation, skips the clipboard, auto-save and notification, and opens our own Save As dialog (PNG, JPG, GIF; starts in the screenshots folder with the usual "Screenshot <date> <time>.png" name) on its own thread. "Copy only" (Ctrl+C) puts the image on the clipboard and skips auto-save and the notification. A launch-API caller still gets its answer in both cases. Whether the original's "Save to" also copies is unknown; ours does not.
+  - Share (MK-06): closes the overlay without the capture animation, skips the clipboard, auto-save and notification, writes the snip to `%LOCALAPPDATA%\snip-rs\share\<ms>\Screenshot <date> <time>.png` (the previous share folder is deleted first) and opens the Windows share sheet via `IDataTransferManagerInterop`, anchored to an invisible 1 px tool window at the selection's centre (the overlay is gone by then). The data package carries the title and the image as a bitmap only. The original very likely also shares it as a file; building an `IIterable<IStorageItem>` needs either a `windows` feature we do not enable (`Storage_Search`, for `StorageFolder`) or a hand-written iterable, so that is left for later. Apps that only take files may not be offered. If preparing the share fails, the snip takes the normal path (clipboard, auto-save, notification) so it is not lost. Untested so far: `ShowShareUIForWindow` itself, since the sheet is shell UI that could appear on the interactive desktop.
+  - Teaching tip: the original's `LiveAnnotationModeTeachingTip` (title "Annotate live on your screen", subtitle "Quick markup lets you draw on your screen in real time.", close button "Got it", placement Bottom, no light dismiss) shows under the Quick markup toggle until "Got it" is pressed or quick markup is toggled once; `markup_tip_done` in overlay.json remembers it. When the original first shows it is not known; ours shows on the first snip overlay. Drawn as a 320 DIP flyout with an 8 DIP tail, 12 DIP padding, a semibold title, the subtitle and a full-width standard button; colours from our flyout palette (approximation). The tip hides while a menu is open (the mode menu drops into the same spot). `SNIP_RS_NO_TIPS` suppresses it; `hidden-snip.ps1` sets it unless `-Tips` is given.
+  - Not done yet: text (MK-07).
+- **Mode dropdown.** The four mode buttons are replaced by the original's 56 DIP combo (current mode glyph + chevron) and a menu with Rectangle, Window, Full screen and Freeform.
+- **Glyphs.** The original's icon font code points are used where Segoe Fluent Icons has them; a unit test checks every glyph we use against the font's cmap. Where the font lacks the code point, the nearest glyph by shape (masks compared with IoU, then picked by eye) is used:
+
+  | Symbol | Original | Ours |
+  | --- | --- | --- |
+  | Camera, Video, Rectangle, Freeform, Window | E722, E714, F407, F408, F7ED | same |
+  | Full screen | E9A6 | same (was E740) |
+  | Close, Back, Copy, More, Share | E711, E72B, E8C8, E712, E72D | same |
+  | Eyedropper, Text select | EF3C, F683 | same |
+  | Pen, Highlighter, Stroke eraser | E76D, E7E6, ED60 | same |
+  | Undo, Redo, Delete, Save, Chevron | E7A7, E7A6, E74D, E74E, E70D | same |
+  | Quick markup (picture with pen) | EF77 | E8B9 (picture) |
+  | Scan text | EA9C | F1A2 (scan frame) |
+  | Shapes | EC7C | F5ED (rounded square) |
+  | Square, Oval | F1A6, F4FB | E739, EA3A |
+  | Straight line | F4FC | E738 (horizontal line) |
+  | Arrow | F2BD | EA4F (arrow up-left) |
+
+- **Colour picker (CP).** The eyedropper button on the capture bar swaps it for the original's colour picker bar: Back | format dropdown (HEX, RGB, HSL) | Cancel. The frozen frame is shown undimmed (ours: a dim would change what you see while picking). A 92 DIP magnifier (11 x 11 frame pixels, centre pixel outlined) and an inspector with a 32 DIP swatch and the value follow the pointer, flipping at screen edges. A click copies the value as text and shows "Color copied" under the bar; the overlay stays open for more picks (ours; the original's behaviour after a pick was not observed). The format persists.
+- **Text extractor (TX).** The text button swaps the bar for Back | Copy all text | More options | Cancel and shows "Draw a region to copy text". Drawing a rectangle runs Windows OCR on a worker thread (the watchdog needs the UI thread free); the result comes back as a posted message. Everything in the area but the recognised words is masked with TextActionsMaskFillBrush. Dragging across words selects them (accent highlight) and the button then reads "Copy selected text"; Ctrl+A selects all, Ctrl+C copies. More options has "Automatically copy text" and "Remove line breaks", both persisted. Regions under 16 DIP show "This region is too small to scan for text"; no words gives "There was no text detected". Lines are joined with CRLF, or spaces with line breaks removed.
+- **Toasts.** Confirmations and errors are an InfoBar-like box centred under the bar for 3 s (check, info or error glyph).
+
+## Test hooks (outside the overlay's own files)
+
+All are environment variables and do nothing unless set.
+
+- `SNIP_RS_TEST_FRAME=<image>` (capture.rs): the frozen frame comes from this image instead of the screen, because WGC and DXGI see nothing on a hidden desktop. The image is decoded once and cached.
+- `SNIP_RS_INSTANCE=<name>` (instance.rs, app.rs): runs a separate resident with its own mutex and pipe. A test instance does not touch the handler registration, the sign-in entry or the first-run prompt.
+- `SNIP_RS_TEST_QUIET=1` (app.rs): no clipboard, no auto-save, no toast, and no `clipboard_set` metric, because nothing was copied. The clipboard belongs to the window station, so a hidden desktop shares it with the user.
+- `SNIP_RS_TEST_DUMP=<dir>` (overlay):
+  - writes the capture animation at t = 0, 50, 100, 167, 250 and 300 ms as `anim-<monitor>-<ms>.png`;
+  - writes the current state as `state-<n>-<monitor>.png` when the overlay window receives WM_APP+77 with wParam n.
+- `SNIP_RS_NO_ANIM=1`: closes the overlay at once, without the animation.
+- `SNIP_RS_TEST_CAPTURABLE=1`: drops the capture exclusion. Used only for the PrintWindow experiment above.
+- `tests/overlay/hidden-snip.ps1` drives all of this on the hidden desktop with posted mouse and key messages.
+- With `SNIP_RS_TEST_DUMP`, the image an outcome would put on the clipboard is also written as `outcome.png`.
+- `SNIP_RS_INSTANCE` also gives the overlay its own `overlay.<name>.json`, so test runs never change the user's quick markup state.
+- `SNIP_RS_TEST_SAVE_TO=<path>`: "Save to" writes there without showing the dialog (a dialog on the hidden desktop would wait forever).
+- `SNIP_RS_TEST_SHARE=<file>`: "Share" does everything except `ShowShareUIForWindow` (shell UI that could show on the interactive desktop) and writes the shared PNG's path to `<file>`. Works with `SNIP_RS_TEST_QUIET`.
+- With `SNIP_RS_TEST_QUIET`, text the colour picker or text extractor would copy goes to `copied.txt` in the dump folder instead of the clipboard.
+- hidden-snip.ps1 has a `keyup,vk` step; Ctrl shortcuts are sent as `key,17;key,69;keyup,17`.
+
+## Pending visual checks (need the visible desktop, which is off-limits while the user works)
+
+- Reference capture of the original's overlay toolbar, its hover and pressed states, its tooltips, the W×H popup, the handles and the quick-markup floating toolbar. Store them in re/parity/overlay/, then run tests/parity/compare.py against our dumps. Not measured yet. The first attempt grabbed the wrong window: the launch went to another snip-rs resident. That image was deleted.
+- The capture animation on a real screen at 60 Hz, side by side with the original.
+- tests/bugs/repeat-activation.ps1 and clipboard-latency.ps1 drive the visible desktop with SendInput, so they are not run. Hidden-desktop and in-process equivalents are used instead (see the report).
+
+## Open questions
+
+- Which storyboard does the original play for full-screen snips? We use "snapshot taken".
+- Quick markup: the selected-tool look of the ink buttons (we use a light fill, an accent pill and a bar in the ink colour), the default pen and highlighter colours and sizes, and whether the capture bar stays visible while marking up (ours stays).

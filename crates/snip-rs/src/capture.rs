@@ -157,6 +157,10 @@ impl Capturer {
     /// back down the chain on its own.
     pub fn capture_all(&mut self, ms: &[Monitor], force: Option<Backend>) -> Vec<Frame> {
         let t = Instant::now();
+        if let Some(frames) = test_frames(ms) {
+            self.last_ms = t.elapsed().as_secs_f64() * 1000.0;
+            return frames;
+        }
         let mut used = Backend::Wgc;
         let frames = ms
             .iter()
@@ -312,6 +316,34 @@ impl Capturer {
             Ok(Frame { width: w, height: h, stride, bgra: px })
         }
     }
+}
+
+/// Test hook: `SNIP_RS_TEST_FRAME=<image>` replaces the screen with that
+/// image (top-left at the virtual desktop origin, black where it does not
+/// reach). Screen capture sees nothing on a hidden test desktop.
+pub fn test_frames(ms: &[Monitor]) -> Option<Vec<Frame>> {
+    static CACHE: std::sync::OnceLock<Option<Frame>> = std::sync::OnceLock::new();
+    let img = CACHE
+        .get_or_init(|| {
+            let p = std::env::var_os("SNIP_RS_TEST_FRAME")?;
+            crate::imaging::load(std::path::Path::new(&p)).ok()
+        })
+        .as_ref()?;
+    let v = virtual_rect(ms);
+    Some(
+        ms.iter()
+            .map(|m| {
+                let mut f = blank(&m.rect);
+                let src = Rect::xywh(m.rect.left - v.left, m.rect.top - v.top, m.rect.width(), m.rect.height());
+                let part = img.crop(&src);
+                for y in 0..part.height as usize {
+                    let s = &part.bgra[y * part.stride as usize..][..part.width as usize * 4];
+                    f.bgra[y * f.stride as usize..][..s.len()].copy_from_slice(s);
+                }
+                f
+            })
+            .collect(),
+    )
 }
 
 fn blank(r: &Rect) -> Frame {

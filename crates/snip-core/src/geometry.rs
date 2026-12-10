@@ -26,15 +26,22 @@ pub struct Rect {
 
 impl Rect {
     pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
-        Rect { left, top, right, bottom }
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
     pub const fn xywh(x: i32, y: i32, w: i32, h: i32) -> Self {
         Rect::new(x, y, x + w, y + h)
     }
     /// Rectangle spanned by a drag from `a` to `b`, in either direction.
-    /// Both corner pixels are included, so a click without movement is 1x1.
+    /// Like the original, the size is the distance moved: a drag from
+    /// (x0,y0) to (x1,y1) is |x1-x0| wide, and a click without movement is
+    /// empty.
     pub fn from_drag(a: Point, b: Point) -> Self {
-        Rect::new(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x) + 1, a.y.max(b.y) + 1)
+        Rect::new(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y))
     }
     pub fn width(&self) -> i32 {
         (self.right - self.left).max(0)
@@ -76,7 +83,12 @@ impl Rect {
         )
     }
     pub fn offset(&self, dx: i32, dy: i32) -> Rect {
-        Rect::new(self.left + dx, self.top + dy, self.right + dx, self.bottom + dy)
+        Rect::new(
+            self.left + dx,
+            self.top + dy,
+            self.right + dx,
+            self.bottom + dy,
+        )
     }
     /// Keeps the rectangle inside `bounds` by moving it, shrinking only if it
     /// is larger than `bounds`. Used when the user drags a whole selection.
@@ -104,10 +116,10 @@ pub fn to_px(dip: f64, dpi: u32) -> i32 {
     (dip * dpi as f64 / 96.0).round() as i32
 }
 
-/// Text shown next to the selection: physical size, the way the original
-/// shows it (width x height in pixels, multiplication sign).
+/// Text of the size popup: physical width and height with a plain "x"
+/// between them, as in the original's SelectionAreaToolTip string.
 pub fn size_readout(r: &Rect) -> String {
-    format!("{} \u{00D7} {}", r.width(), r.height())
+    format!("{} x {}", r.width(), r.height())
 }
 
 /// Bounding box of a freeform path.
@@ -246,9 +258,20 @@ mod tests {
     #[test]
     fn drag_any_direction() {
         let r = Rect::from_drag(Point::new(10, 20), Point::new(4, 2));
-        assert_eq!(r, Rect::new(4, 2, 11, 21));
-        assert_eq!((r.width(), r.height()), (7, 19));
-        assert_eq!(Rect::from_drag(Point::new(5, 5), Point::new(5, 5)).width(), 1);
+        assert_eq!(r, Rect::new(4, 2, 10, 20));
+        assert_eq!((r.width(), r.height()), (6, 18));
+        // A 400x300 drag gives a 400x300 snip, in every direction.
+        let a = Point::new(100, 100);
+        for b in [
+            Point::new(500, 400),
+            Point::new(-300, 400),
+            Point::new(500, -200),
+            Point::new(-300, -200),
+        ] {
+            let r = Rect::from_drag(a, b);
+            assert_eq!((r.width(), r.height()), (400, 300));
+        }
+        assert!(Rect::from_drag(Point::new(5, 5), Point::new(5, 5)).is_empty());
     }
 
     #[test]
@@ -277,14 +300,20 @@ mod tests {
 
     #[test]
     fn readout() {
-        assert_eq!(size_readout(&Rect::xywh(0, 0, 1920, 1080)), "1920 \u{00D7} 1080");
+        assert_eq!(size_readout(&Rect::xywh(0, 0, 1920, 1080)), "1920 x 1080");
     }
 
     #[test]
     fn clamp_move_keeps_size() {
         let b = Rect::xywh(0, 0, 100, 100);
-        assert_eq!(Rect::xywh(90, 95, 20, 20).clamp_move(&b), Rect::xywh(80, 80, 20, 20));
-        assert_eq!(Rect::xywh(-5, -5, 200, 10).clamp_move(&b), Rect::xywh(0, 0, 100, 10));
+        assert_eq!(
+            Rect::xywh(90, 95, 20, 20).clamp_move(&b),
+            Rect::xywh(80, 80, 20, 20)
+        );
+        assert_eq!(
+            Rect::xywh(-5, -5, 200, 10).clamp_move(&b),
+            Rect::xywh(0, 0, 100, 10)
+        );
     }
 
     #[test]
@@ -307,8 +336,14 @@ mod tests {
         assert_eq!(hit_grip(&r, Point::new(203, 150), 4), Grip::E);
         assert_eq!(hit_grip(&r, Point::new(150, 150), 4), Grip::Move);
         assert_eq!(hit_grip(&r, Point::new(10, 10), 4), Grip::None);
-        assert_eq!(apply_grip(&r, Grip::SE, 10, 20), Rect::new(100, 100, 210, 220));
+        assert_eq!(
+            apply_grip(&r, Grip::SE, 10, 20),
+            Rect::new(100, 100, 210, 220)
+        );
         // Dragging past the opposite edge flips instead of going negative.
-        assert_eq!(apply_grip(&r, Grip::E, -150, 0), Rect::new(50, 100, 100, 200));
+        assert_eq!(
+            apply_grip(&r, Grip::E, -150, 0),
+            Rect::new(50, 100, 100, 200)
+        );
     }
 }

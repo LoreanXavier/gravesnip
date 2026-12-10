@@ -2,6 +2,7 @@
 //! snip-rs: screen capture and recording for Windows.
 
 mod app;
+mod benchclip;
 mod capture;
 mod clipboard;
 mod design;
@@ -42,6 +43,9 @@ fn main() {
             }
             diagnose::bench_capture();
             return;
+        }
+        "--bench-clipboard" => {
+            std::process::exit(benchclip::run());
         }
         "--register" => {
             unsafe {

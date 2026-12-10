@@ -1,14 +1,18 @@
 //! Icon glyphs from the Segoe Fluent Icons font that ships with Windows 11.
-//! The font is used by name at runtime and never bundled.
+//! The font is used by name at runtime and never bundled. Code points are
+//! the ones the original's own icon font uses where Segoe Fluent Icons has
+//! the same symbol, otherwise the nearest Segoe Fluent glyph (checked
+//! against the font's cmap; docs/decisions/overlay.md lists the choices).
 
-use crate::overlay::Tool;
+use crate::overlay::layout::Id;
 use snip_core::uri::Mode;
 use std::sync::OnceLock;
 
 pub fn font_family() -> &'static str {
     static F: OnceLock<&'static str> = OnceLock::new();
     F.get_or_init(|| {
-        let fonts = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into()) + "\\Fonts\\SegoeIcons.ttf";
+        let fonts = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())
+            + "\\Fonts\\SegoeIcons.ttf";
         if std::path::Path::new(&fonts).exists() {
             "Segoe Fluent Icons"
         } else {
@@ -22,17 +26,137 @@ pub const VIDEO: &str = "\u{E714}";
 pub const RECTANGLE: &str = "\u{F407}";
 pub const FREEFORM: &str = "\u{F408}";
 pub const WINDOW: &str = "\u{F7ED}";
-pub const FULLSCREEN: &str = "\u{E740}";
+pub const FULLSCREEN: &str = "\u{E9A6}";
 pub const CLOSE: &str = "\u{E711}";
+pub const CHEVRON_DOWN: &str = "\u{E70D}";
+pub const QUICK_MARKUP: &str = "\u{E8B9}";
+pub const EYEDROPPER: &str = "\u{EF3C}";
+pub const TEXT_EXTRACT: &str = "\u{F683}";
+pub const SCAN_TEXT: &str = "\u{F1A2}";
+pub const BACK: &str = "\u{E72B}";
+pub const COPY: &str = "\u{E8C8}";
+pub const MORE: &str = "\u{E712}";
+pub const SHARE: &str = "\u{E72D}";
+pub const PEN: &str = "\u{E76D}";
+pub const HIGHLIGHTER: &str = "\u{E7E6}";
+pub const STROKE_ERASER: &str = "\u{ED60}";
+pub const SHAPES: &str = "\u{F5ED}";
+pub const SQUARE: &str = "\u{E739}";
+pub const OVAL: &str = "\u{EA3A}";
+pub const LINE: &str = "\u{E738}";
+pub const ARROW: &str = "\u{EA4F}";
+pub const UNDO: &str = "\u{E7A7}";
+pub const REDO: &str = "\u{E7A6}";
+pub const DELETE: &str = "\u{E74D}";
+pub const SAVE: &str = "\u{E74E}";
+pub const CHECK: &str = "\u{E73E}";
+pub const INFO: &str = "\u{E946}";
+pub const ERROR: &str = "\u{E783}";
 
-pub fn for_tool(t: Tool) -> &'static str {
-    match t {
-        Tool::KindSnip => CAMERA,
-        Tool::KindRecord => VIDEO,
-        Tool::Mode(Mode::Rectangle) | Tool::Mode(Mode::RectangleRecord) => RECTANGLE,
-        Tool::Mode(Mode::Freeform) => FREEFORM,
-        Tool::Mode(Mode::Window) => WINDOW,
-        Tool::Mode(Mode::Fullscreen) => FULLSCREEN,
-        Tool::Close => CLOSE,
+pub fn for_mode(m: Mode) -> &'static str {
+    match m {
+        Mode::Rectangle | Mode::RectangleRecord => RECTANGLE,
+        Mode::Freeform => FREEFORM,
+        Mode::Window => WINDOW,
+        Mode::Fullscreen => FULLSCREEN,
+    }
+}
+
+/// Glyph of a bar item; the mode dropdown shows the current mode instead.
+pub fn for_id(id: Id) -> &'static str {
+    match id {
+        Id::KindSwitch | Id::Separator | Id::ModeDrop | Id::Format | Id::Capture => "",
+        Id::QuickMarkup => QUICK_MARKUP,
+        Id::ColorPicker => EYEDROPPER,
+        Id::TextExtractor => TEXT_EXTRACT,
+        Id::Close | Id::Cancel => CLOSE,
+        Id::Back => BACK,
+        Id::CopyAll => COPY,
+        Id::Options => MORE,
+        Id::CaptureMenu => CHEVRON_DOWN,
+        Id::Share => SHARE,
+        Id::ScanText => SCAN_TEXT,
+        Id::Pen => PEN,
+        Id::Highlighter => HIGHLIGHTER,
+        Id::Eraser => STROKE_ERASER,
+        Id::Shapes => SHAPES,
+        Id::Undo => UNDO,
+        Id::Redo => REDO,
+        Id::Delete => DELETE,
+    }
+}
+
+#[cfg(test)]
+const ALL: [&str; 31] = [
+    CAMERA,
+    VIDEO,
+    RECTANGLE,
+    FREEFORM,
+    WINDOW,
+    FULLSCREEN,
+    CLOSE,
+    CHEVRON_DOWN,
+    QUICK_MARKUP,
+    EYEDROPPER,
+    TEXT_EXTRACT,
+    SCAN_TEXT,
+    BACK,
+    COPY,
+    MORE,
+    SHARE,
+    PEN,
+    HIGHLIGHTER,
+    STROKE_ERASER,
+    SHAPES,
+    SQUARE,
+    OVAL,
+    LINE,
+    ARROW,
+    UNDO,
+    REDO,
+    DELETE,
+    SAVE,
+    CHECK,
+    INFO,
+    ERROR,
+];
+
+#[cfg(test)]
+mod tests {
+    /// Every glyph we use must exist in the installed icon font, or it
+    /// renders as an empty box.
+    #[test]
+    fn glyphs_exist_in_font() {
+        use windows::core::w;
+        use windows::Win32::Graphics::DirectWrite::*;
+        unsafe {
+            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
+            let mut fonts = None;
+            dw.GetSystemFontCollection(&mut fonts, false).unwrap();
+            let fonts = fonts.unwrap();
+            let (mut i, mut found) = (0u32, windows::core::BOOL(0));
+            fonts
+                .FindFamilyName(w!("Segoe Fluent Icons"), &mut i, &mut found)
+                .unwrap();
+            if !found.as_bool() {
+                return; // Windows 10 without the font: nothing to check.
+            }
+            let font = fonts
+                .GetFontFamily(i)
+                .unwrap()
+                .GetFirstMatchingFont(
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                )
+                .unwrap();
+            for g in super::ALL {
+                let cp = g.chars().next().unwrap() as u32;
+                assert!(
+                    font.HasCharacter(cp).unwrap().as_bool(),
+                    "U+{cp:04X} missing from Segoe Fluent Icons"
+                );
+            }
+        }
     }
 }

@@ -34,14 +34,20 @@ fn session_id() -> u32 {
     s
 }
 
+/// Test hook: `SNIP_RS_INSTANCE=<name>` runs a separate resident (for
+/// tests on a hidden desktop next to a real one).
+fn test_suffix() -> String {
+    std::env::var("SNIP_RS_INSTANCE").map(|s| format!(".{s}")).unwrap_or_default()
+}
+
 pub fn mutex_name() -> HSTRING {
     // Local\ is already per session; the version suffix lets a future
     // incompatible protocol run side by side during an update.
-    HSTRING::from("Local\\snip-rs.resident.v1")
+    HSTRING::from(format!("Local\\snip-rs.resident.v1{}", test_suffix()))
 }
 
 pub fn pipe_name() -> HSTRING {
-    HSTRING::from(format!("\\\\.\\pipe\\snip-rs.v1.{}", session_id()))
+    HSTRING::from(format!("\\\\.\\pipe\\snip-rs.v1.{}{}", session_id(), test_suffix()))
 }
 
 /// Returns the lock if we are the first instance in this session.
