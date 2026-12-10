@@ -12,8 +12,7 @@ import sys
 from PIL import Image, ImageChops
 
 def main(argv):
-    args = [a for a in argv if not a.startswith("--")]
-    ignores, max_share, tol = [], 2.0, 24
+    args, ignores, max_share, tol = [], [], 2.0, 24
     it = iter(argv)
     for a in it:
         if a == "--ignore":
@@ -22,6 +21,8 @@ def main(argv):
             max_share = float(next(it))
         elif a == "--tol":
             tol = int(next(it))
+        else:
+            args.append(a)
     a = Image.open(args[0]).convert("RGB")
     b = Image.open(args[1]).convert("RGB")
     w, h = min(a.width, b.width), min(a.height, b.height)

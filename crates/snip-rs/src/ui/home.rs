@@ -66,16 +66,25 @@ fn tip(text: &str) -> String {
     )
 }
 
-/// One half of the snip/record switch: the selected half gets a raised
-/// fill and a short accent bar under the icon.
-fn segment(name: &str, cp: u32, selected: bool, tip: &str) -> String {
-    let vis = if selected { "Visible" } else { "Collapsed" };
+/// One half of the snip/record switch, a bordered 32 px tall segment like
+/// the original's: the selected half gets a raised fill, a stronger border
+/// and a short accent bar under the icon; the other a sunken fill. The
+/// second half overlaps the first by its border (`overlap`).
+fn segment(name: &str, cp: u32, selected: bool, tip: &str, width: u32, overlap: bool) -> String {
+    let (on, off) = if selected {
+        ("Visible", "Collapsed")
+    } else {
+        ("Collapsed", "Visible")
+    };
+    let margin = if overlap { "-1,0,0,0" } else { "0" };
+    let z = selected as i32;
     format!(
-        r#"<Button x:Name="{name}" Padding="0" Background="Transparent" BorderThickness="0" {tip}>
-  <Grid Width="36" Height="30">
-    <Border x:Name="{name}Sel" Visibility="{vis}" CornerRadius="4" BorderThickness="1" Background="{{ThemeResource ControlFillColorDefaultBrush}}" BorderBrush="{{ThemeResource ControlStrokeColorDefaultBrush}}"/>
-    <FontIcon Glyph="{g}" FontSize="16" FontFamily="{FONT}"/>
-    <Border x:Name="{name}Pill" Visibility="{vis}" Width="16" Height="3" CornerRadius="1.5" VerticalAlignment="Bottom" Margin="0,0,0,2" Background="{{ThemeResource AccentFillColorDefaultBrush}}"/>
+        r#"<Button x:Name="{name}" Padding="0" Margin="{margin}" Canvas.ZIndex="{z}" Background="Transparent" BorderThickness="0" {tip}>
+  <Grid Width="{width}" Height="32">
+    <Border x:Name="{name}Off" Visibility="{off}" CornerRadius="4" BorderThickness="1" Background="{{ThemeResource ControlAltFillColorSecondaryBrush}}" BorderBrush="{{ThemeResource ControlStrokeColorDefaultBrush}}"/>
+    <Border x:Name="{name}Sel" Visibility="{on}" CornerRadius="4" BorderThickness="1" Background="{{ThemeResource ControlFillColorDefaultBrush}}" BorderBrush="{{ThemeResource ControlStrongStrokeColorDisabledBrush}}"/>
+    <FontIcon Glyph="{g}" FontSize="16" FontFamily="{FONT}" VerticalAlignment="Top" Margin="0,7,0,0"/>
+    <Border x:Name="{name}Pill" Visibility="{on}" Width="16" Height="3" CornerRadius="1.5" VerticalAlignment="Bottom" Margin="0,0,0,1" Background="{{ThemeResource AccentFillColorDefaultBrush}}"/>
   </Grid>
 </Button>"#,
         g = glyph(cp)
@@ -95,40 +104,45 @@ fn page_xaml() -> String {
         })
         .collect();
     let subtle = r#"Background="Transparent" BorderThickness="0" Padding="0" Height="32" VerticalAlignment="Center""#;
+    // The original's dots are 16 px wide: E712 at 20 px, 1 px lower.
+    let more_icon = format!(
+        r#"<FontIcon Glyph="{}" FontSize="20" FontFamily="{FONT}" Margin="0,2,0,0"/>"#,
+        glyph(0xE712)
+    );
+    let subtle_res = r#"<Button.Resources><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/></Button.Resources>"#;
     format!(
         r#"<Grid {NS} x:Name="Shell" Background="Transparent">
 <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<Grid x:Name="TopBar" BorderThickness="0,0,0,1" BorderBrush="{{ThemeResource CardStrokeColorDefaultBrush}}">
+<Border x:Name="TopLine" VerticalAlignment="Bottom" Height="1" Background="{{ThemeResource CardStrokeColorDefaultBrush}}" Visibility="Collapsed"/>
+<Grid x:Name="TopBar">
   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <StackPanel Orientation="Horizontal" Padding="16,0,0,0" Spacing="8" VerticalAlignment="Center">
-    <Button x:Name="NewCapture" MinWidth="76" Height="32" Padding="11,0,12,0" {new_tip}>
-      <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="{plus}" FontSize="16" FontFamily="{FONT}" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}"/><TextBlock Text="{new}" VerticalAlignment="Center"/></StackPanel>
+    <Button x:Name="NewCapture" MinWidth="76" Height="32" Padding="11,0,11,2" {new_tip}>
+      <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="{plus}" FontSize="16" FontFamily="{FONT}" Foreground="{{ThemeResource AccentFillColorDefaultBrush}}"/><TextBlock Text="{new}" VerticalAlignment="Center"/></StackPanel>
     </Button>
-    <Border CornerRadius="5" BorderThickness="1" BorderBrush="{{ThemeResource CardStrokeColorDefaultBrush}}" Background="{{ThemeResource ControlAltFillColorSecondaryBrush}}" Margin="8,0,0,0" Height="32">
-      <StackPanel Orientation="Horizontal">
-        {seg_snip}
-        {seg_rec}
-      </StackPanel>
-    </Border>
-    <Button x:Name="ModeButton" Width="44" Margin="12,0,0,0" {subtle} {mode_tip}>
-      <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon x:Name="ModeIcon" Glyph="{rect}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
+    <StackPanel Orientation="Horizontal" Margin="8,0,0,0" Height="32">
+      {seg_snip}
+      {seg_rec}
+    </StackPanel>
+    <Button x:Name="ModeButton" Width="43" Margin="10,0,0,0" {subtle} {mode_tip}>{subtle_res}
+      <StackPanel Orientation="Horizontal" Spacing="5"><FontIcon x:Name="ModeIcon" Glyph="{rect}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{chev}" FontSize="10" FontFamily="{FONT}"/></StackPanel>
       <Button.Flyout><MenuFlyout Placement="Bottom">{mode_items}</MenuFlyout></Button.Flyout>
     </Button>
-    <Button x:Name="DelayButton" Width="44" Margin="4,0,0,0" {subtle} {delay_tip}>
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <Grid Width="16" Height="16"><FontIcon x:Name="DelayIcon" Glyph="{clock}" FontSize="16" FontFamily="{FONT}"/><Line x:Name="DelaySlash" X1="1" Y1="1" X2="15" Y2="15" StrokeThickness="1" Stroke="{{Binding Foreground, ElementName=DelayIcon}}"/></Grid>
-        <FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
+    <Button x:Name="DelayButton" Width="43" Margin="5,0,0,0" {subtle} {delay_tip}>{subtle_res}
+      <StackPanel Orientation="Horizontal" Spacing="5">
+        <Grid Width="16" Height="16"><FontIcon x:Name="DelayIcon" Glyph="{clock}" FontSize="16" FontFamily="{FONT}"/><Line x:Name="DelaySlash" X1="0" Y1="0" X2="16" Y2="16" StrokeThickness="1" Stroke="{{Binding Foreground, ElementName=DelayIcon}}"/><Line x:Name="DelaySlashOff" Visibility="Collapsed" X1="0" Y1="0" X2="16" Y2="16" StrokeThickness="1" Stroke="{{ThemeResource TextFillColorDisabledBrush}}"/></Grid>
+        <FontIcon Glyph="{chev}" FontSize="10" FontFamily="{FONT}"/></StackPanel>
       <Button.Flyout><MenuFlyout Placement="Bottom">{delay_items}</MenuFlyout></Button.Flyout>
     </Button>
-    <Border x:Name="TextSep" Width="1" Height="32" Margin="2,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
-    <Button x:Name="TextExtractor" Width="36" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
+    <Border x:Name="TextSep" Width="1" Height="24" Margin="3,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
+    <Button x:Name="TextExtractor" Width="36" Margin="-2,0,0,0" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
   </StackPanel>
   <Grid x:Name="EditorMiddle" Grid.Column="1"/>
   <Grid x:Name="PlayerMiddle" Grid.Column="1" HorizontalAlignment="Center" Visibility="Collapsed"/>
   <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
   <Grid x:Name="EditorRight"/>
   <Grid x:Name="PlayerRight" Visibility="Collapsed"/>
-  <Button x:Name="More" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
+  <Button x:Name="More" Width="40" Margin="0,0,6,0" {subtle} {more_tip}>
     {more}
     <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight">
       <MenuFlyoutItem x:Name="OpenFile" Text="{open}"><MenuFlyoutItem.Icon>{openi}</MenuFlyoutItem.Icon><MenuFlyoutItem.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control" Key="O"/></MenuFlyoutItem.KeyboardAccelerators></MenuFlyoutItem>
@@ -137,9 +151,7 @@ fn page_xaml() -> String {
   </Button>
   </StackPanel>
 </Grid>
-<Grid x:Name="Landing" Grid.Row="1">
-  <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14"/>
-</Grid>
+<Grid x:Name="Landing" Grid.Row="1" Background="{{ThemeResource LayerFillColorDefaultBrush}}" BorderThickness="0,1,0,0" BorderBrush="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
 <Grid x:Name="EditorBody" Grid.Row="1" Visibility="Collapsed"/>
 <Grid x:Name="PlayerBody" Grid.Row="1" Visibility="Collapsed"/>
 <Grid x:Name="SettingsHost" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"/>
@@ -147,18 +159,25 @@ fn page_xaml() -> String {
         new_tip = tip(tr(S::NewTip)),
         plus = glyph(0xE710),
         new = esc(tr(S::New)),
-        seg_snip = segment("KindSnip", 0xE722, true, &tip(tr(S::SnipMode))),
-        seg_rec = segment("KindRecord", 0xE714, false, &tip(tr(S::RecordMode))),
+        seg_snip = segment("KindSnip", 0xE722, true, &tip(tr(S::SnipMode)), 39, false),
+        seg_rec = segment(
+            "KindRecord",
+            0xE714,
+            false,
+            &tip(tr(S::RecordMode)),
+            38,
+            true
+        ),
         mode_tip = tip(tr(S::SnippingMode)),
         rect = glyph(MODES[0].1),
         chev = glyph(0xE70D),
         delay_tip = tip(tr(S::Delay)),
-        clock = glyph(0xE823),
+        clock = glyph(0xE916),
         text_tip = tip(tr(S::TextExtractor)),
         scan = glyph(0xF1A2),
-        lines = glyph(0xE8E4),
+        lines = glyph(0xEA37),
         more_tip = tip(tr(S::MoreOptions)),
-        more = icon(0xE712, 16),
+        more = more_icon,
         open = esc(tr(S::OpenFile)),
         openi = icon(0xE8E5, 16),
         settings = esc(tr(S::Settings)),
@@ -168,9 +187,6 @@ fn page_xaml() -> String {
 
 /// The landing hint: "Press ⊞ + Shift + S to start a snip", keys in bold.
 fn set_hint(root: &x::FrameworkElement) {
-    let Some(t) = find::<x::TextBlock>(root, "Hint") else {
-        return;
-    };
     let rec = RECORD.with(|r| r.get());
     let key = if rec { "R" } else { "S" };
     let (press, rest) = (
@@ -183,9 +199,9 @@ fn set_hint(root: &x::FrameworkElement) {
     );
     // Built as text so the bold runs come out of XAML, not code.
     // The Windows key is drawn as four squares in the text colour.
-    let logo = r#"<Grid Width="11" Height="11" Margin="4,1,0,0" VerticalAlignment="Center"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions><Rectangle Margin="0,0,0.5,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Column="1" Margin="0.5,0,0,0.5" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Margin="0,0.5,0.5,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Grid.Column="1" Margin="0.5,0.5,0,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/></Grid>"#;
+    let logo = r#"<Grid Width="10.5" Height="10.5" Margin="3.5,0,1.5,0" VerticalAlignment="Center"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions><Rectangle Margin="0,0,0.25,0.25" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Column="1" Margin="0.25,0,0,0.25" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Margin="0,0.25,0.25,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/><Rectangle Grid.Row="1" Grid.Column="1" Margin="0.25,0.25,0,0" Fill="{ThemeResource TextFillColorPrimaryBrush}"/></Grid>"#;
     let xaml = format!(
-        r#"<StackPanel {NS} Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock FontSize="14" Text="{p}"/>{logo}<TextBlock FontSize="14" FontWeight="SemiBold" Text=" + Shift + {key}"/><TextBlock FontSize="14" Text=" {rest}"/></StackPanel>"#,
+        r#"<StackPanel {NS} Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,30"><TextBlock FontSize="14" Text="{p}"/>{logo}<TextBlock FontSize="14" FontWeight="SemiBold" Text=" + Shift + {key}"/><TextBlock FontSize="14" Text=" {rest}"/></StackPanel>"#,
         p = esc(press),
         rest = esc(rest)
     );
@@ -196,7 +212,6 @@ fn set_hint(root: &x::FrameworkElement) {
                 let _ = children.Append(&e);
             }
         }
-        let _ = t;
     }
 }
 
@@ -205,17 +220,31 @@ fn set_kind(record: bool) {
     with_root(|root| {
         for (n, on) in [("KindSnip", !record), ("KindRecord", record)] {
             set_visible(root, &format!("{n}Sel"), on);
+            set_visible(root, &format!("{n}Off"), !on);
+            // The selected half draws its border over the other's.
+            if let Some(b) = find::<x::UIElement>(root, n) {
+                let _ = x::Canvas::SetZIndex(&b, on as i32);
+            }
             set_visible(root, &format!("{n}Pill"), on);
         }
-        // Mode and delay apply to snips only.
-        if let Some(c) = find::<x::Control>(root, "ModeButton") {
-            let _ = c.SetIsEnabled(!record);
-        }
+        // The delay applies to snips only; the original keeps the mode
+        // dropdown enabled in record mode.
         if let Some(c) = find::<x::Control>(root, "DelayButton") {
             let _ = c.SetIsEnabled(!record);
         }
+        set_slash(root);
         set_hint(root);
     });
+}
+
+/// The slash over the delay icon means "no delay". A shape does not take
+/// the button's disabled colour, so a second, disabled-coloured slash
+/// stands in while the button is off (record mode).
+fn set_slash(root: &x::FrameworkElement) {
+    let none = DELAYS[DELAY.with(|d| d.get())] == 0;
+    let off = RECORD.with(|r| r.get());
+    set_visible(root, "DelaySlash", none && !off);
+    set_visible(root, "DelaySlashOff", none && off);
 }
 
 fn with_root(f: impl Fn(&x::FrameworkElement)) {
@@ -293,6 +322,7 @@ pub fn show_view(hwnd: HWND, v: View) {
         set_visible(&root, "SettingsHost", false);
         set_visible(&root, "TopBar", true);
         set_visible(&root, "Landing", v == View::Landing);
+        set_visible(&root, "TopLine", v != View::Landing);
         set_visible(&root, "EditorBody", ed);
         set_visible(&root, "EditorMiddle", ed);
         set_visible(&root, "EditorRight", ed);
@@ -353,7 +383,7 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
     for i in 0..DELAYS.len() {
         on_click(&root, &format!("Delay{i}"), move || {
             DELAY.with(|c| c.set(i));
-            with_root(|root| set_visible(root, "DelaySlash", i == 0));
+            with_root(set_slash);
         });
     }
     on_click(&root, "TextExtractor", || {
@@ -443,6 +473,10 @@ fn ensure_window() -> bool {
 pub fn open() {
     if ensure_window() {
         show_home();
+        // Test hook (parity captures): start in the record half of the switch.
+        if std::env::var("SNIP_RS_TEST_HOME").as_deref() == Ok("record") {
+            set_kind(true);
+        }
         super::show(main_hwnd());
     }
 }
@@ -493,6 +527,7 @@ fn show_settings() {
     }
     with_main(|root| {
         set_visible(root, "TopBar", false);
+        set_visible(root, "TopLine", false);
         set_visible(root, "Landing", false);
         set_visible(root, "EditorBody", false);
         set_visible(root, "PlayerBody", false);

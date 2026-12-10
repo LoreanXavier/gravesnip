@@ -18,19 +18,23 @@ const CARD_PAD_RIGHT: i32 = 56;
 const SUB_INDENT: i32 = 32;
 
 fn header(text: &str, first: bool) -> String {
-    let top = if first { 14 } else { 24 };
+    let (top, bottom) = if first { (15, 5) } else { (24, 9) };
     format!(
-        r#"<TextBlock Text="{}" FontSize="14" Margin="1,{top},0,5"/>"#,
+        r#"<TextBlock Text="{}" FontSize="14" Margin="0,{top},0,{bottom}"/>"#,
         esc(text)
     )
 }
 
 fn texts(title: &str, sub: Option<&str>) -> String {
     let sub = sub
-        .map(|s| format!(r#"<TextBlock Text="{}" FontSize="12" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}" TextWrapping="Wrap"/>"#, esc(s)))
+        .map(|s| format!(r#"<TextBlock Text="{}" FontSize="12" Margin="0,1,0,-1" Opacity="0.78" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}" TextWrapping="Wrap"/>"#, esc(s)))
         .unwrap_or_default();
+    // Lifted to the original's text positions: 1 px for one line, 2 px
+    // (title) and 1 px (description) for two (a negative top margin of 2n
+    // moves a centred block up by n).
+    let lift = if sub.is_empty() { 2 } else { 4 };
     format!(
-        r#"<StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="{}" FontSize="14" TextWrapping="Wrap"/>{sub}</StackPanel>"#,
+        r#"<StackPanel VerticalAlignment="Center" Margin="0,-{lift},16,0"><TextBlock Text="{}" FontSize="14" TextWrapping="Wrap"/>{sub}</StackPanel>"#,
         esc(title)
     )
 }
@@ -45,7 +49,7 @@ fn toggle(name: &str, on: bool) -> String {
 
 fn icon_texts(cp: u32, title: &str) -> String {
     format!(
-        r#"<StackPanel Orientation="Horizontal" VerticalAlignment="Center"><FontIcon Glyph="{}" FontSize="16" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" Margin="0,0,16,0"/><TextBlock Text="{}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/></StackPanel>"#,
+        r#"<StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,-2,0,0"><FontIcon Glyph="{}" FontSize="16" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" Margin="0,0,16,0"/><TextBlock Text="{}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/></StackPanel>"#,
         glyph(cp),
         esc(title)
     )
@@ -65,7 +69,7 @@ fn card(left: &str, right: &str) -> String {
 /// A card that expands to show more rows.
 fn expander(name: &str, left: &str, right: &str, content: &str, expanded: bool) -> String {
     format!(
-        r#"<muxc:Expander x:Name="{name}" IsExpanded="{expanded}" Margin="0,{CARD_GAP},0,0" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="{CARD_HEIGHT}">
+        r#"<muxc:Expander x:Name="{name}" IsExpanded="{expanded}" Margin="0,{CARD_GAP},0,0" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" MinHeight="0">
   <muxc:Expander.Header>
     <Grid MinHeight="{CARD_HEIGHT}" Margin="0,0,{pr},0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -90,12 +94,12 @@ fn sub_row(left: &str, right: &str) -> String {
 fn folder_row(title: &str, path_name: &str, change: &str, open: &str) -> String {
     sub_row(
         &format!(
-            r#"<StackPanel VerticalAlignment="Center"><TextBlock Text="{}" FontSize="14"/><StackPanel Orientation="Horizontal"><TextBlock x:Name="{path_name}" FontSize="12" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}" VerticalAlignment="Center"/><HyperlinkButton x:Name="{change}" Padding="4,0,4,0" FontSize="12" VerticalAlignment="Center"><TextBlock Text="{}" TextDecorations="Underline"/></HyperlinkButton></StackPanel></StackPanel>"#,
+            r#"<StackPanel VerticalAlignment="Center" Margin="0,-2,0,0"><TextBlock Text="{}" FontSize="14"/><StackPanel Orientation="Horizontal"><TextBlock x:Name="{path_name}" FontSize="12" Opacity="0.78" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}" VerticalAlignment="Center"/><HyperlinkButton x:Name="{change}" Padding="2,0,4,0" FontSize="12" VerticalAlignment="Center"><TextBlock Text="{}" TextDecorations="Underline"/></HyperlinkButton></StackPanel></StackPanel>"#,
             esc(title),
             esc(tr(S::Change))
         ),
         &format!(
-            r#"<Button x:Name="{open}" Content="{}" Grid.Column="2" VerticalAlignment="Center"/>"#,
+            r#"<Button x:Name="{open}" Content="{}" Grid.Column="2" VerticalAlignment="Center" Margin="0,2,0,0"/>"#,
             esc(tr(S::OpenFolder))
         ),
     )
@@ -132,19 +136,18 @@ pub fn page_xaml(s: &Settings) -> String {
     let idx = |found: Option<usize>| found.unwrap_or(0);
     let mut o = String::new();
     o += &format!(
-        r#"<Grid {NS} x:Name="SettingsRoot" Background="Transparent"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>"#
+        r#"<Grid {NS} x:Name="SettingsRoot" Background="Transparent"><ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto"><StackPanel>"#
     );
-    // Header: back button and title
+    // Header: back button and title; it scrolls with the page, as in the
+    // original.
     o += &format!(
-        r#"<StackPanel Orientation="Horizontal" Margin="0,14,0,0" Height="48"><Button x:Name="Back" Width="48" Height="48" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="{}" AutomationProperties.Name="{}"><FontIcon Glyph="{}" FontSize="16" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"/></Button><TextBlock Text="{}" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0,0,0"/></StackPanel>"#,
+        r#"<StackPanel Orientation="Horizontal" Margin="0,14,0,0" Height="48"><Button x:Name="Back" Width="48" Height="48" Margin="0,4,0,0" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="{}" AutomationProperties.Name="{}"><FontIcon Glyph="{}" FontSize="16" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets"/></Button><TextBlock Text="{}" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="7,0,0,0"/></StackPanel>"#,
         esc(tr(S::Back)),
         esc(tr(S::Back)),
         glyph(0xE72B),
         esc(tr(S::Settings))
     );
-    o += &format!(
-        r#"<ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><StackPanel Margin="{PAGE_MARGIN},0,{PAGE_MARGIN},24" MaxWidth="1600">"#
-    );
+    o += &format!(r#"<StackPanel Margin="{PAGE_MARGIN},0,{PAGE_MARGIN},32" MaxWidth="1600">"#);
 
     // Snipping
     o += &header(tr(S::SecSnipping), true);
@@ -342,11 +345,11 @@ pub fn page_xaml(s: &Settings) -> String {
     // About
     o += &format!(
         r#"<StackPanel Margin="{SUB_INDENT},24,0,0" Spacing="0">
-<TextBlock Text="{}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12"/>
-<TextBlock Text="snip-rs {}" FontSize="14" Margin="0,0,0,12"/>
+<TextBlock Text="{}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,13"/>
+<TextBlock Text="snip-rs {}" FontSize="14" Margin="0,0,0,13"/>
 <TextBlock Text="{}" FontSize="14" Margin="0,0,0,12"/>
-<HyperlinkButton x:Name="SourceLink" Content="{}" Margin="0,0,0,4"/>
-<HyperlinkButton x:Name="LicenseLink" Content="{}" Margin="0,0,0,12"/>
+<HyperlinkButton x:Name="SourceLink" Content="{}" Margin="0,0,0,13"/>
+<HyperlinkButton x:Name="LicenseLink" Content="{}" Margin="0,0,0,24"/>
 <Button x:Name="Feedback" Content="{}" Padding="25,5,25,6"/>
 </StackPanel>"#,
         esc(tr(S::AboutApp)),
@@ -356,7 +359,7 @@ pub fn page_xaml(s: &Settings) -> String {
         esc(tr(S::License)),
         esc(tr(S::SendFeedback)),
     );
-    o += "</StackPanel></ScrollViewer></Grid>";
+    o += "</StackPanel></StackPanel></ScrollViewer></Grid>";
     o
 }
 
@@ -411,6 +414,41 @@ pub fn refresh(root: &x::FrameworkElement) {
     set_on(root, "AutoCopy", s.auto_copy_changes);
 }
 
+/// Test hook (parity captures): SNIP_RS_TEST_SCROLL=<px> scrolls the page
+/// to that offset once it is laid out.
+fn test_scroll(root: &x::FrameworkElement) {
+    use windows_core::Interface;
+    let Some(y) = std::env::var("SNIP_RS_TEST_SCROLL")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    else {
+        return;
+    };
+    if let Some(sv) = find::<x::ScrollViewer>(root, "SettingsScroll") {
+        let Ok(fe) = sv.cast::<x::FrameworkElement>() else {
+            return;
+        };
+        let _ = fe
+            .LayoutUpdated(move |_, _| {
+                if let Some(sv) = TEST_SV.with(|t| t.borrow().clone()) {
+                    let max = sv.ScrollableHeight().unwrap_or(0.0);
+                    let to = y.min(max);
+                    if max > 0.0 && (sv.VerticalOffset().unwrap_or(0.0) - to).abs() > 0.5 {
+                        if let Ok(sv2) = sv.cast::<x::IScrollViewer2>() {
+                            let _ = sv2.ChangeViewWithOptionalAnimation(None, Some(to), None, true);
+                        }
+                    }
+                }
+            })
+            .map(|r| r.forget());
+        TEST_SV.with(|t| *t.borrow_mut() = Some(sv));
+    }
+}
+
+thread_local! {
+    static TEST_SV: std::cell::RefCell<Option<x::ScrollViewer>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Builds the page and wires every control to the settings store.
 pub fn build(
     on_back: impl Fn() + Send + Sync + 'static,
@@ -419,6 +457,7 @@ pub fn build(
     let root = load(&page_xaml(&crate::app::settings()))?;
     refresh(&root);
     on_click(&root, "Back", on_back);
+    test_scroll(&root);
 
     on_toggled(&root, "AutoCopy", |v| up(|s| s.auto_copy_changes = v));
     on_toggled(&root, "AutoCopyRec", |v| up(|s| s.auto_copy_changes = v));
