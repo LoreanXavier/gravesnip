@@ -27,6 +27,7 @@ pub mod layout;
 #[allow(dead_code)]
 mod prefs;
 pub mod save;
+pub mod share;
 #[allow(dead_code)]
 mod style;
 #[allow(dead_code)]
@@ -108,6 +109,8 @@ pub enum Post {
     CopyOnly,
     /// No clipboard; a Save As dialog ("Save to").
     SaveTo,
+    /// No clipboard; the Windows share sheet ("Share").
+    Share,
 }
 
 pub enum Outcome {
@@ -243,6 +246,8 @@ enum Hot {
     Menu(usize),
     Swatch(usize),
     Slider,
+    /// "Got it" on the quick markup teaching tip.
+    TipClose,
 }
 
 /// A laid out bar, in client pixels of window `win`.
@@ -293,6 +298,8 @@ struct State {
     ocr_busy: bool,
     /// Text extractor: word where a word selection started.
     word_anchor: Option<usize>,
+    /// The quick markup teaching tip is up.
+    tip: bool,
     blur: RefCell<Vec<(usize, Rect, Frame)>>,
     noise: Frame,
     shown_at: std::time::Instant,
@@ -466,6 +473,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         ocr_gen: 0,
         ocr_busy: false,
         word_anchor: None,
+        tip: false,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
         shown_at: std::time::Instant::now(),
@@ -476,6 +484,9 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
     }
     let hwnds: Vec<HWND> = st.wins.iter().map(|w| w.hwnd).collect();
     st.windows.retain(|(h, _)| !hwnds.contains(h));
+    st.tip = !st.prefs.markup_tip_done
+        && st.kind == Kind::Snip
+        && std::env::var_os("SNIP_RS_NO_TIPS").is_none();
     STATE.with(|s| *s.borrow_mut() = Some(st));
     for h in &hwnds {
         unsafe {
@@ -709,10 +720,10 @@ fn bars(st: &State) -> Vec<Bar> {
                 Point::new((sel.left + sel.right) / 2, (sel.top + sel.bottom) / 2),
             );
             let w = &st.wins[wi];
-            // Share and text actions are not wired yet (see docs).
+            // The text action is not wired yet (see docs).
             let items: Vec<layout::Item> = layout::markup_bar(st.capture_w)
                 .into_iter()
-                .filter(|i| !matches!(i.id, Id::Share | Id::ScanText))
+                .filter(|i| i.id != Id::ScanText)
                 .collect();
             let l = layout::lay_out(&layout::MARKUP_BAR, &items, w.mon.dpi);
             let s = sel.intersect(&w.mon.rect);
@@ -736,7 +747,39 @@ fn client(st: &State, win: usize, p: Point) -> Point {
 }
 
 /// What reacts under `p` (virtual pixels): open flyout, menu, then bars.
+/// The quick markup teaching tip under its button, if it is up.
+fn tip(st: &State) -> Option<(usize, draw::TipLayout)> {
+    if !st.tip || st.aux != Aux::None || st.kind != Kind::Snip || st.phase != Phase::Select {
+        return None;
+    }
+    let (win, target) = bars(st).iter().find_map(|b| {
+        b.items
+            .iter()
+            .find(|x| x.0 == Id::QuickMarkup)
+            .map(|x| (b.win, x.1))
+    })?;
+    let w = &st.wins[win];
+    let full = Rect::xywh(0, 0, w.mon.rect.width(), w.mon.rect.height());
+    Some((
+        win,
+        draw::tip_layout(
+            &st.fonts,
+            w.mon.dpi,
+            &target,
+            &full,
+            tr(S::OvTipTitle),
+            tr(S::OvTipSubtitle),
+        ),
+    ))
+}
+
 fn hot_at(st: &State, p: Point) -> Option<Hot> {
+    if let Some((win, t)) = tip(st) {
+        let c = client(st, win, p);
+        if t.button.contains(c) {
+            return Some(Hot::TipClose);
+        }
+    }
     if let Some(f) = &st.flyout {
         let c = client(st, f.win, p);
         if let Some((i, _)) = f.swatches.iter().find(|(_, r)| r.contains(c)) {
@@ -774,6 +817,9 @@ fn hot_at(st: &State, p: Point) -> Option<Hot> {
 
 /// True if `p` is on any chrome (bar, menu, flyout), even between buttons.
 fn on_chrome(st: &State, p: Point) -> bool {
+    if tip(st).is_some_and(|(win, t)| t.rect.contains(client(st, win, p))) {
+        return true;
+    }
     if st
         .flyout
         .as_ref()
@@ -1026,6 +1072,21 @@ fn render(
                 c
             };
             draw::toast(&cx, &bar.rect, g, c, t.text);
+        }
+        if let Some((_, t)) = tip(st).filter(|(win, _)| *win == idx) {
+            let l = Look {
+                hover: st.hover == Some(Hot::TipClose),
+                pressed: st.pressed == Some(Hot::TipClose) && st.hover == Some(Hot::TipClose),
+                ..Default::default()
+            };
+            draw::teaching_tip(
+                &cx,
+                &t,
+                tr(S::OvTipTitle),
+                tr(S::OvTipSubtitle),
+                tr(S::OvGotIt),
+                l,
+            );
         }
         if picker && st.menu.is_none() && w.mon.rect.contains(st.cur) && !on_chrome(st, st.cur) {
             if let Some(b) = bmp {
@@ -1615,7 +1676,8 @@ fn done(notify: HWND, o: Outcome) {
     let area = match &o {
         // The Save As dialog must not sit under a closing overlay.
         Outcome::Image {
-            post: Post::SaveTo, ..
+            post: Post::SaveTo | Post::Share,
+            ..
         } => None,
         Outcome::Image {
             rect,
@@ -2097,6 +2159,9 @@ fn toggle_markup(st: &mut State) {
         return;
     }
     st.prefs.quick_markup = !st.prefs.quick_markup;
+    // Using quick markup counts as having seen its tip.
+    st.prefs.markup_tip_done = true;
+    st.tip = false;
     prefs::save(&st.prefs);
     if !st.prefs.quick_markup && st.phase == Phase::Markup {
         reset_selection(st);
@@ -2158,6 +2223,7 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
             }
             Id::QuickMarkup => toggle_markup(st),
             Id::Capture => return commit_markup(st, Post::Normal),
+            Id::Share => return commit_markup(st, Post::Share),
             Id::CaptureMenu => {
                 if st
                     .menu
@@ -2277,6 +2343,11 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
             }
         }
         Hot::Slider => prefs::save(&st.prefs),
+        Hot::TipClose => {
+            st.tip = false;
+            st.prefs.markup_tip_done = true;
+            prefs::save(&st.prefs);
+        }
     }
     None
 }

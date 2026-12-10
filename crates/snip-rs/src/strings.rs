@@ -195,6 +195,9 @@ strings! {
     OvShotSaved => "Screenshot saved", "Ekran görüntüsü kaydedildi";
     OvCopy => "Copy", "Kopyala";
     OvSelectAll => "Select all", "Tümünü seç";
+    OvTipTitle => "Annotate live on your screen", "Ekranınızda canlı açıklama ekleyin";
+    OvTipSubtitle => "Quick markup lets you draw on your screen in real time.", "Hızlı işaretleme, ekranınızda gerçek zamanlı çizim yapmanızı sağlar.";
+    OvGotIt => "Got it", "Anladım";
     OvNoWindows => "There are no windows to select", "Seçilecek pencere yok";
 
     // --- packaging (installer, updates) ---

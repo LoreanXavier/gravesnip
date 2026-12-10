@@ -374,7 +374,8 @@ fn on_overlay_done() {
                 respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
             }
         }
-        Outcome::Image { frame, mode, t_release, post, .. } => {
+        Outcome::Image { frame, mode, t_release, post, rect } => {
+            let rect = Some(rect);
             let hwnd = with_app(|a| a.hwnd).unwrap();
             // Bug fix 2: clipboard first, before anything else runs.
             // SNIP_RS_TEST_QUIET: hidden-desktop tests leave the user's
@@ -382,7 +383,7 @@ fn on_overlay_done() {
             // and notifications alone.
             let quiet = std::env::var_os("SNIP_RS_TEST_QUIET").is_some();
             // "Save to" from quick markup asks for a file instead.
-            let copied = quiet || post == Post::SaveTo || clipboard::put_image(hwnd, frame.clone());
+            let copied = quiet || matches!(post, Post::SaveTo | Post::Share) || clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
             // In quiet test runs nothing was copied: no number to report.
             if !quiet {
@@ -407,7 +408,12 @@ fn on_overlay_done() {
                 let (f, d, name) = (frame.clone(), dir.clone(), timestamp_name("Screenshot", "png"));
                 std::thread::spawn(move || overlay::save::save_as(&f, &d, &name));
             }
-            // "Copy only" and "Save to" skip auto-save and the notification;
+            if post == Post::Share && (!quiet || std::env::var_os("SNIP_RS_TEST_SHARE").is_some()) {
+                if let Some(rect) = rect {
+                    let _ = overlay::share::share(&frame, rect, &timestamp_name("Screenshot", "png"));
+                }
+            }
+            // "Copy only", "Save to" and "Share" skip auto-save and the notification;
             // a launch-API caller still gets its answer.
             if !quiet && (post == Post::Normal || api_corr.is_some()) {
                 std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));

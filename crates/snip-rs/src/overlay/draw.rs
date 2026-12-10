@@ -1271,3 +1271,172 @@ pub unsafe fn magnifier(
         false,
     );
 }
+
+/// Height of `s` wrapped at `width` px.
+pub fn wrapped_height(fonts: &Fonts, face: Face, px: f32, s: &str, width: f32) -> f32 {
+    let Some(f) = fonts.get(face, px, false) else {
+        return 0.0;
+    };
+    let t: Vec<u16> = s.encode_utf16().collect();
+    unsafe {
+        let Ok(l) = fonts.dw.CreateTextLayout(&t, &f, width, 10000.0) else {
+            return 0.0;
+        };
+        let _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let _ = l.GetMetrics(&mut m);
+        m.height
+    }
+}
+
+/// 14 DIP text wrapped at `width`, top-left at `at`, in the text colour.
+unsafe fn draw_wrapped(cx: &Ctx, face: Face, s: &str, at: Vector2, width: f32) {
+    let (Some(f), Some(b)) = (
+        cx.fonts.get(face, cx.pxf(14.0), false),
+        brush(cx.rt, cx.pal.text()),
+    ) else {
+        return;
+    };
+    let t: Vec<u16> = s.encode_utf16().collect();
+    let Ok(l) = cx.fonts.dw.CreateTextLayout(&t, &f, width, 10000.0) else {
+        return;
+    };
+    let _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    cx.rt
+        .DrawTextLayout(at, &l, &b, D2D1_DRAW_TEXT_OPTIONS_NONE);
+}
+
+/// Layout of a teaching tip: the box, and the close button inside it.
+pub struct TipLayout {
+    pub rect: Rect,
+    pub button: Rect,
+    /// x of the tail's tip, which points up at the target.
+    pub tail_x: i32,
+}
+
+pub const TIP_W: f64 = 320.0;
+const TIP_PAD: f64 = 12.0;
+const TIP_TAIL: f64 = 8.0;
+
+/// Teaching tip below `target` (PreferredPlacement Bottom), kept inside
+/// `full`. Width 320 DIP, padding 12, title, subtitle, full-width button.
+pub fn tip_layout(
+    fonts: &Fonts,
+    dpi: u32,
+    target: &Rect,
+    full: &Rect,
+    title: &str,
+    subtitle: &str,
+) -> TipLayout {
+    let px = |d: f64| to_px(d, dpi);
+    let w = px(TIP_W);
+    let inner = (w - 2 * px(TIP_PAD)) as f32;
+    let size = (14.0 * dpi as f64 / 96.0) as f32;
+    let th = wrapped_height(fonts, Face::Semibold, size, title, inner).ceil() as i32;
+    let sh = wrapped_height(fonts, Face::Text, size, subtitle, inner).ceil() as i32;
+    let h = px(TIP_PAD) + th + px(4.0) + sh + px(TIP_PAD) + px(32.0) + px(TIP_PAD);
+    let tail_x = (target.left + target.right) / 2;
+    let x = (tail_x - w / 2).clamp(
+        full.left + px(8.0),
+        (full.right - px(8.0) - w).max(full.left),
+    );
+    let y = target.bottom + px(4.0) + px(TIP_TAIL);
+    let rect = Rect::xywh(x, y, w, h);
+    let button = Rect::xywh(
+        x + px(TIP_PAD),
+        y + h - px(TIP_PAD) - px(32.0),
+        w - 2 * px(TIP_PAD),
+        px(32.0),
+    );
+    TipLayout {
+        rect,
+        button,
+        tail_x,
+    }
+}
+
+pub unsafe fn teaching_tip(
+    cx: &Ctx,
+    l: &TipLayout,
+    title: &str,
+    subtitle: &str,
+    button: &str,
+    b: Look,
+) {
+    let rt = cx.rt;
+    let fr = rf(&l.rect);
+    flyout(cx, &l.rect);
+    // Tail: a small triangle pointing up at the target.
+    if let Ok(factory) = rt.GetFactory() {
+        if let (Ok(path), Some(bg), Some(edge)) = (
+            factory.CreatePathGeometry(),
+            brush(rt, cx.pal.flyout_bg()),
+            brush(rt, cx.pal.flyout_border()),
+        ) {
+            if let Ok(sink) = path.Open() {
+                let t = cx.pxf(TIP_TAIL);
+                let x = l.tail_x as f32;
+                sink.BeginFigure(Vector2::new(x - t, fr.top + 0.5), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(Vector2::new(x, fr.top - t));
+                sink.AddLine(Vector2::new(x + t, fr.top + 0.5));
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                let _ = sink.Close();
+                rt.FillGeometry(&path, &bg, None);
+                rt.DrawGeometry(&path, &edge, 1.0, None);
+                // Hide the box border under the tail's base.
+                fill(
+                    rt,
+                    D2D_RECT_F {
+                        left: x - t + 1.0,
+                        top: fr.top,
+                        right: x + t - 1.0,
+                        bottom: fr.top + 1.5,
+                    },
+                    0.0,
+                    cx.pal.flyout_bg(),
+                );
+            }
+        }
+    }
+    let pad = cx.pxf(TIP_PAD);
+    let inner = fr.right - fr.left - 2.0 * pad;
+    let size = cx.pxf(14.0);
+    draw_wrapped(
+        cx,
+        Face::Semibold,
+        title,
+        Vector2::new(fr.left + pad, fr.top + pad),
+        inner,
+    );
+    let th = wrapped_height(cx.fonts, Face::Semibold, size, title, inner).ceil();
+    let y = fr.top + pad + th + cx.pxf(4.0);
+    draw_wrapped(
+        cx,
+        Face::Text,
+        subtitle,
+        Vector2::new(fr.left + pad, y),
+        inner,
+    );
+    // Standard button: ControlFillColorDefault / Secondary / Tertiary. TUNE
+    let br = rf(&l.button);
+    let fillc = match (cx.pal.dark, b.pressed, b.hover) {
+        (true, true, _) => 0x08FF_FFFF,
+        (true, false, true) => 0x15FF_FFFF,
+        (true, false, false) => 0x0FFF_FFFF,
+        (false, true, _) => 0x4DF9_F9F9,
+        (false, false, true) => 0x80F9_F9F9,
+        (false, false, false) => 0xB3FF_FFFF,
+    };
+    fill(rt, br, cx.pxf(4.0), fillc);
+    stroke(
+        rt,
+        br,
+        cx.pxf(4.0),
+        if cx.pal.dark { 0x18FF_FFFF } else { 0x29000000 },
+        1.0,
+    );
+    cx.fonts
+        .draw(rt, Face::Text, size, button, br, cx.pal.text(), true);
+    focus(cx, &l.button, b, 4.0);
+}

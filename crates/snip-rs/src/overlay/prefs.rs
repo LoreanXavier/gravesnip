@@ -30,6 +30,8 @@ pub struct Prefs {
     pub pen_width: f32,
     pub highlighter_color: usize,
     pub highlighter_width: f32,
+    /// The quick markup teaching tip was dismissed (or quick markup used).
+    pub markup_tip_done: bool,
 }
 
 impl Default for Prefs {
@@ -43,6 +45,7 @@ impl Default for Prefs {
             pen_width: 2.0,
             highlighter_color: 0,
             highlighter_width: 12.0,
+            markup_tip_done: false,
         }
     }
 }
