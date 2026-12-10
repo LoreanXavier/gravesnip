@@ -4,6 +4,7 @@
 pub mod edit;
 pub mod geometry;
 pub mod pct;
+pub mod play;
 pub mod recording;
 pub mod settings;
 pub mod uri;
