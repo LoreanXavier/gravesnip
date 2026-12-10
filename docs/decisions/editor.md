@@ -9,9 +9,25 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 - Pure logic lives in `snip-core::edit`: document model (`doc`), undo
   snapshots (`history`), ink smoothing and stroke hit testing (`ink`), shape
   and text-box adorner geometry (`shape`), zoom/scroll/crop maths (`view`),
-  quick redaction matching (`redact`) and QR payload classification (`qr`).
+  quick redaction matching (`redact`), QR payload classification (`qr`),
+  ruler/protractor snapping (`ruler`) and the interaction state machine
+  (`tool::Editor`: tools, pointer gestures, keys, commands, text-edit undo).
+  The XAML code only converts input and redraws according to the returned
+  effects, so every tool is covered by unit tests without a mouse.
 - The canvas is a XAML `SwapChainPanel` with a D3D11 + Direct2D swap chain
-  (`ISwapChainPanelNative` declared by hand). XAML flyouts and the text-box
+  (`ISwapChainPanelNative` declared by hand). The brief's IID
+  (63aad0b8-…) is WinUI 3's; system XAML (Windows.UI.Xaml, which we host)
+  answers only F92F19D2-3ADE-45A6-A20C-F6F1EA90554B, so we use that. A
+  SwapChainPanel takes no Background and its own input is unreliable, so a
+  transparent Grid above it takes pointer input and holds the text box.
+- The document is composed once per change into an offscreen bitmap at
+  image resolution; each frame draws that bitmap with the zoom transform
+  plus the item being drawn or moved, adorners, crop dim, ruler. Export
+  copies the crop out of the same bitmap, so what is saved is what is shown.
+- The editor lives in the main window (top bar middle and right hosts plus
+  a body host added to `ui/home.rs`). With "Multiple windows" on, a capture
+  arriving while the main window already shows an image opens another
+  window built from the same page. XAML flyouts and the text-box
   editor sit above it. One renderer draws either to the swap chain (with
   zoom, adorners, crop dim) or to an offscreen bitmap that becomes a `Frame`
   for save, copy, share, print, Paint and auto-copy.
@@ -49,6 +65,33 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
   receives a capture: `open_frame`, and `open_file` for files the resident
   saved for a capture (auto-saved screenshot or the temp `capture-N.png`).
   Files opened by the user never get a border.
+- **Edit in Paint** writes a PNG to `%LOCALAPPDATA%\snip-rs\temp` and
+  starts `mspaint.exe` with it.
+- **Share** passes a bitmap (from a temp PNG) to the share sheet. The
+  original also passes the file as a storage item; windows-rs collections
+  need `Send` items, which `IStorageItem` is not, so ours shares the bitmap
+  only. Share title is our app name, not "Snipping Tool".
+- **Print** uses the Win32 print dialog (PrintDlgEx) and GDI, one page,
+  scaled to fit and centred. The original uses the WinRT print UI.
+- **Copy as table** (text actions) is not implemented: it needs table
+  structure the Windows OCR engine does not report.
+- **Text boxes** are edited in a XAML TextBox over the canvas, unrotated and
+  without padding; the committed text is drawn with DirectWrite, so line
+  breaks can differ by a few pixels from the editing box.
+- **Palettes.** 30 pen/outline/text colours and 10 highlighter colours,
+  named with the original's colour names; the RGB values are ours.
+- **Fonts list** in the text toolbar: 12 common Windows fonts, sizes 8–96.
+- **Keyboard.** Handled in one KeyDown handler (not KeyboardAccelerators)
+  so text-box focus can gate the pen/bold clash on Ctrl+B. While a text
+  box has focus only Esc and Ctrl+B/I/U are taken; the rest goes to the
+  TextBox.
+- **Ask to save** appears on close and when a new image replaces an edited
+  one, only when the image has edits not yet saved.
+- **Window size.** The original resizes its window to the image; ours keeps
+  the window size and fits the image.
+- **Breakpoints.** ≥1024: Edit in Paint with label; 832–1024: icon only;
+  660–832: compact (ink toolbar moves to a 56 px bar under the canvas);
+  <660: Edit in Paint hidden.
 - **Process note.** During the first reference capture a `snip-rs.exe` that
   was not started by this agent was terminated with taskkill (before the
   coordinator asked us to stop using the visible desktop).
@@ -61,10 +104,57 @@ glyph:
 
 | Use | Original key | Ours |
 |---|---|---|
+| Ballpoint pen | (InkToolbar) | E76D InkingTool + E88F fill in pen colour |
+| Highlighter | (InkToolbar) | E7E6 Highlight + E891 fill in colour |
+| Eraser | (InkToolbar) | E75C EraseTool |
+| Shapes | Shapes (missing) | E739 square + EA3A circle overlapped, 13 px |
+| Add text | Text (missing) | E8D2 Font |
+| Image crop | Crop E7A8 | E7A8 |
+| Scan text | Ocr (missing) | F1A2 + E8E4 overlay (same as the home bar's text extractor) |
+| Undo / Redo | E7A7 / E7A6 | same |
+| Edit in Paint | (image asset) | E790 Color (palette) |
+| Save as | Save E74E | same |
+| Copy | Copy E8C8 | same |
+| Share | Share E72D | same |
+| More | More E712 | same |
+| Zoom | ZoomIn E8A3 | same |
+| Ruler | Unit ECC6 | same |
+| Protractor | (ours) | F0B4 Protractor |
+| Visual search | BingImageSearch (missing) | F6FA (globe + magnifier) |
+| Open file | OpenFile E8E5 | same |
+| Open screenshots folder | PicturesLibrary (missing) | EB9F |
+| Print | Print E749 | same |
+| Settings | Settings E713 | same |
+| Emoji | Emoji E76E | same |
+| Square | SquareShape (missing) | E739 |
+| Oval | Ellipse (missing) | EA3A |
+| Straight line | Line (missing) | E738 |
+| Arrow | Arrow (missing) | F0AF |
+| Fill | (swatch) | E91F filled circle + colour bar |
+| Outline | (swatch) | EA3A ring + colour bar |
+| Bold / Italic / Underline | E8DD / E8DB / E8DC | same |
+| Align left / centre / right | E8E4 / E8E3 / E8E2 | same |
+| Text colour | FontColor E8D3 | same |
+| Text highlight | TextHighlight (missing) | E7E6 |
+| Delete | E74D | same |
+| Rotate | Rotate E7AD | same |
+| Apply / Cancel crop | CheckMark E73E / Cancel E711 | same |
+| Copy all text | Copy E8C8 | same |
+| Quick redact | RedactText (missing) | drawn: three bars, the middle one thick |
+| QR code | QRCode ED14 | same |
 
 ## Visual checks pending
 
 Checks queued while the visible desktop is off limits; run them on the
-hidden desktop harness when possible.
+hidden desktop harness when possible. Test scripts (`SNIP_RS_EDITOR_SCRIPT`,
+see `snip_core::edit::tool::parse_script`) drive the controller there,
+since the hidden desktop has no mouse.
+
+- Done on the hidden desktop: editor opens from a file argument; toolbar,
+  command bar, crop bar, canvas through the swap chain (PrintWindow picks it
+  up); pen, highlighter, rectangle, arrow, text, emoji in an export.
+- Pending (need real input): flyouts opening on click, context menus,
+  scroll bars dragging, text box typing/caret, share sheet, print dialog,
+  save dialog, ask-to-save dialog, toast fade, per-monitor DPI > 100%.
 
 ## Parity measurements
