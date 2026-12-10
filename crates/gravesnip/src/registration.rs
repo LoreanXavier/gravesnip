@@ -136,7 +136,13 @@ fn exe() -> String {
         .unwrap_or_default()
 }
 
-fn progid(root: HKEY, id: &str, desc: &str, exe: &str, url: bool) -> windows::core::Result<()> {
+pub(crate) fn progid(
+    root: HKEY,
+    id: &str,
+    desc: &str,
+    exe: &str,
+    url: bool,
+) -> windows::core::Result<()> {
     let base = format!("Software\\Classes\\{id}");
     set_str(root, &base, None, desc)?;
     if url {
@@ -237,6 +243,9 @@ pub fn register_at(root: HKEY, exe_path: &std::path::Path) -> windows::core::Res
     if let Some(i) = icon {
         set_str(root, &aumid, Some("IconUri"), &i.display().to_string())?;
     }
+    // Legacy aliases of the old name that the user's Default apps choice
+    // still names: kept, pointed at this exe (see `legacy`).
+    crate::legacy::apply_aliases(root, exe_path)?;
     notify_assoc_changed();
     Ok(())
 }
@@ -250,6 +259,7 @@ pub fn unregister_at(root: HKEY) {
     for id in [PROGID_CLIP, PROGID_SKETCH, PROGID_IMAGE] {
         delete_tree(root, &format!("Software\\Classes\\{id}"));
     }
+    crate::legacy::remove_aliases(root);
     for ext in IMAGE_EXTS {
         delete_value(
             root,
@@ -265,26 +275,30 @@ pub fn unregister_at(root: HKEY) {
 }
 
 /// True when the handler registration needs repair at startup: ours is
-/// missing or points at an exe that no longer exists, or the old app's
-/// registration is still there to be migrated (see `legacy`).
+/// missing or points at an exe that no longer exists, or something of the
+/// old name needs migrating, including a legacy alias that points at
+/// another exe than ours (see `legacy::needs_migration`).
 pub fn registration_is_dangling() -> bool {
     registration_is_dangling_at(HKEY_CURRENT_USER)
 }
 
 pub fn registration_is_dangling_at(root: HKEY) -> bool {
-    own_registration_is_dangling_at(root) || crate::legacy::old_registration_is_ours(root)
+    own_registration_is_dangling_at(root) || crate::legacy::needs_migration(root)
 }
 
 /// Our own handler registration only: missing, or its exe is gone.
 pub fn own_registration_is_dangling_at(root: HKEY) -> bool {
-    match read_str(
+    own_exe_at(root).is_none_or(|p| !std::path::Path::new(&p).exists())
+}
+
+/// The exe our own ms-screenclip ProgID starts.
+pub fn own_exe_at(root: HKEY) -> Option<String> {
+    read_str(
         root,
         &format!("Software\\Classes\\{PROGID_CLIP}\\shell\\open\\command"),
         None,
-    ) {
-        None => true,
-        Some(cmd) => registered_exe(&cmd).is_none_or(|p| !std::path::Path::new(&p).exists()),
-    }
+    )
+    .and_then(|cmd| registered_exe(&cmd))
 }
 
 /// Whether a key exists under `root`.
@@ -348,8 +362,11 @@ pub fn current_handler(protocol: &str) -> Option<String> {
     }
 }
 
+/// Our ProgID, or a legacy alias that opens this exe (see `legacy`).
 pub fn is_default_handler() -> bool {
-    current_handler("ms-screenclip").as_deref() == Some(PROGID_CLIP)
+    current_handler("ms-screenclip").is_some_and(|h| {
+        h == PROGID_CLIP || crate::legacy::alias_resolves_to(HKEY_CURRENT_USER, &h, &exe())
+    })
 }
 
 /// Opens Settings on our app's Default apps page, where the user picks us

@@ -187,7 +187,8 @@ fn reg_add(e: &Env, path: &str, value: Option<&str>, data: &str) {
 
 /// Upgrade from the old name (snip-rs): `--install` with a data folder
 /// override moves the old data folder next to it, replaces the old handler
-/// registration with ours, and leaves foreign keys alone.
+/// registration with ours except the ProgID the user's choice names (kept
+/// as an alias that opens gravesnip), and leaves foreign keys alone.
 #[test]
 fn install_migrates_the_old_name() {
     let mut e = Env::new("legacy");
@@ -245,6 +246,11 @@ fn install_migrates_the_old_name() {
         Some("URL Protocol"),
         "",
     );
+    // The user's choice in effect names the old ProgID (only read).
+    let latest = "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\ms-screenclip\\UserChoiceLatest";
+    let latest_id = format!("{latest}\\ProgId");
+    reg_add(&e, latest, Some("Hash"), "def=");
+    reg_add(&e, &latest_id, Some("ProgId"), "snip-rs.screenclip");
 
     let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
     assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
@@ -261,20 +267,15 @@ fn install_migrates_the_old_name() {
     assert!(new_data.join("migration.log").is_file());
     assert_eq!(e.reg(run, Some("gravesnip")), None);
 
-    // Registration: the old keys are gone, ours point at the installed exe.
-    for id in [
-        "snip-rs.screenclip",
-        "snip-rs.screensketch",
-        "snip-rs.image",
-    ] {
-        assert_eq!(
-            e.reg(
-                &format!("Software\\Classes\\{id}\\shell\\open\\command"),
-                None
-            ),
-            None,
-            "{id}"
-        );
+    // Registration: the chosen old ProgID stays as an alias that opens the
+    // installed exe; the other old keys are gone; ours are there too.
+    let exe_s = e.installed().display().to_string();
+    let open = format!("\"{exe_s}\" \"%1\"");
+    let alias_cmd = "Software\\Classes\\snip-rs.screenclip\\shell\\open\\command";
+    assert_eq!(e.reg(alias_cmd, None), Some(open.clone()));
+    for id in ["snip-rs.screensketch", "snip-rs.image"] {
+        let cmd = format!("Software\\Classes\\{id}\\shell\\open\\command");
+        assert_eq!(e.reg(&cmd, None), None, "{id}");
     }
     assert_eq!(e.reg(caps, Some("ApplicationName")), None);
     assert_eq!(
@@ -282,8 +283,17 @@ fn install_migrates_the_old_name() {
         None
     );
     assert_eq!(e.reg(run, Some("snip-rs")), None);
-    let exe_s = e.installed().display().to_string();
-    assert_eq!(e.reg(CLIP_CMD, None), Some(format!("\"{exe_s}\" \"%1\"")));
+    assert_eq!(e.reg(CLIP_CMD, None), Some(open));
+    let assoc = "Software\\LoreanXavier\\gravesnip\\Capabilities\\URLAssociations";
+    assert_eq!(
+        e.reg(assoc, Some("ms-screenclip")).as_deref(),
+        Some("snip-rs.screenclip")
+    );
+    assert_eq!(
+        e.reg(&latest_id, Some("ProgId")).as_deref(),
+        Some("snip-rs.screenclip")
+    );
+    assert_eq!(e.reg(latest, Some("Hash")).as_deref(), Some("def="));
     // Not ours, so still there.
     assert_eq!(
         e.reg("Software\\Classes\\ms-screenclip", Some("URL Protocol"))
@@ -294,4 +304,10 @@ fn install_migrates_the_old_name() {
     assert_eq!(e.run(&e.installed(), &["--uninstall", "--quiet"]), 0);
     let dir = e.installed().parent().unwrap().to_path_buf();
     assert!(e.wait_gone(&dir, 30));
+    // Uninstall takes the alias with it; the user's choice is left alone.
+    assert_eq!(e.reg(alias_cmd, None), None);
+    assert_eq!(
+        e.reg(&latest_id, Some("ProgId")).as_deref(),
+        Some("snip-rs.screenclip")
+    );
 }

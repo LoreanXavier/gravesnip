@@ -42,22 +42,26 @@ One line per decision, newest at the bottom.
   - Because of the sibling rule, a `GRAVESNIP_DATA_DIR` override migrates from its own sibling, never from the real profile. A test resident (`GRAVESNIP_INSTANCE`) without an override skips the data migration entirely.
   - The portable data folder (`data\` next to the exe) has the same name under both builds, so nothing moves.
 - **Registration migration.**
-  - `registration_is_dangling` is also true while the old registration is present, so the existing startup repair runs. The repair then:
-    - removes the old ProgIDs (`snip-rs.screenclip`, `snip-rs.screensketch`, `snip-rs.image`);
-    - removes `Software\LoreanXavier\snip-rs`, the `RegisteredApplications` value, the old AUMID key, the `snip-rs.image` values under OpenWithProgids and the `Run\snip-rs` entry;
-    - registers gravesnip if our own registration is missing or dangling.
-  - Each key or value is removed only if it carries a marker the old app wrote itself: the AUMID `LoreanXavier.snip-rs` or an exe named snip-rs.exe in the ProgID, `ApplicationName` snip-rs in Capabilities, the Capabilities path in RegisteredApplications, or snip-rs.exe in the Run command. Every removed name contains the old name. Nothing of the Snipping Tool package is touched: not its `AppX…` ProgIDs and not `Software\Classes\ms-screenclip` / `ms-screensketch`.
+  - The startup repair runs when `registration_is_dangling` is true. That is now the case when our own registration is missing or dangling, or when something of the old name needs work (`legacy::needs_migration`). The repair then:
+    - removes `snip-rs.image`, `Software\LoreanXavier\snip-rs`, the old `RegisteredApplications` value, the old AUMID key, the `snip-rs.image` values under OpenWithProgids and the `Run\snip-rs` entry;
+    - registers gravesnip (the `gravesnip.*` ProgIDs, Capabilities, `RegisteredApplications\gravesnip`, AUMID) if our own registration is missing or dangling;
+    - keeps or removes the legacy aliases (below).
+  - Each old key or value is removed only if it carries a marker the old app wrote itself: the AUMID `LoreanXavier.snip-rs` or an exe named snip-rs.exe in the ProgID, `ApplicationName` snip-rs in Capabilities, the Capabilities path in RegisteredApplications, or snip-rs.exe in the Run command. Every removed name contains the old name. Nothing of the Snipping Tool package is touched: not its `AppX…` ProgIDs and not `Software\Classes\ms-screenclip` / `ms-screensketch`.
   - The old registration migrates even when the old exe still exists. The rule against taking over a live copy still applies, but only to another gravesnip.
   - Test residents (`GRAVESNIP_INSTANCE`) skip it, as they always skipped the repair. `--install` does the same under its registry root (`GRAVESNIP_REG_ROOT` in tests).
-- **UserChoice.** It is read and never written.
-  - Windows 11 26200 keeps the choice in two places: `UserChoice` (value `ProgId`) and `UserChoiceLatest\ProgId` (value `ProgId`). On the reference machine the effective one is `UserChoiceLatest`, which names `snip-rs.screenclip`, while `UserChoice` still names Snipping Tool's `AppX…` ProgID. Both are read.
-  - If either names an old ProgID, the choice points at a removed ProgID once the migration runs, and Windows no longer sends Win+Shift+S to us.
-  - In that case `handler_prompt_done` is reset, and on that one start the first-run prompt shows even under `--background`. The prompt opens Default apps so the user can pick gravesnip. Windows does not let an app make that choice itself.
-  - Rejected: keeping the old ProgID and pointing it at gravesnip.exe. That would carry the choice over, but it leaves the old name registered for good, which the cutover is meant to end.
+- **Legacy aliases** (`ALIASES` in `crates/gravesnip/src/legacy.rs`).
+  - The problem: Windows 11 26200 keeps the Default apps choice in `UserChoice` (value `ProgId`) and in `UserChoiceLatest\ProgId` (value `ProgId`). On the reference machine the choice in effect is `UserChoiceLatest`, which names `snip-rs.screenclip`, while `UserChoice` still names Snipping Tool's `AppX…` ProgID. Removing that ProgID would stop Win+Shift+S from reaching us until the user picks again, and Windows does not let an app make that choice itself.
+  - The rule: `snip-rs.screenclip` and `snip-rs.screensketch` stay registered as long as UserChoice or UserChoiceLatest for their protocol names them. They are repointed: their open command and icon use gravesnip.exe, and their `Application` key carries gravesnip's name and AUMID. The choice and its hash still name an existing ProgID, so Windows keeps sending Win+Shift+S to gravesnip with no re-pick. Both keys are only read, never written.
+  - Our Capabilities map that protocol to the alias, so Default apps lists gravesnip for the user's choice. The `gravesnip.*` ProgIDs are registered as well, for a later pick.
+  - An alias the choice does not name (or no longer names) is removed, and its protocol maps back to our ProgID. `--uninstall` / `--unregister` remove the aliases with the rest.
+  - The alias counts as ours if it has the old markers or our AUMID. A same-named key without either is never repointed.
+  - `needs_migration` is also true when a chosen alias opens another exe than our own registration, or when Capabilities do not map to it. The repair then repoints the alias to the exe of our own registration. Normally that is this exe. If another gravesnip copy (say, the installed one) owns the registration, the alias follows that copy, so a dev build still cannot take the hotkey.
+  - `is_default_handler` accepts the alias when it opens this exe, so neither the first-run prompt nor the settings card asks the user to pick again.
+  - Cost: the old name stays in the registry as long as the user's choice names it. That replaced the first approach, which removed the alias and re-prompted the user once.
 - **Old installation.** `--install` also removes an old per-user installation:
   - It removes the `Uninstall\snip-rs` entry, but only if its Publisher is LoreanXavier.
   - It removes the Start menu `snip-rs.lnk`.
   - It deletes `Programs\snip-rs`, but only if the folder holds snip-rs.exe and the running exe is not inside it.
   - It does none of this while the old app is running.
   - The startup repair does not delete program files. It leaves the old Uninstall entry working, and the old uninstaller cannot remove anything of gravesnip's: its `RegDeleteKey` on `Software\LoreanXavier` fails while gravesnip's key is under it.
-- **Not automated.** gravesnip does not quit a running old resident: the user stops it, or the data is copied rather than moved. If an old copy is started again, it registers its keys again, and the next gravesnip start migrates them again.
+- **Not automated.** gravesnip does not quit a running old resident: the user stops it, or the data is copied rather than moved. If an old copy is started again, it registers its keys again (pointing the alias back at snip-rs.exe), and the next gravesnip start migrates them again. The old build's `--uninstall` / `--unregister` deletes the alias ProgIDs unconditionally; after that the user has to pick gravesnip in Default apps.
