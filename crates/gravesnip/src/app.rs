@@ -138,7 +138,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     // or repoint the user's handler registration at a test build.
     let test_instance = std::env::var_os("GRAVESNIP_INSTANCE").is_some();
     let data_override = std::env::var_os("GRAVESNIP_DATA_DIR").is_some_and(|d| !d.is_empty());
-    // Data of the old name (snip-rs) moves over before anything reads or
+    // Data of the app's old name moves over before anything reads or
     // creates the data folder. With a data folder override the old folder
     // is its sibling, so test runs never reach the real profile.
     if !test_instance || data_override {
@@ -157,12 +157,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         if registration::registration_is_dangling() {
             if let Ok(exe) = std::env::current_exe() {
                 if let Ok(m) = crate::legacy::migrate_registration_at(HKEY_CURRENT_USER, &exe) {
-                    if m.removed_old {
-                        crate::legacy::log(
-                            &data_dir(),
-                            "replaced the snip-rs handler registration",
-                        );
-                    }
+                    crate::legacy::log_registration(&data_dir(), &m);
                     // The user's Default apps choice named the old ProgID,
                     // which is gone: offer the first-run prompt again.
                     if m.user_choice_was_old && settings.handler_prompt_done {

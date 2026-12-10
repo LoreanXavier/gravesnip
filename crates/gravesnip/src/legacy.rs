@@ -213,6 +213,19 @@ pub struct RegMigration {
     pub user_choice_was_old: bool,
 }
 
+/// Notes a registration migration in `<dir>\migration.log`.
+pub fn log_registration(dir: &Path, m: &RegMigration) {
+    if m.removed_old {
+        log(dir, "replaced the snip-rs handler registration");
+    }
+    if m.user_choice_was_old {
+        log(
+            dir,
+            "Default apps named the old snip-rs handler; pick gravesnip there again",
+        );
+    }
+}
+
 /// The startup repair, under `root` (HKCU, or a test key): removes the old
 /// app's registration if it is ours, and registers `exe` if our own
 /// registration is missing or dangling. A live registration of another
