@@ -88,6 +88,18 @@ pub fn data_dir() -> PathBuf {
     .clone()
 }
 
+/// Moves the data folder of the app's old name over, before anything reads
+/// or creates the data folder (see `legacy`). A test instance
+/// (GRAVESNIP_INSTANCE) only does so with a data folder override, whose old
+/// folder is its sibling, so test runs never reach the real profile.
+pub fn migrate_legacy_data() {
+    let test_instance = std::env::var_os("GRAVESNIP_INSTANCE").is_some();
+    let data_override = std::env::var_os("GRAVESNIP_DATA_DIR").is_some_and(|d| !d.is_empty());
+    if !test_instance || data_override {
+        crate::legacy::migrate_data(&data_dir(), crate::legacy::old_resident_running());
+    }
+}
+
 pub fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     unsafe {
         let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
@@ -137,13 +149,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     // A test resident (GRAVESNIP_INSTANCE) must not touch the user's data
     // or repoint the user's handler registration at a test build.
     let test_instance = std::env::var_os("GRAVESNIP_INSTANCE").is_some();
-    let data_override = std::env::var_os("GRAVESNIP_DATA_DIR").is_some_and(|d| !d.is_empty());
-    // Data of the app's old name moves over before anything reads or
-    // creates the data folder. With a data folder override the old folder
-    // is its sibling, so test runs never reach the real profile.
-    if !test_instance || data_override {
-        crate::legacy::migrate_data(&data_dir(), crate::legacy::old_resident_running());
-    }
+    migrate_legacy_data();
     let settings_path = data_dir().join("settings.json");
     let mut settings = Settings::load(&settings_path);
     // Set when the user's Default apps choice named the old app: the

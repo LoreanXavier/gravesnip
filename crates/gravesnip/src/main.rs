@@ -40,6 +40,14 @@ fn main() {
         std::process::exit(code);
     }
     let first = args.first().map(String::as_str).unwrap_or("");
+    // These write to the data folder without starting the resident; move
+    // the old name's folder over first so they do not create an empty one.
+    if matches!(
+        first,
+        "--test-record" | "--diagnose" | "--bench-capture" | "--bench-clipboard"
+    ) {
+        app::migrate_legacy_data();
+    }
     match first {
         "--test-record" => std::process::exit(recorder::test_record(&args[1..])),
         "--diagnose" => {
