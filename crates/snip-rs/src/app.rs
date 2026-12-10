@@ -124,7 +124,10 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     // handler registration at a test build.
     let test_instance = std::env::var_os("SNIP_RS_INSTANCE").is_some();
     if !test_instance {
-        if !registration::is_registered_here() {
+        // Repair a missing or dangling registration, but never take it
+        // over from another copy that still exists (dev and test builds
+        // must not steal the hotkey from the installed one).
+        if registration::registration_is_dangling() {
             let _ = registration::register();
         }
         registration::set_start_at_login(settings.start_at_login);
@@ -535,7 +538,10 @@ fn on_overlay_done() {
                 Mode::Freeform => "freeform",
                 _ => "rectangle",
             };
-            update_settings(|s| s.last_mode = Some(mode_name.into()));
+            // Quiet test runs share the user's settings file: leave it.
+            if !quiet {
+                update_settings(|s| s.last_mode = Some(mode_name.into()));
+            }
             let st = settings();
             let id = with_app(|a| {
                 a.captures.push(PathBuf::new());
