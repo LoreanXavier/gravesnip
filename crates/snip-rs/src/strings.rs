@@ -152,6 +152,48 @@ strings! {
     // --- editor (strings for the editor window go below this line) ---
 
     // --- overlay (strings for capture overlay modes go below this line) ---
+    OvSnipArea => "Snipping area", "Ekran alıntısı alanı";
+    OvRecordArea => "Recording area", "Kayıt alanı";
+    OvQuickMarkupTip => "Quick markup (Ctrl + E)", "Hızlı işaretleme (Ctrl + E)";
+    OvColorPicker => "Color picker", "Renk seçici";
+    OvTextExtractor => "Text extractor", "Metin ayıklayıcı";
+    OvCloseTip => "Close (Esc)", "Kapat (Esc)";
+    OvBackTip => "Back to main screen capture controls", "Ana ekran yakalama denetimlerine dön";
+    OvFormatTip => "Default color format", "Varsayılan renk biçimi";
+    OvCopyAllText => "Copy all text", "Tüm metni kopyala";
+    OvCopyAllTextTip => "Copy all text in the selected area", "Seçili alandaki tüm metni kopyala";
+    OvMoreOptions => "More options", "Diğer seçenekler";
+    OvCancelTip => "Cancel (Esc)", "İptal (Esc)";
+    OvAutoCopyText => "Automatically copy text", "Metni otomatik olarak kopyala";
+    OvRemoveLineBreaks => "Remove line breaks", "Satır sonlarını kaldır";
+    OvCapture => "Capture", "Yakala";
+    OvSaveTo => "Save to", "Şuraya kaydet";
+    OvCopyOnly => "Copy only", "Yalnızca kopyala";
+    OvShare => "Share", "Paylaş";
+    OvScanText => "Scan text", "Metni tara";
+    OvPen => "Ballpoint pen", "Tükenmez kalem";
+    OvHighlighter => "Highlighter", "Vurgulayıcı";
+    OvEraser => "Eraser", "Silgi";
+    OvShapes => "Shapes", "Şekiller";
+    OvSquare => "Square", "Kare";
+    OvOval => "Oval", "Oval";
+    OvLine => "Straight line", "Düz çizgi";
+    OvArrow => "Arrow", "Ok";
+    OvUndoTip => "Undo (Ctrl + Z)", "Geri al (Ctrl + Z)";
+    OvRedoTip => "Redo (Ctrl + Y)", "Yinele (Ctrl + Y)";
+    OvDiscardTip => "Discard screenshot (Esc)", "Ekran görüntüsünü at (Esc)";
+    OvColorCopied => "Color copied", "Renk kopyalandı";
+    OvColorCopyFailed => "Couldn't copy that color.", "Bu renk kopyalanamadı.";
+    OvTextCopied => "Text copied", "Metin kopyalandı";
+    OvTextCopyFailed => "Couldn't copy that text.", "Bu metin kopyalanamadı.";
+    OvNoText => "There was no text detected", "Hiç metin algılanmadı";
+    OvTooSmall => "This region is too small to scan for text", "Bu bölge metin taramak için çok küçük";
+    OvDrawRegion => "Draw a region to copy text", "Metin kopyalamak için bir bölge çizin";
+    OvShotCopied => "Screenshot copied", "Ekran görüntüsü kopyalandı";
+    OvShotSaved => "Screenshot saved", "Ekran görüntüsü kaydedildi";
+    OvCopy => "Copy", "Kopyala";
+    OvSelectAll => "Select all", "Tümünü seç";
+    OvNoWindows => "There are no windows to select", "Seçilecek pencere yok";
 
     // --- packaging (installer, updates) ---
 }
