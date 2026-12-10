@@ -164,6 +164,7 @@ impl Capturer {
                 let order: &[Backend] = match force {
                     Some(Backend::Gdi) => &[Backend::Gdi],
                     Some(Backend::Dxgi) => &[Backend::Dxgi, Backend::Gdi],
+                    Some(Backend::Wgc) => &[Backend::Wgc, Backend::Gdi],
                     _ => &[Backend::Wgc, Backend::Dxgi, Backend::Gdi],
                 };
                 for b in order {

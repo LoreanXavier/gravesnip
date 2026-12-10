@@ -32,6 +32,13 @@ fn main() {
             diagnose::run();
             return;
         }
+        "--bench-capture" => {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            diagnose::bench_capture();
+            return;
+        }
         "--register" => {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

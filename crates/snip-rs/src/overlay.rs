@@ -837,6 +837,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            let t_up = std::time::Instant::now();
             let p = lparam_point(hwnd, lp);
             let _ = ReleaseCapture();
             let mut finish: Option<(HWND, Outcome)> = None;
@@ -877,7 +878,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                     _ => None,
                 };
-                if let Some(o) = out {
+                if let Some(mut o) = out {
+                    if let Outcome::Image { t_release, .. } = &mut o {
+                        *t_release = t_up;
+                    }
                     finish = Some((st.notify, o));
                 } else {
                     invalidate_all(st);

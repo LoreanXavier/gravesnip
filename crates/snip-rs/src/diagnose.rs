@@ -51,3 +51,30 @@ fn windows_version() -> String {
     )
     .unwrap_or_default()
 }
+
+/// Times each capture backend on all monitors (10 runs, median).
+pub fn bench_capture() {
+    use crate::capture::{Backend, Capturer};
+    let ms = crate::capture::monitors();
+    let mut c = Capturer::new().expect("d3d");
+    let mut out = String::new();
+    for b in [Backend::Wgc, Backend::Dxgi, Backend::Gdi] {
+        let mut t: Vec<f64> = (0..10)
+            .map(|_| {
+                let s = std::time::Instant::now();
+                let f = c.capture_all(&ms, Some(b));
+                std::hint::black_box(f);
+                s.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        t.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let _ = writeln!(out, "{b:?}: median {:.2} ms, min {:.2} ms, max {:.2} ms (backend used: {:?})", t[5], t[0], t[9], c.last_backend);
+    }
+    let attached = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok();
+    if attached {
+        print!("{out}");
+    }
+    let p = crate::app::local_app_data().join("snip-rs").join("bench-capture.txt");
+    let _ = std::fs::create_dir_all(p.parent().unwrap());
+    let _ = std::fs::write(&p, &out);
+}
