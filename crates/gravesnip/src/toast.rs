@@ -79,6 +79,10 @@ pub fn handler_lost_xml() -> String {
 }
 
 pub fn show_handler_lost(notify: HWND) -> windows::core::Result<()> {
+    // Notifications show on the user's screen from any desktop.
+    if crate::headless::refuse("toast handler") {
+        return Ok(());
+    }
     let doc = XmlDocument::new()?;
     doc.LoadXml(&HSTRING::from(handler_lost_xml()))?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
@@ -109,6 +113,10 @@ pub fn show_handler_lost(notify: HWND) -> windows::core::Result<()> {
 }
 
 fn show_xml(notify: HWND, id: usize, xml: String) -> windows::core::Result<()> {
+    // Notifications show on the user's screen from any desktop.
+    if crate::headless::refuse("toast") {
+        return Ok(());
+    }
     let doc = XmlDocument::new()?;
     doc.LoadXml(&HSTRING::from(xml))?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;

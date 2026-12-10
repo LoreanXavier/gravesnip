@@ -71,9 +71,15 @@ if (-not $Inner) {
     Compare-Object ($before -split "`n") ($after -split "`n") | Format-Table -AutoSize | Out-String -Width 200
     $fail = 1
   } else { "ok   live registrations, default and Start menu unchanged" }
+  # The copies that were running at the start are still the same
+  # processes, and none of their exes was started again by this test.
+  # Other gravesnip processes (another test run, say) are not ours to judge.
   $now = Get-LiveResidents
-  if (($now -join ';') -ne ($residents -join ';')) { "FAIL live residents changed: $($now -join '; ')"; $fail = 1 }
-  else { "ok   live residents untouched ($($now.Count))" }
+  $gone = @($residents | Where-Object { $now -notcontains $_ })
+  $livePaths = @($residents | ForEach-Object { ($_ -split ' ', 2)[1] })
+  $restarted = @($now | Where-Object { $residents -notcontains $_ -and $livePaths -contains (($_ -split ' ', 2)[1]) })
+  if ($gone.Count -or $restarted.Count) { "FAIL live residents changed: gone $($gone -join '; '), new $($restarted -join '; ')"; $fail = 1 }
+  else { "ok   live residents untouched ($($residents.Count))" }
   if ($code -ne 0 -or $fail) { "E2E FAILED (steps exit $code)"; exit 1 }
   "E2E PASSED"
   exit 0

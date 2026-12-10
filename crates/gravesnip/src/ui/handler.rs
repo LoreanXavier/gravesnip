@@ -8,7 +8,7 @@ use crate::defaults::{self, Outcome};
 use crate::strings::{tr, S};
 use gravesnip_xaml as x;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 use windows_core::Interface;
@@ -85,11 +85,16 @@ pub fn view(ctx: Context, st: State) -> View {
                 busy: false,
             }
         }
+        // Close stays available: if Windows' dialog was closed some other
+        // way (or never came up), the window is not stuck.
         State::Working => View {
             title: ctx_title,
             body: S::HandlerWorking,
             steps: None,
-            buttons: vec![(S::HandlerMakeDefault, Action::Pick)],
+            buttons: vec![
+                (S::HandlerMakeDefault, Action::Pick),
+                (S::HandlerClose, Action::Close),
+            ],
             busy: true,
         },
         // At the end of setup the title says it is installed.
@@ -154,36 +159,55 @@ thread_local! {
 
 const BUTTONS: [&str; 3] = ["B0", "B1", "B2"];
 
+/// Laid out to fit down to the window's minimum size (MIN_SIZE) in both
+/// languages: the title wraps next to its icon, the text scrolls if it
+/// must, and the first button takes what width is left and wraps its
+/// label, so no label is cut off.
 fn xaml() -> String {
     let buttons: String = BUTTONS
         .iter()
         .enumerate()
         .map(|(i, n)| {
-            let style = if i == 0 {
-                r#" Style="{ThemeResource AccentButtonStyle}""#
+            let (style, place) = if i == 0 {
+                (
+                    r#" Style="{ThemeResource AccentButtonStyle}""#,
+                    r#" HorizontalAlignment="Right""#.to_string(),
+                )
             } else {
-                ""
+                ("", format!(r#" Grid.Column="{i}" Margin="8,0,0,0""#))
             };
-            format!(r#"<Button x:Name="{n}" MinWidth="120"{style}><TextBlock x:Name="{n}Text"/></Button>"#)
+            format!(
+                r#"<Button x:Name="{n}" MinWidth="100" MinHeight="32" VerticalAlignment="Stretch"{style}{place}><TextBlock x:Name="{n}Text" TextWrapping="Wrap" TextAlignment="Center"/></Button>"#
+            )
         })
         .collect();
     format!(
         r#"<Grid {NS} Background="Transparent" Padding="24,20,24,24">
 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-<StackPanel Orientation="Horizontal" Spacing="12">
-  <FontIcon Glyph="{icon}" FontSize="24" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}"/>
-  <TextBlock x:Name="Title" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="440"/>
-</StackPanel>
-<StackPanel Grid.Row="1" Margin="0,16,0,0" Spacing="12">
+<Grid ColumnSpacing="12">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <FontIcon Glyph="{icon}" FontSize="24" VerticalAlignment="Top" Margin="0,2,0,0" FontFamily="Segoe Fluent Icons,Segoe MDL2 Assets" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}"/>
+  <TextBlock x:Name="Title" Grid.Column="1" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+</Grid>
+<ScrollViewer Grid.Row="1" Margin="0,16,0,16" VerticalScrollBarVisibility="Auto">
+<StackPanel Spacing="12">
   <TextBlock x:Name="Body" TextWrapping="Wrap" FontSize="14"/>
   <TextBlock x:Name="Steps" TextWrapping="Wrap" FontSize="14" Foreground="{{ThemeResource TextFillColorSecondaryBrush}}"/>
   <muxc:ProgressRing x:Name="Ring" IsActive="True" Width="24" Height="24" HorizontalAlignment="Left"/>
 </StackPanel>
-<StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">{buttons}</StackPanel>
+</ScrollViewer>
+<Grid Grid.Row="2">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  {buttons}
+</Grid>
 </Grid>"#,
         icon = glyph(0xF407),
     )
 }
+
+/// The window's default and minimum size.
+const SIZE: (i32, i32) = (540, 320);
+const MIN_SIZE: (i32, i32) = (440, 320);
 
 fn apply(root: &x::FrameworkElement, ctx: Context, st: State) -> Vec<Action> {
     let v = view(ctx, st);
@@ -217,10 +241,7 @@ fn set_state(st: State) {
         poll();
     }
     if st == State::Done {
-        crate::app::update_settings(|s| {
-            s.handler_prompt_done = true;
-            s.handler_was_default = true;
-        });
+        crate::app::handler_became_default();
     }
 }
 
@@ -253,14 +274,32 @@ fn poll() {
     });
 }
 
+/// Windows' dialog is open (one at a time, from this window or the
+/// notification's Fix).
+static PICKING: AtomicBool = AtomicBool::new(false);
+
 fn pick() {
+    if PICKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     set_state(State::Working);
     let parent = HWND(WIN.load(Ordering::SeqCst) as _);
     let h = parent.0 as isize;
     std::thread::spawn(move || {
         let o = defaults::open_picker(HWND(h as _));
+        PICKING.store(false, Ordering::SeqCst);
         crate::metrics::note("handler_picker_outcome", &format!("{o:?}"));
-        super::run(move || set_state(after_picker(o)));
+        super::run(move || {
+            // The poll may already have seen the choice land.
+            let done = CUR.with(|c| {
+                c.borrow()
+                    .as_ref()
+                    .is_some_and(|(_, _, s, _)| *s == State::Done)
+            });
+            if !done {
+                set_state(after_picker(o));
+            }
+        });
     });
 }
 
@@ -352,7 +391,7 @@ pub fn open(ctx: Context, start: bool) {
         return;
     };
     CUR.with(|c| *c.borrow_mut() = Some((root, ctx, initial, acts)));
-    if let Ok(h) = super::create_window(tr(S::AppName), &el, (540, 320), (440, 280)) {
+    if let Ok(h) = super::create_window(tr(S::AppName), &el, SIZE, MIN_SIZE) {
         WIN.store(h.0 as isize, Ordering::SeqCst);
         super::on_close(h, || {
             WIN.store(0, Ordering::SeqCst);
@@ -396,16 +435,13 @@ mod tests {
             ] {
                 let v = view(ctx, st);
                 assert!(!v.buttons.is_empty() && v.buttons.len() <= BUTTONS.len());
-                // Only the Working state has no way to close (Windows'
-                // dialog is open; closing it returns here).
-                if st != State::Working {
-                    assert!(
-                        v.buttons
-                            .iter()
-                            .any(|(_, a)| matches!(a, Action::Close | Action::NotNow)),
-                        "{ctx:?} {st:?}"
-                    );
-                }
+                // Every state has a way to close, Working too.
+                assert!(
+                    v.buttons
+                        .iter()
+                        .any(|(_, a)| matches!(a, Action::Close | Action::NotNow)),
+                    "{ctx:?} {st:?}"
+                );
             }
             assert_eq!(view(ctx, State::Ask).buttons[0].1, Action::Pick);
             assert_eq!(view(ctx, State::NotYet).buttons[0].1, Action::Pick);

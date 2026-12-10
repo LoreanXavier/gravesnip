@@ -439,6 +439,22 @@ fn start_handler_watch(hwnd: HWND) {
     }
 }
 
+/// The user just made gravesnip the default (the Win+Shift+S window or
+/// Settings). The loss watch starts from "ours" at once, so a loss right
+/// after is noticed, and an earlier "Don't ask again" no longer applies:
+/// it was about a default the user has now chosen again.
+pub fn handler_became_default() {
+    if let Some(w) = WATCH.lock().unwrap().as_mut() {
+        w.observe(true);
+        w.never_ask = false;
+    }
+    update_settings(|s| {
+        s.handler_prompt_done = true;
+        s.handler_was_default = true;
+        s.handler_never_ask = false;
+    });
+}
+
 /// One look at the ms-screenclip default, fed to the watch.
 fn handler_look(hwnd: HWND) {
     use gravesnip_core::handler::Step;
@@ -460,7 +476,7 @@ fn handler_look(hwnd: HWND) {
             let _ = SetTimer(Some(hwnd), TIMER_HANDLER, 5_000, None);
         },
         Step::Prompt => {
-            if std::env::var_os("GRAVESNIP_TEST_QUIET").is_some() {
+            if crate::headless::active() {
                 metrics::event("handler_lost_prompt", &[("suppressed", 1.0)]);
             } else if !crate::ui::handler::is_open() {
                 metrics::event("handler_lost_prompt", &[("suppressed", 0.0)]);

@@ -215,16 +215,25 @@ fn dir_size_kb(dir: &Path) -> u32 {
     bytes.div_ceil(1024).min(u32::MAX as u64) as u32
 }
 
+/// The target is set as an ID list, not with SetPath: SetPath expands
+/// `%NAME%` in the path, so a folder like `C:\Users\a%PATH%b` became a
+/// different (or too long) path. No icon location either, for the same
+/// reason: a shortcut shows its target's first icon by default.
 fn create_shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        link.SetPath(&HSTRING::from(target.as_os_str()))?;
+        let pidl = ILCreateFromPathW(&HSTRING::from(target.as_os_str()));
+        if pidl.is_null() {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+        }
+        let r = link.SetIDList(pidl);
+        ILFree(Some(pidl));
+        r?;
         if let Some(d) = target.parent() {
             link.SetWorkingDirectory(&HSTRING::from(d.as_os_str()))?;
         }
         link.SetDescription(&HSTRING::from("Screen capture and screen recording"))?;
-        link.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
         if let Some(d) = lnk.parent() {
             let _ = std::fs::create_dir_all(d);
         }
@@ -350,6 +359,18 @@ fn free_aside(dst: &Path) -> PathBuf {
         .map(|i| dir.join(setup::aside_name(&name, i)))
         .find(|p| !p.exists())
         .unwrap_or_else(|| dir.join(setup::aside_name(&name, 1000)))
+}
+
+/// `<name>.del<n>`: where `uninstall` parks an entry before deleting it.
+fn free_uninstall_aside(p: &Path) -> PathBuf {
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    (0..1000)
+        .map(|i| p.with_file_name(format!("{name}.del{i}")))
+        .find(|a| !a.exists())
+        .unwrap_or_else(|| p.with_file_name(format!("{name}.del1000")))
 }
 
 /// Deletes `.old<n>` files and a stale staging folder left by an earlier
@@ -484,6 +505,8 @@ pub fn install_with(
         done: Vec::new(),
         committed: false,
     };
+    let before: std::cell::RefCell<Option<(registration::Snapshot, Option<Vec<u8>>)>> =
+        std::cell::RefCell::new(None);
     let result = (|| -> Result<(), String> {
         for (name, p) in &staged {
             let dst = l.install_dir.join(name);
@@ -513,6 +536,17 @@ pub fn install_with(
         // An installed copy is never portable.
         let _ = std::fs::remove_file(l.install_dir.join(PORTABLE_MARKER));
 
+        // From here on the registry and the Start menu change too: keep
+        // what was there, to put it back exactly if a later step fails.
+        // (Not "unregister": a dev copy's registration, or a legacy alias
+        // the user's default names, may have been there before.)
+        let (trees, values) = registration::handler_scope();
+        let mut trees = trees;
+        trees.push(UNINSTALL_KEY.to_string());
+        *before.borrow_mut() = Some((
+            registration::Snapshot::take(l.root, &trees, &values),
+            std::fs::read(l.shortcut()).ok(),
+        ));
         check_fail(fail_at, "register")?;
         registration::register_at(l.root, &target).map_err(|e| format!("register: {e}"))?;
         let settings = Settings::load(&l.settings_path());
@@ -545,9 +579,22 @@ pub fn install_with(
             Ok(replaced)
         }
         Err(e) => {
+            if let Some((reg, lnk)) = before.borrow_mut().take() {
+                reg.restore(l.root);
+                match lnk {
+                    Some(bytes) => {
+                        let _ = std::fs::write(l.shortcut(), bytes);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(l.shortcut());
+                    }
+                }
+            }
             journal.rollback();
             journal.committed = true;
-            l.log(&format!("install failed, previous files restored: {e}"));
+            l.log(&format!(
+                "install failed, previous files, registry and shortcut restored: {e}"
+            ));
             Err(failed(e))
         }
     }
@@ -580,36 +627,50 @@ pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, Str
             .ok()
             .zip(dir.canonicalize().ok())
             .is_some_and(|(r, d)| r.starts_with(d));
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        let entries: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|rd| rd.flatten().map(|e| e.path()).collect())
             .unwrap_or_default();
-        // The exe last: while it is there, uninstall can run again.
-        let exe = l.exe();
-        entries.sort_by_key(|p| same_file(p, &exe));
+        // 1. Every entry is renamed aside first. A file held open without
+        //    delete sharing cannot be renamed either, so if one fails, all
+        //    of them go back and nothing is lost (the copy that is
+        //    restarted afterwards still finds resources.pri and app.png).
+        let mut aside: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut stuck = Vec::new();
         for p in entries {
             if inside && same_file(&p, running) {
                 continue;
             }
-            if same_file(&p, &exe) && !stuck.is_empty() {
-                break;
-            }
-            let r = if p.is_dir() {
-                std::fs::remove_dir_all(&p)
-            } else {
-                std::fs::remove_file(&p)
-            };
-            if let Err(e) = r {
-                stuck.push(format!(
-                    "{}: {e}",
-                    p.file_name().unwrap_or_default().to_string_lossy()
-                ));
+            let a = free_uninstall_aside(&p);
+            match std::fs::rename(&p, &a) {
+                Ok(()) => aside.push((p, a)),
+                Err(e) => {
+                    stuck.push(format!(
+                        "{}: {e}",
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    ));
+                    break;
+                }
             }
         }
         if !stuck.is_empty() {
+            for (p, a) in aside.iter().rev() {
+                let _ = std::fs::rename(a, p);
+            }
             return Err(format!("in use: {}", stuck.join("; ")));
         }
-        if inside {
+        // 2. Then deleted. What still cannot go (a mapped image) goes with
+        //    the folder, after we exit.
+        for (_, a) in &aside {
+            let r = if a.is_dir() {
+                std::fs::remove_dir_all(a)
+            } else {
+                std::fs::remove_file(a)
+            };
+            if r.is_err() {
+                removal = Removal::Deferred;
+            }
+        }
+        if inside || removal == Removal::Deferred {
             removal = Removal::Deferred;
         } else if let Err(e) = std::fs::remove_dir(dir) {
             // Empty now; a handle on the folder itself (Explorer) only
@@ -702,9 +763,22 @@ fn stop_resident(l: &Layout, quiet: bool) -> Result<bool, i32> {
     if test_root() && std::env::var_os("GRAVESNIP_INSTANCE").is_none() {
         return Ok(false);
     }
+    let mut waited = false;
     loop {
         match crate::instance::quit_resident(QUIT_TIMEOUT_MS) {
-            crate::instance::Quit::NotRunning => return Ok(false),
+            crate::instance::Quit::NotRunning => {
+                // A copy from the install folder that is still starting
+                // (it has not taken the resident mutex yet) would keep
+                // running from a renamed exe: wait for it, then quit it.
+                if !waited && !copies_in(&l.install_dir).is_empty() {
+                    waited = true;
+                    l.log("a gravesnip from the install folder is starting; waiting for it");
+                    if wait_for_starting_copy(&l.install_dir, STARTING_COPY_MS) {
+                        continue;
+                    }
+                }
+                return Ok(false);
+            }
             crate::instance::Quit::Exited => return Ok(true),
             crate::instance::Quit::TimedOut => {
                 // Go on: the swap renames the old files, and rolls back if
@@ -722,8 +796,100 @@ fn stop_resident(l: &Layout, quiet: bool) -> Result<bool, i32> {
     }
 }
 
+/// How long setup waits for a gravesnip it finds starting (or started
+/// itself) to take the resident mutex.
+const STARTING_COPY_MS: u64 = 10_000;
+
+/// Processes in this session (other than us) whose exe is in `dir`:
+/// `gravesnip.exe`, or one of its `.old<n>` copies.
+fn copies_in(dir: &Path) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    use windows::Win32::System::Threading::*;
+    let Ok(dir) = dir.canonicalize() else {
+        return Vec::new();
+    };
+    let me = std::process::id();
+    let mut session = 0u32;
+    let mut pids = vec![0u32; 4096];
+    let mut bytes = 0u32;
+    unsafe {
+        let _ = ProcessIdToSessionId(me, &mut session);
+        if EnumProcesses(pids.as_mut_ptr(), (pids.len() * 4) as u32, &mut bytes).is_err() {
+            return Vec::new();
+        }
+    }
+    pids.truncate(bytes as usize / 4);
+    pids.into_iter()
+        .filter(|&pid| {
+            if pid == me || pid == 0 {
+                return false;
+            }
+            let mut s = 0u32;
+            if unsafe { ProcessIdToSessionId(pid, &mut s) }.is_err() || s != session {
+                return false;
+            }
+            let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+            else {
+                return false;
+            };
+            let mut buf = vec![0u16; 32768];
+            let mut n = buf.len() as u32;
+            let ok = unsafe {
+                QueryFullProcessImageNameW(
+                    h,
+                    PROCESS_NAME_WIN32,
+                    windows::core::PWSTR(buf.as_mut_ptr()),
+                    &mut n,
+                )
+            }
+            .is_ok();
+            unsafe {
+                let _ = CloseHandle(h);
+            }
+            if !ok {
+                return false;
+            }
+            let img = PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
+            let name = img
+                .file_name()
+                .map(|f| f.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            (name == EXE_NAME || setup::is_aside_of(&name, &[EXE_NAME]))
+                && img
+                    .parent()
+                    .and_then(|p| p.canonicalize().ok())
+                    .is_some_and(|p| {
+                        p.to_string_lossy()
+                            .eq_ignore_ascii_case(&dir.to_string_lossy())
+                    })
+        })
+        .collect()
+}
+
+/// Waits until a resident holds the mutex (true), or no copy from `dir`
+/// is left (false), for at most `ms`. Only ever waits, never kills.
+fn wait_for_starting_copy(dir: &Path, ms: u64) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    loop {
+        if crate::instance::resident_running() {
+            return true;
+        }
+        if copies_in(dir).is_empty() || std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Starts `exe` with `arg` (no window of ours unless the arg opens one).
 /// Under a test root only with an instance name and GRAVESNIP_TEST_RESTART.
+///
+/// Returns once the new copy holds the resident mutex (or has exited, or
+/// after `STARTING_COPY_MS`), while this setup still holds the setup lock:
+/// a second setup started right behind this one then finds a running
+/// resident to stop, instead of one that is still starting.
 fn start_installed(l: &Layout, exe: &Path, args: &[&str]) {
     if test_root()
         && (std::env::var_os("GRAVESNIP_INSTANCE").is_none()
@@ -731,18 +897,44 @@ fn start_installed(l: &Layout, exe: &Path, args: &[&str]) {
     {
         return;
     }
-    match std::process::Command::new(exe)
+    let mut child = match std::process::Command::new(exe)
         .args(args)
         .current_dir(exe.parent().unwrap_or(Path::new(".")))
         .spawn()
     {
-        Ok(c) => l.log(&format!(
-            "started {} {} (pid {})",
-            exe.display(),
-            args.join(" "),
-            c.id()
-        )),
-        Err(e) => l.log(&format!("could not start {}: {e}", exe.display())),
+        Ok(c) => {
+            l.log(&format!(
+                "started {} {} (pid {})",
+                exe.display(),
+                args.join(" "),
+                c.id()
+            ));
+            c
+        }
+        Err(e) => {
+            l.log(&format!("could not start {}: {e}", exe.display()));
+            return;
+        }
+    };
+    let t = std::time::Instant::now();
+    let end = t + std::time::Duration::from_millis(STARTING_COPY_MS);
+    loop {
+        if crate::instance::resident_running() {
+            l.log(&format!(
+                "the new copy is resident after {} ms",
+                t.elapsed().as_millis()
+            ));
+            return;
+        }
+        if let Ok(Some(st)) = child.try_wait() {
+            l.log(&format!("the new copy exited ({st})"));
+            return;
+        }
+        if std::time::Instant::now() >= end {
+            l.log("the new copy is not resident yet; not waiting longer");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -1125,12 +1317,113 @@ mod tests {
                     .all(|e| !e.file_name().to_string_lossy().contains(".old")),
                 "{step}"
             );
-            // Registration still points at the same, existing exe.
+            // Registration still points at the same, existing exe, and
+            // every key and value is as it was.
             assert!(!registration::own_registration_is_dangling_at(l.root));
+            assert_eq!(dump(&l, "Software"), reg_before, "{step}");
+            assert!(l.shortcut().is_file(), "{step}");
         }
-        assert_eq!(dump(&l, "Software").len(), reg_before.len());
         install_with(&l, &v2, false, None).unwrap();
         assert_eq!(std::fs::read(l.exe()).unwrap(), b"MZ version two");
+    }
+
+    /// A fresh install that fails after it started writing the registry
+    /// puts every key back as it was, including a dev copy's registration
+    /// and the legacy alias the user's default names (both must survive:
+    /// the user's Win+Shift+S goes through them).
+    #[test]
+    fn a_failed_fresh_install_leaves_the_registry_as_it_was() {
+        let t = TestRoot::new("failfresh");
+        let l = t.layout();
+        let dev = t.dir.join("dev").join(EXE_NAME);
+        std::fs::create_dir_all(dev.parent().unwrap()).unwrap();
+        std::fs::write(&dev, b"MZ dev").unwrap();
+        registration::register_at(l.root, &dev).unwrap();
+        registration::set_start_at_login_at(l.root, &dev.display().to_string(), true);
+        let alias = "snip-rs.screenclip";
+        registration::progid(
+            l.root,
+            alias,
+            "URL:ms-screenclip (gravesnip)",
+            &dev.display().to_string(),
+            true,
+        )
+        .unwrap();
+        // A stand-in for the user's choice, inside the test key (read only).
+        let latest = "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\ms-screenclip\\UserChoiceLatest\\ProgId";
+        registration::set_str(l.root, latest, Some("ProgId"), alias).unwrap();
+        let before = dump(&l, "Software");
+        let src = fake_exe(&t, b"MZ setup");
+        for step in ["register", "shortcut", "uninstall-entry"] {
+            let e = install_with(&l, &src, false, Some(step)).unwrap_err();
+            assert!(matches!(e, InstallError::Failed(_)), "{step}");
+            assert_eq!(dump(&l, "Software"), before, "{step}");
+            assert!(!l.shortcut().exists(), "{step}");
+            assert!(!l.exe().exists(), "{step}");
+        }
+        // Without the hook the same install works and repoints the alias.
+        install_with(&l, &src, false, None).unwrap();
+        let open = format!("\"{}\" \"%1\"", l.exe().display());
+        assert_eq!(
+            registration::read_str(
+                l.root,
+                &format!("Software\\Classes\\{alias}\\shell\\open\\command"),
+                None
+            ),
+            Some(open)
+        );
+        assert_eq!(
+            registration::read_str(l.root, latest, Some("ProgId")).as_deref(),
+            Some(alias)
+        );
+    }
+
+    /// The target of a Start menu shortcut, read back from the file.
+    fn shortcut_target(lnk: &Path) -> (String, String) {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            link.cast::<IPersistFile>()
+                .unwrap()
+                .Load(
+                    &HSTRING::from(lnk.as_os_str()),
+                    windows::Win32::System::Com::STGM(0),
+                )
+                .unwrap();
+            let mut buf = [0u16; 1024];
+            link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+                .unwrap();
+            let n = buf.iter().position(|c| *c == 0).unwrap();
+            let path = String::from_utf16_lossy(&buf[..n]);
+            let mut wd = [0u16; 1024];
+            link.GetWorkingDirectory(&mut wd).unwrap();
+            let n = wd.iter().position(|c| *c == 0).unwrap();
+            (path, String::from_utf16_lossy(&wd[..n]))
+        }
+    }
+
+    /// `%NAME%` in the install path is part of the name, never expanded
+    /// (it used to make the install fail, or point the shortcut elsewhere).
+    #[test]
+    fn a_percent_variable_in_the_install_path_is_kept_literally() {
+        let t = TestRoot::new("pct");
+        let root = open_test_root(&t.key).unwrap();
+        let local = t.dir.join("a %PATH% b %USERNAME%");
+        let l = Layout::new(&local, &local.join("Start Menu"), root, true);
+        let src = fake_exe(&t, b"MZ pct");
+        install(&l, &src, false).unwrap();
+        let (target, wd) = shortcut_target(&l.shortcut());
+        assert!(
+            target.eq_ignore_ascii_case(&l.exe().display().to_string()),
+            "{target}"
+        );
+        assert!(
+            wd.eq_ignore_ascii_case(&l.install_dir.display().to_string()),
+            "{wd}"
+        );
+        uninstall(&l, false, &src).unwrap();
+        assert!(!l.install_dir.exists());
     }
 
     #[test]
@@ -1218,8 +1511,32 @@ mod tests {
             .share_mode(0x1)
             .open(&extra)
             .unwrap();
+        let files_before: Vec<(String, Vec<u8>)> = std::fs::read_dir(&l.install_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().to_string(),
+                    std::fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect();
         let e = uninstall(&l, false, &src).unwrap_err();
         assert!(e.contains("held.txt"), "{e}");
+        // Every file is still there, unchanged (resources.pri and app.png
+        // too: a copy restarted after the failure needs them).
+        for (name, bytes) in &files_before {
+            assert_eq!(
+                std::fs::read(l.install_dir.join(name)).ok().as_ref(),
+                Some(bytes),
+                "{name}"
+            );
+        }
+        assert!(std::fs::read_dir(&l.install_dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains(".del")));
         assert!(
             l.exe().is_file(),
             "the exe stays so uninstall can run again"

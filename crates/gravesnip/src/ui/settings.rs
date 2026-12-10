@@ -381,15 +381,30 @@ fn pick_default() {
     let parent = super::home::main_hwnd().0 as isize;
     std::thread::spawn(move || {
         let o = crate::defaults::open_picker(windows::Win32::Foundation::HWND(parent as _));
-        PICK_NOT_SET.store(o != crate::defaults::Outcome::Set, Ordering::SeqCst);
+        let set = o == crate::defaults::Outcome::Set;
+        PICK_NOT_SET.store(!set, Ordering::SeqCst);
         PICKING.store(false, Ordering::SeqCst);
-        if o == crate::defaults::Outcome::Set {
-            crate::app::update_settings(|s| {
-                s.handler_prompt_done = true;
-                s.handler_was_default = true;
-            });
+        if set {
+            crate::app::handler_became_default();
         }
         super::run(super::home::refresh_settings);
+        if set || o == crate::defaults::Outcome::Suppressed {
+            return;
+        }
+        // Windows' dialog or the Settings page may still be open: keep
+        // looking for two minutes, like the Win+Shift+S window does.
+        for _ in 0..120 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if PICKING.load(Ordering::SeqCst) {
+                return; // a new attempt has its own result
+            }
+            if crate::registration::is_default_handler() {
+                PICK_NOT_SET.store(false, Ordering::SeqCst);
+                crate::app::handler_became_default();
+                super::run(super::home::refresh_settings);
+                return;
+            }
+        }
     });
 }
 

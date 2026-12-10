@@ -278,6 +278,11 @@ pub fn apply_aliases(root: HKEY, exe: &Path) -> windows::core::Result<Vec<&'stat
     Ok(kept)
 }
 
+/// The Classes keys of the aliases (for `registration::Snapshot`).
+pub fn alias_keys() -> Vec<String> {
+    ALIASES.iter().map(|(_, id, _)| classes(id)).collect()
+}
+
 /// Removes every alias of ours (for `--uninstall` / `--unregister`).
 pub fn remove_aliases(root: HKEY) {
     for (_, id, _) in ALIASES {

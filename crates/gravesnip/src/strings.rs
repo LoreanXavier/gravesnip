@@ -150,25 +150,25 @@ strings! {
     // Win+Shift+S default: setup finish, first run, lost default (ours)
     HandlerInstalled => "gravesnip is installed", "gravesnip yüklendi";
     HandlerUpdated => "gravesnip is updated", "gravesnip güncellendi";
-    HandlerFirstRun => "Open gravesnip with Windows + Shift + S", "Windows + Shift + S ile gravesnip'i açın";
-    HandlerLostTitle => "Windows + Shift + S no longer opens gravesnip", "Windows + Shift + S artık gravesnip'i açmıyor";
-    HandlerAskBody => "Windows asks you once which app opens Windows + Shift + S and Print Screen.", "Windows + Shift + S ve Print Screen tuşlarının hangi uygulamayı açacağını Windows size bir kez sorar.";
-    HandlerLostBody => "A Windows update or another app changed it.", "Bir Windows güncellemesi ya da başka bir uygulama bunu değiştirdi.";
-    HandlerAskSteps => "In the window that opens, select gravesnip, then Set default. You can switch back to Snipping Tool the same way.", "Açılan pencerede gravesnip'i, ardından Varsayılan olarak ayarla'yı seçin. Aynı yoldan Ekran Alıntısı Aracı'na geri dönebilirsiniz.";
+    HandlerFirstRun => "Open gravesnip with Win+Shift+S", "Win+Shift+S ile gravesnip'i açın";
+    HandlerLostTitle => "Win+Shift+S no longer opens gravesnip", "Win+Shift+S artık gravesnip'i açmıyor";
+    HandlerAskBody => "Windows lets you choose which app opens Win+Shift+S and Print Screen.", "Win+Shift+S ve Print Screen tuşlarının hangi uygulamayı açacağını Windows'ta siz seçersiniz.";
+    HandlerLostBody => "Another app or a Windows update may have changed it.", "Başka bir uygulama ya da bir Windows güncellemesi bunu değiştirmiş olabilir.";
+    HandlerAskSteps => "In the window that opens, select gravesnip, then Set default. You can switch back to Snipping Tool the same way.", "Açılan pencerede gravesnip'i seçin, sonra varsayılan yapma düğmesine basın. Aynı yoldan Ekran Alıntısı Aracı'na geri dönebilirsiniz.";
     HandlerMakeDefault => "Make Win+Shift+S open gravesnip", "Win+Shift+S gravesnip'i açsın";
     HandlerNotNow => "Not now", "Şimdi değil";
     HandlerNeverAsk => "Don't ask again", "Bir daha sorma";
-    HandlerWorking => "Waiting for Windows. Select gravesnip, then Set default.", "Windows bekleniyor. gravesnip'i, ardından Varsayılan olarak ayarla'yı seçin.";
-    HandlerDoneTitle => "Windows + Shift + S opens gravesnip", "Windows + Shift + S gravesnip'i açıyor";
-    HandlerDoneBody => "Press Windows + Shift + S to try it.", "Denemek için Windows + Shift + S tuşlarına basın.";
+    HandlerWorking => "Waiting for Windows. Select gravesnip, then Set default.", "Windows bekleniyor. gravesnip'i seçin, sonra varsayılan yapma düğmesine basın.";
+    HandlerDoneTitle => "Win+Shift+S opens gravesnip", "Win+Shift+S gravesnip'i açıyor";
+    HandlerDoneBody => "Press Win+Shift+S to try it.", "Denemek için Win+Shift+S tuşlarına basın.";
     HandlerNotYetTitle => "Not set yet", "Henüz ayarlanmadı";
-    HandlerNotYetBody => "Windows + Shift + S still opens another app. Try again, or pick gravesnip in Settings.", "Windows + Shift + S hâlâ başka bir uygulamayı açıyor. Yeniden deneyin ya da gravesnip'i Ayarlar'da seçin.";
-    HandlerFallbackBody => "Settings is open. Select MS-SCREENCLIP, select gravesnip, then Set default.", "Ayarlar açık. MS-SCREENCLIP'i, gravesnip'i ve ardından Varsayılan olarak ayarla'yı seçin.";
+    HandlerNotYetBody => "Win+Shift+S still opens another app. Try again, or pick gravesnip in Settings.", "Win+Shift+S hâlâ başka bir uygulamayı açıyor. Yeniden deneyin ya da gravesnip'i Ayarlar'da seçin.";
+    HandlerFallbackBody => "Settings is open. Select MS-SCREENCLIP, select gravesnip, then Set default.", "Ayarlar açık. MS-SCREENCLIP'i, ardından gravesnip'i seçin, sonra varsayılan yapma düğmesine basın.";
     HandlerTryAgain => "Try again", "Yeniden dene";
     HandlerOpenSettings => "Open Settings", "Ayarları aç";
-    HandlerCheckAgain => "Check again", "Yeniden denetle";
+    HandlerCheckAgain => "Check again", "Tekrar kontrol et";
     HandlerClose => "Close", "Kapat";
-    HandlerToastTitle => "Windows + Shift + S no longer opens gravesnip", "Windows + Shift + S artık gravesnip'i açmıyor";
+    HandlerToastTitle => "Win+Shift+S no longer opens gravesnip", "Win+Shift+S artık gravesnip'i açmıyor";
     HandlerToastBody => "Select Fix to set it back in one step.", "Tek adımda geri almak için Düzelt'i seçin.";
     HandlerToastFix => "Fix", "Düzelt";
 

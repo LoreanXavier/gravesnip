@@ -199,6 +199,10 @@ pub fn edit_in_paint(w: &mut Win) {
 
 pub(super) fn shell_exec(owner: HWND, file: &str, args: &str) -> bool {
     use windows::Win32::UI::Shell::ShellExecuteW;
+    // Paint is a packaged app: it opens on the visible desktop.
+    if crate::headless::refuse(&format!("shell exec {file}")) {
+        return false;
+    }
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let r = unsafe {
         ShellExecuteW(

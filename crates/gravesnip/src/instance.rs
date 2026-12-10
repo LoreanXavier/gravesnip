@@ -75,6 +75,21 @@ pub fn pipe_name() -> HSTRING {
     ))
 }
 
+/// Whether a resident holds the mutex. Only opens it: unlike
+/// `try_acquire`, this never creates it, so a resident that is starting
+/// right now is not turned away.
+pub fn resident_running() -> bool {
+    unsafe {
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &mutex_name()) {
+            Ok(h) => {
+                let _ = CloseHandle(h);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 /// Returns the lock if we are the first instance in this session.
 pub fn try_acquire() -> Option<InstanceLock> {
     unsafe {
@@ -128,11 +143,21 @@ fn connect(wait_ms: u64) -> windows::core::Result<HANDLE> {
 }
 
 fn send(h: HANDLE, msg: &Forwarded) -> windows::core::Result<()> {
+    send_with(h, msg, true)
+}
+
+/// Writes one message and closes the pipe. `flush` waits until the
+/// resident has read it, which never ends if the resident is frozen; the
+/// bytes stay readable after we close either way (the server's inbound
+/// buffer is 64 KB, far more than one message).
+fn send_with(h: HANDLE, msg: &Forwarded, flush: bool) -> windows::core::Result<()> {
     let data = serde_json::to_vec(msg).unwrap_or_default();
     let mut written = 0u32;
     let r = unsafe { WriteFile(h, Some(&data), Some(&mut written), None) };
     unsafe {
-        let _ = FlushFileBuffers(h);
+        if flush {
+            let _ = FlushFileBuffers(h);
+        }
         let _ = CloseHandle(h);
     }
     r
@@ -177,8 +202,11 @@ pub enum Quit {
 /// `--unless-busy` lets a current resident refuse while recording or with
 /// unsaved work; residents from before this change ignore that word and
 /// quit right away, as they always did.
+///
+/// Bounded by `timeout_ms` (plus up to 3 s to connect) even when the
+/// resident is frozen: the message is not flushed.
 pub fn quit_resident(timeout_ms: u32) -> Quit {
-    if try_acquire().is_some() {
+    if !resident_running() {
         return Quit::NotRunning;
     }
     let Ok(pipe) = connect(3000) else {
@@ -204,13 +232,14 @@ pub fn quit_resident(timeout_ms: u32) -> Quit {
             let _ = ResetEvent(b);
         }
     }
-    let sent = send(
+    let sent = send_with(
         pipe,
         &Forwarded {
             args: vec!["--quit".into(), "--unless-busy".into()],
             cwd: String::new(),
             t0: 0,
         },
+        false,
     );
     let r = match (sent, process) {
         (Err(_), _) => Quit::TimedOut,
@@ -239,7 +268,7 @@ pub fn quit_resident(timeout_ms: u32) -> Quit {
 fn wait_for_mutex(timeout_ms: u32) -> Quit {
     let end = unsafe { GetTickCount64() } + timeout_ms as u64;
     loop {
-        if try_acquire().is_some() {
+        if !resident_running() {
             return Quit::Exited;
         }
         if unsafe { GetTickCount64() } > end {

@@ -11,6 +11,7 @@ mod diagnose;
 mod dialogs;
 mod editor;
 mod glyphs;
+mod headless;
 mod imaging;
 mod install;
 mod instance;

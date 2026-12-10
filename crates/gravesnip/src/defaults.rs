@@ -15,8 +15,8 @@
 //! same dialog is one more click away.
 //!
 //! Nothing here runs in tests: it shows Windows UI on the user's screen.
-//! `open_picker` refuses under GRAVESNIP_TEST_QUIET or GRAVESNIP_INSTANCE;
-//! only the argument building is unit tested.
+//! `open_picker` refuses in any test run (`headless`: a test variable, or a
+//! process on a hidden desktop); only the argument building is unit tested.
 
 use std::ffi::c_void;
 use windows::core::{Interface, GUID, HRESULT, HSTRING, PCWSTR};
@@ -104,33 +104,53 @@ pub enum Outcome {
     Suppressed,
 }
 
-/// True in test runs: never show Windows UI from a test.
-pub fn suppressed() -> bool {
-    std::env::var_os("GRAVESNIP_TEST_QUIET").is_some()
-        || std::env::var_os("GRAVESNIP_INSTANCE").is_some()
+/// `Launch` returning sooner than this is taken as "the dialog is still
+/// open" (no person picks an app that fast).
+pub const QUICK_RETURN_MS: u64 = 1500;
+/// How long to watch for the choice after a quick return.
+pub const OPEN_DIALOG_WAIT_MS: u64 = 120_000;
+/// How long Windows may take to write the choice once the dialog closed.
+pub const SETTLE_MS: u64 = 3000;
+
+/// How long to wait for the default after `Launch` returned. Whether
+/// `Launch` waits for the dialog to close is not documented: if it
+/// returned success faster than anyone could choose, the dialog is most
+/// likely still open, so watch for as long as a person may take instead
+/// of saying "not set yet" while they are still choosing.
+pub fn settle_wait_ms(returned_ok: bool, elapsed_ms: u64) -> u64 {
+    if returned_ok && elapsed_ms < QUICK_RETURN_MS {
+        OPEN_DIALOG_WAIT_MS
+    } else {
+        SETTLE_MS
+    }
 }
 
 /// Opens Windows' default-app dialog for ms-screenclip and waits for it.
 /// Blocking (the dialog is modal to `parent`): call it off the UI thread.
 pub fn open_picker(parent: HWND) -> Outcome {
-    if suppressed() {
-        crate::metrics::note("handler_picker", "suppressed in a test run");
+    if crate::headless::refuse("default-app dialog") {
         return Outcome::Suppressed;
     }
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
-    match launch(parent) {
-        Ok(()) => {}
-        Err(e) if e.code() == E_CANCELLED => {}
+    let t = std::time::Instant::now();
+    let r = launch(parent);
+    let elapsed = t.elapsed().as_millis() as u64;
+    crate::metrics::note(
+        "handler_picker_launch",
+        &format!("{:?} after {elapsed} ms", r.as_ref().map_err(|e| e.code())),
+    );
+    let ok = match r {
+        Ok(()) => true,
+        Err(e) if e.code() == E_CANCELLED => false,
         Err(e) => {
             crate::metrics::note("handler_picker", &format!("launch failed: {e}"));
             crate::registration::open_default_apps_page();
             return Outcome::Fallback;
         }
-    }
-    // Windows writes the choice as the dialog closes; give it a moment.
-    if wait_for_default(3000) {
+    };
+    if wait_for_default(settle_wait_ms(ok, elapsed)) {
         Outcome::Set
     } else {
         Outcome::NotSet
@@ -186,6 +206,32 @@ mod tests {
         );
         // The interface method is the fourth vtable slot, after IUnknown.
         assert_eq!(std::mem::offset_of!(LauncherVtbl, launch), 3 * 8);
+    }
+
+    #[test]
+    fn a_quick_return_means_the_dialog_is_still_open() {
+        // Returned at once: watch for as long as a person may take.
+        assert_eq!(settle_wait_ms(true, 0), OPEN_DIALOG_WAIT_MS);
+        assert_eq!(
+            settle_wait_ms(true, QUICK_RETURN_MS - 1),
+            OPEN_DIALOG_WAIT_MS
+        );
+        // Returned after a person could have chosen: a short settle.
+        assert_eq!(settle_wait_ms(true, QUICK_RETURN_MS), SETTLE_MS);
+        assert_eq!(settle_wait_ms(true, 20_000), SETTLE_MS);
+        // Cancelled: the dialog is closed, whatever the time.
+        assert_eq!(settle_wait_ms(false, 10), SETTLE_MS);
+    }
+
+    #[test]
+    fn the_picker_never_opens_in_a_test_run() {
+        // Only where the guard holds (a hidden desktop or a test variable;
+        // tests/harness/run-hidden.ps1): elsewhere this would open
+        // Windows' dialog on the screen.
+        if !crate::headless::active() {
+            return;
+        }
+        assert_eq!(open_picker(HWND::default()), Outcome::Suppressed);
     }
 
     #[test]

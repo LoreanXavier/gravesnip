@@ -170,6 +170,20 @@ pub fn newer_release(json: &str, current: &str) -> Option<Release> {
 mod tests {
     use super::*;
 
+    /// Setup's downgrade check (`is_newer(installed, this)`): a hand-edited
+    /// installed version is read as semver; anything that does not parse
+    /// never blocks an install.
+    #[test]
+    fn installed_versions_as_the_downgrade_check_reads_them() {
+        assert!(is_newer("v2.0.0", "1.0.0"));
+        assert!(is_newer("1.0.1-beta", "1.0.0"));
+        assert!(!is_newer("1.0.0-beta", "1.0.0"));
+        assert!(!is_newer("1.0.0", "1.0.0"));
+        for junk in ["garbage", "1.0", "1.0.0.5", " ", ""] {
+            assert!(!is_newer(junk, "1.0.0"), "{junk:?}");
+        }
+    }
+
     #[test]
     fn parse_forms() {
         let v = Version::parse("v1.2.3").unwrap();

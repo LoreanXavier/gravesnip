@@ -354,6 +354,237 @@ pub fn starts_at_login() -> bool {
     read_str(HKEY_CURRENT_USER, RUN, Some(APP_NAME)).is_some()
 }
 
+/// One value read raw: (key path, value name, type, data).
+type RawValue = (String, String, u32, Vec<u8>);
+/// A key's subkeys (itself first) and values, or None if it did not exist.
+type TreeCopy = Option<(Vec<String>, Vec<RawValue>)>;
+/// One value in a shared key: (key path, value name, type and data if it
+/// existed).
+type ValueCopy = (String, String, Option<(u32, Vec<u8>)>);
+
+/// An exact copy of some keys (with everything under them) and some
+/// single values, to put them back as they were when a setup fails
+/// halfway (`install::install_with`).
+pub(crate) struct Snapshot {
+    /// Key path, and its subkeys (all of them, empty ones too) and values.
+    trees: Vec<(String, TreeCopy)>,
+    values: Vec<ValueCopy>,
+}
+
+impl Snapshot {
+    pub(crate) fn take(root: HKEY, trees: &[String], values: &[(String, String)]) -> Snapshot {
+        Snapshot {
+            trees: trees
+                .iter()
+                .map(|t| {
+                    let copy = key_exists(root, t).then(|| {
+                        let (mut keys, mut vals) = (Vec::new(), Vec::new());
+                        raw_walk(root, t, &mut keys, &mut vals);
+                        (keys, vals)
+                    });
+                    (t.clone(), copy)
+                })
+                .collect(),
+            values: values
+                .iter()
+                .map(|(k, n)| (k.clone(), n.clone(), read_raw(root, k, n)))
+                .collect(),
+        }
+    }
+
+    /// Puts every key and value back as it was.
+    pub(crate) fn restore(&self, root: HKEY) {
+        for (path, copy) in &self.trees {
+            delete_tree(root, path);
+            if let Some((keys, vals)) = copy {
+                for k in keys {
+                    create_key(root, k);
+                }
+                for (k, n, ty, d) in vals {
+                    set_raw(root, k, n, *ty, d);
+                }
+            }
+        }
+        for (k, n, v) in &self.values {
+            match v {
+                Some((ty, d)) => set_raw(root, k, n, *ty, d),
+                None => delete_value(root, k, n),
+            }
+        }
+        notify_assoc_changed(root);
+    }
+}
+
+fn create_key(root: HKEY, path: &str) {
+    unsafe {
+        let mut k = HKEY::default();
+        if RegCreateKeyExW(
+            root,
+            &HSTRING::from(path),
+            None,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut k,
+            None,
+        )
+        .is_ok()
+        {
+            let _ = RegCloseKey(k);
+        }
+    }
+}
+
+fn set_raw(root: HKEY, path: &str, name: &str, ty: u32, data: &[u8]) {
+    unsafe {
+        let mut k = HKEY::default();
+        if RegCreateKeyExW(
+            root,
+            &HSTRING::from(path),
+            None,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut k,
+            None,
+        )
+        .is_ok()
+        {
+            let _ = RegSetValueExW(
+                k,
+                &HSTRING::from(name),
+                None,
+                REG_VALUE_TYPE(ty),
+                Some(data),
+            );
+            let _ = RegCloseKey(k);
+        }
+    }
+}
+
+fn read_raw(root: HKEY, path: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    unsafe {
+        let mut k = HKEY::default();
+        RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k)
+            .ok()
+            .ok()?;
+        let n = HSTRING::from(name);
+        let mut ty = REG_VALUE_TYPE(0);
+        let mut len = 0u32;
+        let mut out = None;
+        if RegQueryValueExW(k, &n, None, Some(&mut ty), None, Some(&mut len)).is_ok() {
+            let mut d = vec![0u8; len as usize];
+            if RegQueryValueExW(
+                k,
+                &n,
+                None,
+                Some(&mut ty),
+                Some(d.as_mut_ptr()),
+                Some(&mut len),
+            )
+            .is_ok()
+            {
+                d.truncate(len as usize);
+                out = Some((ty.0, d));
+            }
+        }
+        let _ = RegCloseKey(k);
+        out
+    }
+}
+
+/// Every key under `path` (itself included) and every value, raw.
+fn raw_walk(root: HKEY, path: &str, keys: &mut Vec<String>, vals: &mut Vec<RawValue>) {
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).is_err() {
+            return;
+        }
+        keys.push(path.to_string());
+        let mut i = 0u32;
+        loop {
+            let mut name = vec![0u16; 16384];
+            let mut nlen = name.len() as u32;
+            let mut ty = 0u32;
+            let mut data = vec![0u8; 65536];
+            let mut dlen = data.len() as u32;
+            if RegEnumValueW(
+                k,
+                i,
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
+                &mut nlen,
+                None,
+                Some(&mut ty),
+                Some(data.as_mut_ptr()),
+                Some(&mut dlen),
+            )
+            .is_err()
+            {
+                break;
+            }
+            data.truncate(dlen as usize);
+            vals.push((
+                path.to_string(),
+                String::from_utf16_lossy(&name[..nlen as usize]),
+                ty,
+                data,
+            ));
+            i += 1;
+        }
+        let mut subs = Vec::new();
+        let mut j = 0u32;
+        loop {
+            let mut name = vec![0u16; 512];
+            let mut nlen = name.len() as u32;
+            if RegEnumKeyExW(
+                k,
+                j,
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
+                &mut nlen,
+                None,
+                None,
+                None,
+                None,
+            )
+            .is_err()
+            {
+                break;
+            }
+            subs.push(String::from_utf16_lossy(&name[..nlen as usize]));
+            j += 1;
+        }
+        let _ = RegCloseKey(k);
+        for s in subs {
+            raw_walk(root, &format!("{path}\\{s}"), keys, vals);
+        }
+    }
+}
+
+/// What `register_at` and `set_start_at_login_at` may write, for a
+/// `Snapshot`: whole keys, then single values in shared keys.
+pub(crate) fn handler_scope() -> (Vec<String>, Vec<(String, String)>) {
+    let mut trees: Vec<String> = [PROGID_CLIP, PROGID_SKETCH, PROGID_IMAGE]
+        .iter()
+        .map(|id| format!("Software\\Classes\\{id}"))
+        .collect();
+    trees.extend(crate::legacy::alias_keys());
+    trees.push("Software\\LoreanXavier\\gravesnip".into());
+    trees.push(format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
+    let mut values = vec![
+        (REGISTERED_APPS.to_string(), APP_NAME.to_string()),
+        (RUN.to_string(), APP_NAME.to_string()),
+    ];
+    for ext in IMAGE_EXTS {
+        values.push((
+            format!("Software\\Classes\\{ext}\\OpenWithProgids"),
+            PROGID_IMAGE.to_string(),
+        ));
+    }
+    (trees, values)
+}
+
 /// Tells the shell the associations changed. Only for the real HKCU: a
 /// test root changes nothing the shell reads.
 fn notify_assoc_changed(root: HKEY) {
@@ -501,7 +732,12 @@ pub fn open_default_apps_page() {
     shell_open(&default_apps_page_uri());
 }
 
+/// Opens a URL, folder or `ms-settings:` page through the shell. Whatever
+/// opens lands on the visible desktop, so a test run never does it.
 pub fn shell_open(target: &str) {
+    if crate::headless::refuse(&format!("shell open {target}")) {
+        return;
+    }
     unsafe {
         ShellExecuteW(
             None,
