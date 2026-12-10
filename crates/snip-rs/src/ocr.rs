@@ -31,12 +31,21 @@ impl Text {
     /// All lines joined with CRLF, the way Windows apps put text on the
     /// clipboard.
     pub fn joined(&self) -> String {
-        self.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\r\n")
+        self.lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\r\n")
     }
 
     /// All text with line breaks replaced by spaces.
+    #[allow(dead_code)] // API for the editor's text actions
     pub fn without_line_breaks(&self) -> String {
-        self.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")
+        self.lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -56,7 +65,13 @@ fn to_bitmap(f: &Frame) -> windows::core::Result<SoftwareBitmap> {
         }
     }
     let buf = w.DetachBuffer()?;
-    SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&buf, BitmapPixelFormat::Bgra8, f.width as i32, f.height as i32, BitmapAlphaMode::Premultiplied)
+    SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
+        &buf,
+        BitmapPixelFormat::Bgra8,
+        f.width as i32,
+        f.height as i32,
+        BitmapAlphaMode::Premultiplied,
+    )
 }
 
 /// Recognises text in `f` using the user's profile languages (falls back
@@ -64,7 +79,9 @@ fn to_bitmap(f: &Frame) -> windows::core::Result<SoftwareBitmap> {
 /// the boxes scaled back up.
 pub fn recognize(f: &Frame) -> windows::core::Result<Text> {
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().or_else(|_| {
-        let en = windows::Globalization::Language::CreateLanguage(&windows::core::HSTRING::from("en-US"))?;
+        let en = windows::Globalization::Language::CreateLanguage(&windows::core::HSTRING::from(
+            "en-US",
+        ))?;
         OcrEngine::TryCreateFromLanguage(&en)
     })?;
     let max = max_dimension();
@@ -76,14 +93,23 @@ pub fn recognize(f: &Frame) -> windows::core::Result<Text> {
     };
     let bmp = to_bitmap(&src)?;
     let res = engine.RecognizeAsync(&bmp)?.join()?;
-    let mut out = Text { lines: Vec::new(), angle: res.TextAngle().ok().and_then(|a| a.Value().ok()) };
+    let mut out = Text {
+        lines: Vec::new(),
+        angle: res.TextAngle().ok().and_then(|a| a.Value().ok()),
+    };
     for line in res.Lines()? {
         let mut words = Vec::new();
         for w in line.Words()? {
             let r = w.BoundingRect()?;
-            words.push(Word { text: w.Text()?.to_string_lossy(), rect: (r.X * scale, r.Y * scale, r.Width * scale, r.Height * scale) });
+            words.push(Word {
+                text: w.Text()?.to_string_lossy(),
+                rect: (r.X * scale, r.Y * scale, r.Width * scale, r.Height * scale),
+            });
         }
-        out.lines.push(Line { text: line.Text()?.to_string_lossy(), words });
+        out.lines.push(Line {
+            text: line.Text()?.to_string_lossy(),
+            words,
+        });
     }
     Ok(out)
 }
@@ -94,7 +120,16 @@ mod tests {
     #[test]
     fn joins_lines() {
         let t = Text {
-            lines: vec![Line { text: "a b".into(), words: vec![] }, Line { text: "c".into(), words: vec![] }],
+            lines: vec![
+                Line {
+                    text: "a b".into(),
+                    words: vec![],
+                },
+                Line {
+                    text: "c".into(),
+                    words: vec![],
+                },
+            ],
             angle: None,
         };
         assert_eq!(t.joined(), "a b\r\nc");

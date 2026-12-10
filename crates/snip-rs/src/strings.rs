@@ -15,7 +15,11 @@ pub fn lang() -> Lang {
     static L: OnceLock<Lang> = OnceLock::new();
     *L.get_or_init(|| {
         if let Ok(v) = std::env::var("SNIP_RS_LANG") {
-            return if v.starts_with("tr") { Lang::Tr } else { Lang::En };
+            return if v.starts_with("tr") {
+                Lang::Tr
+            } else {
+                Lang::En
+            };
         }
         let n = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
         // PRIMARYLANGID 0x1F is Turkish

@@ -45,6 +45,7 @@ pub fn theme_override() -> Option<bool> {
 struct ApiCall {
     redirect: Option<String>,
     correlation: String,
+    #[allow(dead_code)] // kept for video launch-API replies
     video: bool,
 }
 
@@ -65,7 +66,7 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 pub fn local_app_data() -> PathBuf {
-    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(|| std::env::temp_dir())
+    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(std::env::temp_dir)
 }
 
 pub fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
@@ -128,7 +129,8 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         }
         registration::set_start_at_login(settings.start_at_login);
     }
-    let interactive = !test_instance && first.args.first().map(String::as_str) != Some("--background");
+    let interactive =
+        !test_instance && first.args.first().map(String::as_str) != Some("--background");
     *SETTINGS.lock().unwrap() = Some((settings, settings_path));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -174,9 +176,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         instance::serve(|m| {
             QUEUE.lock().unwrap().push_back(m);
             let h = HWND(RESIDENT.load(Ordering::SeqCst) as _);
-            unsafe {
-                let _ = PostMessageW(Some(h), WM_APP_FORWARD, WPARAM(0), LPARAM(0));
-            }
+            let _ = PostMessageW(Some(h), WM_APP_FORWARD, WPARAM(0), LPARAM(0));
         });
         QUEUE.lock().unwrap().push_back(first);
         if interactive {
@@ -214,7 +214,11 @@ fn apply_theme(s: &Settings) {
 /// Queues a command for the resident thread, as if a second launch had
 /// forwarded it. Safe from any thread.
 pub fn post(args: Vec<String>) {
-    QUEUE.lock().unwrap().push_back(Forwarded { args, cwd: String::new(), t0: metrics::qpc() });
+    QUEUE.lock().unwrap().push_back(Forwarded {
+        args,
+        cwd: String::new(),
+        t0: metrics::qpc(),
+    });
     unsafe {
         let _ = PostMessageW(Some(resident_hwnd()), WM_APP_FORWARD, WPARAM(0), LPARAM(0));
     }
@@ -239,24 +243,45 @@ fn dispatch(m: Forwarded) {
         "--snip" => {
             let mode = mode_from_name(m.args.get(1).map(String::as_str).unwrap_or(""));
             let delay = m.args.get(2).and_then(|d| d.parse().ok()).unwrap_or(0);
-            let req = overlay::Request { mode, enabled: ModeSet::ALL, kind: Kind::Snip, allow_kind_switch: true };
+            let req = overlay::Request {
+                mode,
+                enabled: ModeSet::ALL,
+                kind: Kind::Snip,
+                allow_kind_switch: true,
+            };
             start_capture(req, delay, m.t0);
         }
         "--text" => {
-            let req = overlay::Request { mode: Mode::Rectangle, enabled: ModeSet::ALL, kind: Kind::Snip, allow_kind_switch: false };
+            let req = overlay::Request {
+                mode: Mode::Rectangle,
+                enabled: ModeSet::ALL,
+                kind: Kind::Snip,
+                allow_kind_switch: false,
+            };
             start_capture(req, 0, m.t0);
         }
         "--record" => {
-            let req = overlay::Request { mode: Mode::RectangleRecord, enabled: ModeSet::ALL, kind: Kind::Record, allow_kind_switch: true };
+            let req = overlay::Request {
+                mode: Mode::RectangleRecord,
+                enabled: ModeSet::ALL,
+                kind: Kind::Record,
+                allow_kind_switch: true,
+            };
             start_capture(req, 0, m.t0);
         }
         "" => crate::editor::open_home(),
-        a if a.to_ascii_lowercase().starts_with("ms-screenclip:") || a.to_ascii_lowercase().starts_with("ms-screensketch:") => {
+        a if a.to_ascii_lowercase().starts_with("ms-screenclip:")
+            || a.to_ascii_lowercase().starts_with("ms-screensketch:") =>
+        {
             handle_uri(a, m.t0)
         }
         a => {
             let p = PathBuf::from(a);
-            let p = if p.is_relative() { PathBuf::from(&m.cwd).join(p) } else { p };
+            let p = if p.is_relative() {
+                PathBuf::from(&m.cwd).join(p)
+            } else {
+                p
+            };
             if p.is_file() {
                 crate::editor::open_file(&p);
             } else {
@@ -266,7 +291,13 @@ fn dispatch(m: Forwarded) {
     }
 }
 
-fn respond(redirect: &Option<String>, status: Status, corr: &str, token: Option<&str>, discover: Option<&str>) {
+fn respond(
+    redirect: &Option<String>,
+    status: Status,
+    corr: &str,
+    token: Option<&str>,
+    discover: Option<&str>,
+) {
     if let Some(r) = redirect {
         let u = uri::response_uri(r, status, corr, token, discover);
         registration::shell_open(&u);
@@ -287,37 +318,68 @@ fn handle_uri(u: &str, t0: u64) {
         }
         Ok(Request::Discover { common }) => {
             let corr = common.correlation_id.unwrap_or_else(new_correlation);
-            respond(&common.redirect_uri, Status::Success, &corr, None, Some(&uri::discover_json()));
+            respond(
+                &common.redirect_uri,
+                Status::Success,
+                &corr,
+                None,
+                Some(&uri::discover_json()),
+            );
         }
         Ok(Request::Edit { file, .. }) => match file {
             Some(f) => crate::editor::open_file(std::path::Path::new(&f)),
             None => crate::editor::open_home(),
         },
-        Ok(Request::Capture { video, mode, enabled, common, .. }) => {
+        Ok(Request::Capture {
+            video,
+            mode,
+            enabled,
+            common,
+            ..
+        }) => {
             // A newer request replaces an unanswered one; tell the old
             // caller it was cancelled so it is not left waiting.
             let prev = with_app(|a| a.api.take()).flatten();
             if let Some(p) = prev {
                 respond(&p.redirect, Status::Cancelled, &p.correlation, None, None);
             }
-            let corr = common.correlation_id.clone().unwrap_or_else(new_correlation);
-            with_app(|a| a.api = Some(ApiCall { redirect: common.redirect_uri.clone(), correlation: corr, video }));
+            let corr = common
+                .correlation_id
+                .clone()
+                .unwrap_or_else(new_correlation);
+            with_app(|a| {
+                a.api = Some(ApiCall {
+                    redirect: common.redirect_uri.clone(),
+                    correlation: corr,
+                    video,
+                })
+            });
             let req = overlay::Request {
                 mode,
                 enabled,
                 kind: if video { Kind::Record } else { Kind::Snip },
-                allow_kind_switch: enabled.contains(Mode::RectangleRecord) && enabled.union(ModeSet::RECORD_ALL) != ModeSet::RECORD_ALL,
+                allow_kind_switch: enabled.contains(Mode::RectangleRecord)
+                    && enabled.union(ModeSet::RECORD_ALL) != ModeSet::RECORD_ALL,
             };
             start_capture(req, 0, t0);
         }
-        Ok(Request::Shell { mode, delay_seconds, .. }) => {
+        Ok(Request::Shell {
+            mode,
+            delay_seconds,
+            ..
+        }) => {
             let last = settings().last_mode.clone();
             let mode = mode.unwrap_or(match last.as_deref() {
                 Some("window") => Mode::Window,
                 Some("freeform") => Mode::Freeform,
                 _ => Mode::Rectangle,
             });
-            let req = overlay::Request { mode, enabled: ModeSet::ALL, kind: Kind::Snip, allow_kind_switch: true };
+            let req = overlay::Request {
+                mode,
+                enabled: ModeSet::ALL,
+                kind: Kind::Snip,
+                allow_kind_switch: true,
+            };
             start_capture(req, delay_seconds.unwrap_or(0), t0);
         }
     }
@@ -345,28 +407,59 @@ pub fn start_capture(req: overlay::Request, delay: u32, t0: u64) {
         let t = std::time::Instant::now();
         let frames = match a.capturer.as_mut() {
             Some(c) => c.capture_all(&ms, None),
-            None => ms.iter().map(|m| capture::gdi(&m.rect).unwrap_or_else(|_| Frame { width: 1, height: 1, stride: 4, bgra: vec![0, 0, 0, 255] })).collect(),
+            None => ms
+                .iter()
+                .map(|m| {
+                    capture::gdi(&m.rect).unwrap_or_else(|_| Frame {
+                        width: 1,
+                        height: 1,
+                        stride: 4,
+                        bgra: vec![0, 0, 0, 255],
+                    })
+                })
+                .collect(),
         };
-        let backend = a.capturer.as_ref().map(|c| format!("{:?}", c.last_backend)).unwrap_or("Gdi".into());
-        (a.hwnd, ms, frames, t.elapsed().as_secs_f64() * 1000.0, backend)
+        let backend = a
+            .capturer
+            .as_ref()
+            .map(|c| format!("{:?}", c.last_backend))
+            .unwrap_or("Gdi".into());
+        (
+            a.hwnd,
+            ms,
+            frames,
+            t.elapsed().as_secs_f64() * 1000.0,
+            backend,
+        )
     });
-    let Some((hwnd, ms, frames, cap_ms, backend)) = got else { return };
+    let Some((hwnd, ms, frames, cap_ms, backend)) = got else {
+        return;
+    };
     overlay::open(hwnd, ms, frames, req);
     OVERLAY_OPEN.store(true, Ordering::SeqCst);
     unsafe {
         let _ = DwmFlush();
     }
-    let since_launch = if t0 != 0 { metrics::qpc_ms_since(t0) } else { -1.0 };
+    let since_launch = if t0 != 0 {
+        metrics::qpc_ms_since(t0)
+    } else {
+        -1.0
+    };
     metrics::event(
         "overlay_shown",
-        &[("capture_ms", cap_ms), ("launch_to_visible_ms", since_launch)],
+        &[
+            ("capture_ms", cap_ms),
+            ("launch_to_visible_ms", since_launch),
+        ],
     );
     metrics::note("capture_backend", &backend);
 }
 
 fn on_overlay_done() {
     OVERLAY_OPEN.store(false, Ordering::SeqCst);
-    let Some(o) = overlay::take_outcome() else { return };
+    let Some(o) = overlay::take_outcome() else {
+        return;
+    };
     let api = with_app(|a| a.api.take()).flatten();
     match o {
         Outcome::Cancelled => {
@@ -374,7 +467,13 @@ fn on_overlay_done() {
                 respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
             }
         }
-        Outcome::Image { frame, mode, t_release, mut post, rect } => {
+        Outcome::Image {
+            frame,
+            mode,
+            t_release,
+            mut post,
+            rect,
+        } => {
             let hwnd = with_app(|a| a.hwnd).unwrap();
             // Bug fix 2: clipboard first, before anything else runs.
             // SNIP_RS_TEST_QUIET: hidden-desktop tests leave the user's
@@ -382,11 +481,21 @@ fn on_overlay_done() {
             // and notifications alone.
             let quiet = std::env::var_os("SNIP_RS_TEST_QUIET").is_some();
             // "Save to" from quick markup asks for a file instead.
-            let copied = quiet || matches!(post, Post::SaveTo | Post::Share) || clipboard::put_image(hwnd, frame.clone());
+            let copied = quiet
+                || matches!(post, Post::SaveTo | Post::Share)
+                || clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
             // In quiet test runs nothing was copied: no number to report.
             if !quiet {
-                metrics::event("clipboard_set", &[("mouseup_to_clipboard_ms", clip_ms), ("ok", copied as i32 as f64), ("w", frame.width as f64), ("h", frame.height as f64)]);
+                metrics::event(
+                    "clipboard_set",
+                    &[
+                        ("mouseup_to_clipboard_ms", clip_ms),
+                        ("ok", copied as i32 as f64),
+                        ("w", frame.width as f64),
+                        ("h", frame.height as f64),
+                    ],
+                );
             }
             let mode_name = match mode {
                 Mode::Window => "window",
@@ -403,13 +512,23 @@ fn on_overlay_done() {
             let (auto_save, dir) = (st.auto_save_screenshots, screenshots_dir(&st));
             let api_corr = api.map(|c| (c.redirect, c.correlation));
             let h = hwnd.0 as isize;
-            if post == Post::SaveTo && (!quiet || std::env::var_os("SNIP_RS_TEST_SAVE_TO").is_some()) {
-                let (f, d, name) = (frame.clone(), dir.clone(), timestamp_name("Screenshot", "png"));
+            if post == Post::SaveTo
+                && (!quiet || std::env::var_os("SNIP_RS_TEST_SAVE_TO").is_some())
+            {
+                let (f, d, name) = (
+                    frame.clone(),
+                    dir.clone(),
+                    timestamp_name("Screenshot", "png"),
+                );
                 std::thread::spawn(move || overlay::save::save_as(&f, &d, &name));
             }
             let share_on = !quiet || std::env::var_os("SNIP_RS_TEST_SHARE").is_some();
             // No share sheet: do not lose the snip, take the normal path.
-            if post == Post::Share && share_on && overlay::share::share(&frame, rect, &timestamp_name("Screenshot", "png")).is_err() {
+            if post == Post::Share
+                && share_on
+                && overlay::share::share(&frame, rect, &timestamp_name("Screenshot", "png"))
+                    .is_err()
+            {
                 if !quiet {
                     clipboard::put_image(hwnd, frame.clone());
                 }
@@ -419,7 +538,9 @@ fn on_overlay_done() {
             // a launch-API caller still gets its answer.
             let auto_save = auto_save && post == Post::Normal;
             if !quiet && (post == Post::Normal || api_corr.is_some()) {
-                std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));
+                std::thread::spawn(move || {
+                    after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr)
+                });
             }
         }
         Outcome::RecordRegion { rect, monitor } => {
@@ -453,9 +574,19 @@ pub fn recording_finished(path: Option<&std::path::Path>, api: Option<(Option<St
     }
 }
 
-fn after_capture(hwnd: HWND, id: usize, frame: Frame, auto_save: bool, dir: PathBuf, api: Option<(Option<String>, String)>) {
+fn after_capture(
+    hwnd: HWND,
+    id: usize,
+    frame: Frame,
+    auto_save: bool,
+    dir: PathBuf,
+    api: Option<(Option<String>, String)>,
+) {
     unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
     }
     let path = if auto_save {
         let _ = std::fs::create_dir_all(&dir);
@@ -474,12 +605,19 @@ fn after_capture(hwnd: HWND, id: usize, frame: Frame, auto_save: bool, dir: Path
         let t2 = t.clone();
         unsafe {
             let b = Box::new((id, t2));
-            let _ = PostMessageW(Some(hwnd), WM_APP + 30, WPARAM(0), LPARAM(Box::into_raw(b) as isize));
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_APP + 30,
+                WPARAM(0),
+                LPARAM(Box::into_raw(b) as isize),
+            );
         }
         let _ = toast::show_capture(hwnd, id, t, path.is_some(), false);
     }
     if let Some((redirect, corr)) = api {
-        let token = thumb.as_ref().and_then(|p| crate::sharing::file_token(p).ok());
+        let token = thumb
+            .as_ref()
+            .and_then(|p| crate::sharing::file_token(p).ok());
         match token {
             Some(t) => respond(&redirect, Status::Success, &corr, Some(&t), None),
             None => respond(&redirect, Status::Internal, &corr, None, None),
@@ -566,7 +704,12 @@ static SETTINGS: std::sync::Mutex<Option<(Settings, PathBuf)>> = std::sync::Mute
 
 /// A copy of the current settings. Safe from any thread.
 pub fn settings() -> Settings {
-    SETTINGS.lock().unwrap().as_ref().map(|s| s.0.clone()).unwrap_or_default()
+    SETTINGS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|s| s.0.clone())
+        .unwrap_or_default()
 }
 
 /// Changes, saves and applies settings. Safe from any thread; side effects
@@ -582,7 +725,10 @@ pub fn update_settings(f: impl FnOnce(&mut Settings)) {
         }
         let _ = s.save(path);
         apply_theme(s);
-        (s.start_at_login, s.start_at_login != before.start_at_login || s.theme != before.theme)
+        (
+            s.start_at_login,
+            s.start_at_login != before.start_at_login || s.theme != before.theme,
+        )
     };
     if changed {
         registration::set_start_at_login(start);

@@ -46,7 +46,10 @@ fn find_winmd() -> PathBuf {
     if let Ok(rd) = std::fs::read_dir(&nuget) {
         for e in rd.flatten() {
             if e.file_name().to_string_lossy().starts_with("2.8") {
-                for sub in ["lib\\uap10.0\\Microsoft.UI.Xaml.winmd", "lib\\uap10.0.17763\\Microsoft.UI.Xaml.winmd"] {
+                for sub in [
+                    "lib\\uap10.0\\Microsoft.UI.Xaml.winmd",
+                    "lib\\uap10.0.17763\\Microsoft.UI.Xaml.winmd",
+                ] {
                     let p = e.path().join(sub);
                     if p.exists() {
                         found.push(p);

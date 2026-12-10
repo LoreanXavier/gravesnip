@@ -488,20 +488,30 @@ mod tests {
         assert_eq!(c.user_agent.as_deref(), Some("MyApp"));
         assert_eq!(c.api_version, "1.2");
 
-        assert_eq!(cap("ms-screenclip://capture/image?freeform&redirect-uri=my-app://r").1, Mode::Freeform);
-        assert_eq!(cap("ms-screenclip://capture/image?window&redirect-uri=my-app://r").1, Mode::Window);
+        assert_eq!(
+            cap("ms-screenclip://capture/image?freeform&redirect-uri=my-app://r").1,
+            Mode::Freeform
+        );
+        assert_eq!(
+            cap("ms-screenclip://capture/image?window&redirect-uri=my-app://r").1,
+            Mode::Window
+        );
 
-        let (v, m, ..) = cap("ms-screenclip://capture/video?user-agent=MyApp&redirect-uri=my-app://response");
+        let (v, m, ..) =
+            cap("ms-screenclip://capture/video?user-agent=MyApp&redirect-uri=my-app://response");
         assert!(v);
         assert_eq!(m, Mode::RectangleRecord);
 
         assert!(cap("ms-screenclip://capture/image?rectangle&auto-save&redirect-uri=my-app://r").3);
         assert_eq!(
-            cap("ms-screenclip://capture/image?rectangle&enabledModes=All&redirect-uri=my-app://r").2,
+            cap("ms-screenclip://capture/image?rectangle&enabledModes=All&redirect-uri=my-app://r")
+                .2,
             ModeSet::ALL
         );
         let e = cap("ms-screenclip://capture/image?rectangle&enabledModes=RectangleSnip,WindowSnip&redirect-uri=my-app://r").2;
-        assert!(e.contains(Mode::Window) && e.contains(Mode::Rectangle) && !e.contains(Mode::Freeform));
+        assert!(
+            e.contains(Mode::Window) && e.contains(Mode::Rectangle) && !e.contains(Mode::Freeform)
+        );
         // The URI's own mode is always enabled.
         let e = cap("ms-screenclip://capture/image?freeform&enabledModes=RectangleSnip,RectangleRecord&redirect-uri=my-app://r").2;
         assert!(e.contains(Mode::Freeform) && e.contains(Mode::RectangleRecord));
@@ -510,12 +520,16 @@ mod tests {
             ModeSet::SNIP_ALL
         );
         let (.., c) = cap("ms-screenclip://capture/image?rectangle&redirect-uri=my-app://capture-response&x-request-correlation-id=aaaa0000-bb11-2222-33cc-444444dddddd");
-        assert_eq!(c.correlation_id.as_deref(), Some("aaaa0000-bb11-2222-33cc-444444dddddd"));
+        assert_eq!(
+            c.correlation_id.as_deref(),
+            Some("aaaa0000-bb11-2222-33cc-444444dddddd")
+        );
     }
 
     #[test]
     fn case_and_order_insensitive() {
-        let (_, m, ..) = cap("MS-SCREENCLIP://CAPTURE/IMAGE?Redirect-Uri=my-app://r&WINDOW&Api-Version=1.0");
+        let (_, m, ..) =
+            cap("MS-SCREENCLIP://CAPTURE/IMAGE?Redirect-Uri=my-app://r&WINDOW&Api-Version=1.0");
         assert_eq!(m, Mode::Window);
     }
 
@@ -536,7 +550,10 @@ mod tests {
         ] {
             assert!(parse(u).is_err(), "{u} should fail");
         }
-        let e = parse("ms-screenclip://capture/image?redirect-uri=my-app://r&x-request-correlation-id=abc").unwrap_err();
+        let e = parse(
+            "ms-screenclip://capture/image?redirect-uri=my-app://r&x-request-correlation-id=abc",
+        )
+        .unwrap_err();
         assert_eq!(e.redirect_uri.as_deref(), Some("my-app://r"));
         assert_eq!(e.correlation_id.as_deref(), Some("abc"));
     }
@@ -556,14 +573,21 @@ mod tests {
     #[test]
     fn discover_and_edit() {
         assert!(matches!(
-            parse("ms-screenclip://discover?user-agent=MyApp&redirect-uri=my-app://response").unwrap(),
+            parse("ms-screenclip://discover?user-agent=MyApp&redirect-uri=my-app://response")
+                .unwrap(),
             Request::Discover { .. }
         ));
         assert_eq!(
             parse("ms-screensketch:edit?source=x&filePath=C%3A%5Ca.png").unwrap(),
-            Request::Edit { file: Some("C:\\a.png".into()), token: None }
+            Request::Edit {
+                file: Some("C:\\a.png".into()),
+                token: None
+            }
         );
-        assert!(matches!(parse("ms-screenclip:edit?sharedAccessToken=T").unwrap(), Request::Edit { token: Some(_), .. }));
+        assert!(matches!(
+            parse("ms-screenclip:edit?sharedAccessToken=T").unwrap(),
+            Request::Edit { token: Some(_), .. }
+        ));
         let v: serde_json::Value = serde_json::from_str(&discover_json()).unwrap();
         assert_eq!(v["supportedVersions"].as_array().unwrap().len(), 3);
     }
@@ -578,6 +602,9 @@ mod tests {
             response_uri("my-app://response", Status::Cancelled, "bbbb1111-cc22-3333-44dd-555555eeeeee", None, None),
             "my-app://response?code=499&reason=Client%20Closed%20Request%20-%20User%20Cancelled%20the%20Snip&x-request-correlation-id=bbbb1111-cc22-3333-44dd-555555eeeeee"
         );
-        assert!(response_uri("my-app://r?keep=1", Status::BadRequest, "x", None, None).starts_with("my-app://r?keep=1&code=400&"));
+        assert!(
+            response_uri("my-app://r?keep=1", Status::BadRequest, "x", None, None)
+                .starts_with("my-app://r?keep=1&code=400&")
+        );
     }
 }

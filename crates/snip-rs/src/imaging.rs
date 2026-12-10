@@ -45,7 +45,8 @@ thread_local! {
 
 pub fn encode(frame: &Frame, fmt: Format) -> windows::core::Result<Vec<u8>> {
     unsafe {
-        let stream = SHCreateMemStream(None).ok_or_else(|| windows::core::Error::from(E_OUTOFMEMORY))?;
+        let stream =
+            SHCreateMemStream(None).ok_or_else(|| windows::core::Error::from(E_OUTOFMEMORY))?;
         FACTORY.with(|f| -> windows::core::Result<()> {
             let enc = f.CreateEncoder(&fmt.container(), std::ptr::null())?;
             enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
@@ -56,7 +57,10 @@ pub fn encode(frame: &Frame, fmt: Format) -> windows::core::Result<Vec<u8>> {
             if fmt == Format::Jpeg {
                 if let Some(p) = &props {
                     let name = HSTRING::from("ImageQuality");
-                    let opt = PROPBAG2 { pstrName: windows::core::PWSTR(name.as_ptr() as *mut _), ..Default::default() };
+                    let opt = PROPBAG2 {
+                        pstrName: windows::core::PWSTR(name.as_ptr() as *mut _),
+                        ..Default::default()
+                    };
                     let v = windows::Win32::System::Variant::VARIANT::from(0.95f32);
                     let _ = p.Write(1, &opt, &v);
                 }
@@ -64,7 +68,11 @@ pub fn encode(frame: &Frame, fmt: Format) -> windows::core::Result<Vec<u8>> {
             fe.Initialize(props.as_ref())?;
             fe.SetSize(frame.width, frame.height)?;
             // PNG keeps BGRA; JPEG/GIF/BMP get converted by WIC from BGR.
-            let mut pf = if fmt == Format::Png { GUID_WICPixelFormat32bppBGRA } else { GUID_WICPixelFormat24bppBGR };
+            let mut pf = if fmt == Format::Png {
+                GUID_WICPixelFormat32bppBGRA
+            } else {
+                GUID_WICPixelFormat24bppBGR
+            };
             fe.SetPixelFormat(&mut pf)?;
             let src = f.CreateBitmapFromMemory(
                 frame.width,
@@ -81,12 +89,26 @@ pub fn encode(frame: &Frame, fmt: Format) -> windows::core::Result<Vec<u8>> {
                     let pal = f.CreatePalette()?;
                     pal.InitializeFromBitmap(&src, 256, false)?;
                     enc.SetPalette(&pal)?;
-                    conv.Initialize(&src, &GUID_WICPixelFormat8bppIndexed, WICBitmapDitherTypeErrorDiffusion, &pal, 0.0, WICBitmapPaletteTypeCustom)?;
+                    conv.Initialize(
+                        &src,
+                        &GUID_WICPixelFormat8bppIndexed,
+                        WICBitmapDitherTypeErrorDiffusion,
+                        &pal,
+                        0.0,
+                        WICBitmapPaletteTypeCustom,
+                    )?;
                     let mut p8 = GUID_WICPixelFormat8bppIndexed;
                     fe.SetPixelFormat(&mut p8)?;
                     fe.SetPalette(&pal)?;
                 } else {
-                    conv.Initialize(&src, &pf, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+                    conv.Initialize(
+                        &src,
+                        &pf,
+                        WICBitmapDitherTypeNone,
+                        None,
+                        0.0,
+                        WICBitmapPaletteTypeCustom,
+                    )?;
                 }
                 fe.WriteSource(&conv, std::ptr::null())?;
             }
@@ -104,7 +126,8 @@ unsafe fn read_stream(s: &IStream) -> windows::core::Result<Vec<u8>> {
     s.Seek(0, STREAM_SEEK_SET, None)?;
     let mut buf = vec![0u8; stat.cbSize as usize];
     let mut read = 0u32;
-    s.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut read)).ok()?;
+    s.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut read))
+        .ok()?;
     buf.truncate(read as usize);
     Ok(buf)
 }
@@ -137,27 +160,48 @@ pub fn load(path: &Path) -> windows::core::Result<Frame> {
     }
 }
 
+#[allow(dead_code)] // used by clipboard::get_image
 pub fn load_bytes(bytes: &[u8]) -> windows::core::Result<Frame> {
     unsafe {
-        let stream = SHCreateMemStream(Some(bytes)).ok_or_else(|| windows::core::Error::from(E_OUTOFMEMORY))?;
+        let stream = SHCreateMemStream(Some(bytes))
+            .ok_or_else(|| windows::core::Error::from(E_OUTOFMEMORY))?;
         FACTORY.with(|f| {
-            let dec = f.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+            let dec = f.CreateDecoderFromStream(
+                &stream,
+                std::ptr::null(),
+                WICDecodeMetadataCacheOnDemand,
+            )?;
             decode_first(f, &dec)
         })
     }
 }
 
-unsafe fn decode_first(f: &IWICImagingFactory, dec: &IWICBitmapDecoder) -> windows::core::Result<Frame> {
+unsafe fn decode_first(
+    f: &IWICImagingFactory,
+    dec: &IWICBitmapDecoder,
+) -> windows::core::Result<Frame> {
     let fr = dec.GetFrame(0)?;
     let conv = f.CreateFormatConverter()?;
-    conv.Initialize(&fr, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+    conv.Initialize(
+        &fr,
+        &GUID_WICPixelFormat32bppBGRA,
+        WICBitmapDitherTypeNone,
+        None,
+        0.0,
+        WICBitmapPaletteTypeCustom,
+    )?;
     let (mut w, mut h) = (0, 0);
     conv.GetSize(&mut w, &mut h)?;
     let stride = w * 4;
     let mut px = vec![0u8; (stride * h) as usize];
     conv.CopyPixels(std::ptr::null(), stride, &mut px)?;
     let _ = conv.cast::<IWICBitmapSource>();
-    Ok(Frame { width: w, height: h, stride, bgra: px })
+    Ok(Frame {
+        width: w,
+        height: h,
+        stride,
+        bgra: px,
+    })
 }
 
 /// Scales a frame by `s` (0 < s <= 1) with a box filter. Used to fit images
@@ -177,8 +221,8 @@ pub fn scale(f: &Frame, s: f32) -> Frame {
                 let row = (sy * f.stride) as usize;
                 for sx in x0..x1 {
                     let i = row + sx as usize * 4;
-                    for c in 0..4 {
-                        acc[c] += f.bgra[i + c] as u32;
+                    for (c, a) in acc.iter_mut().enumerate() {
+                        *a += f.bgra[i + c] as u32;
                     }
                 }
             }
@@ -189,5 +233,10 @@ pub fn scale(f: &Frame, s: f32) -> Frame {
             }
         }
     }
-    Frame { width: w, height: h, stride: w * 4, bgra: out }
+    Frame {
+        width: w,
+        height: h,
+        stride: w * 4,
+        bgra: out,
+    }
 }

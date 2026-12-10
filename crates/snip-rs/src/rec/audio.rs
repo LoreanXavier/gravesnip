@@ -20,7 +20,8 @@ use windows::Win32::System::Com::*;
 
 pub const RATE: u32 = 48000;
 const WAVE_FORMAT_IEEE_FLOAT: u32 = 3;
-const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: windows::core::GUID = windows::core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: windows::core::GUID =
+    windows::core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 /// The mixer stays this far behind the clock so packets that arrive a bit
 /// late still land in place.
 pub const LAG_HNS: i64 = 1_500_000;
@@ -105,13 +106,18 @@ impl Source {
             thread: Mutex::new(None),
         });
         let s2 = s.clone();
-        let h = std::thread::Builder::new().name("rec-audio".into()).spawn(move || {
-            let r = unsafe { capture_loop(&s2, &shared) };
-            if let Err(e) = r {
-                crate::metrics::note("recording_audio_error", &format!("{:?}: {}", s2.kind, e.message()));
-            }
-            s2.alive.store(false, Ordering::SeqCst);
-        });
+        let h = std::thread::Builder::new()
+            .name("rec-audio".into())
+            .spawn(move || {
+                let r = unsafe { capture_loop(&s2, &shared) };
+                if let Err(e) = r {
+                    crate::metrics::note(
+                        "recording_audio_error",
+                        &format!("{:?}: {}", s2.kind, e.message()),
+                    );
+                }
+                s2.alive.store(false, Ordering::SeqCst);
+            });
         *s.thread.lock().unwrap() = h.ok();
         s
     }
@@ -146,7 +152,13 @@ unsafe fn parse_format(wf: *const WAVEFORMATEX) -> Format {
         let sub = ext.SubFormat;
         float = sub == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
     }
-    Format { channels: w.nChannels.max(1) as usize, rate: w.nSamplesPerSec, bits: w.wBitsPerSample, float, block: w.nBlockAlign as usize }
+    Format {
+        channels: w.nChannels.max(1) as usize,
+        rate: w.nSamplesPerSec,
+        bits: w.wBitsPerSample,
+        float,
+        block: w.nBlockAlign as usize,
+    }
 }
 
 /// Streaming linear resampler to 48 kHz, stereo interleaved.
@@ -158,7 +170,11 @@ struct Resampler {
 
 impl Resampler {
     fn new(rate: u32) -> Resampler {
-        Resampler { step: rate as f64 / RATE as f64, pos: 0.0, buf: Vec::new() }
+        Resampler {
+            step: rate as f64 / RATE as f64,
+            pos: 0.0,
+            buf: Vec::new(),
+        }
     }
     fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
         if (self.step - 1.0).abs() < 1e-9 {
@@ -204,7 +220,11 @@ fn to_stereo(fmt: &Format, data: *const u8, frames: usize, out: &mut Vec<f32>) {
     for f in 0..frames {
         let base = unsafe { data.add(f * fmt.block) };
         let l = read(base);
-        let r = if fmt.channels > 1 { read(unsafe { base.add(bps) }) } else { l };
+        let r = if fmt.channels > 1 {
+            read(unsafe { base.add(bps) })
+        } else {
+            l
+        };
         out.push(l);
         out.push(r);
     }
@@ -219,11 +239,20 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
     let en = enumerator()?;
     let (device, loopback) = match &src.kind {
         SourceKind::System => (en.GetDefaultAudioEndpoint(eRender, eConsole)?, true),
-        SourceKind::Mic(id) if id.is_empty() => (en.GetDefaultAudioEndpoint(eCapture, eConsole)?, false),
-        SourceKind::Mic(id) => (en.GetDevice(&windows::core::HSTRING::from(id.as_str()))?, false),
+        SourceKind::Mic(id) if id.is_empty() => {
+            (en.GetDefaultAudioEndpoint(eCapture, eConsole)?, false)
+        }
+        SourceKind::Mic(id) => (
+            en.GetDevice(&windows::core::HSTRING::from(id.as_str()))?,
+            false,
+        ),
     };
     let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-    let base = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
+    let base = if loopback {
+        AUDCLNT_STREAMFLAGS_LOOPBACK
+    } else {
+        0
+    };
     // Ask WASAPI for 48 kHz stereo float directly; fall back to the mix
     // format and convert here.
     let want = WAVEFORMATEX {
@@ -237,7 +266,14 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
     };
     let buffer = 1_000_000i64; // 100 ms
     let fmt = if client
-        .Initialize(AUDCLNT_SHAREMODE_SHARED, base | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, buffer, 0, &want, None)
+        .Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            base | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            buffer,
+            0,
+            &want,
+            None,
+        )
         .is_ok()
     {
         parse_format(&want)
@@ -253,7 +289,12 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
     run_client(src, shared, client, fmt)
 }
 
-unsafe fn run_client(src: &Source, shared: &Shared, client: IAudioClient, fmt: Format) -> Result<()> {
+unsafe fn run_client(
+    src: &Source,
+    shared: &Shared,
+    client: IAudioClient,
+    fmt: Format,
+) -> Result<()> {
     let cap: IAudioCaptureClient = client.GetService()?;
     client.Start()?;
     let mut rs = Resampler::new(fmt.rate);
@@ -301,14 +342,24 @@ pub(crate) struct Mixer {
 
 impl Mixer {
     pub(crate) fn new() -> Mixer {
-        Mixer { written: 0, mix: Vec::new(), pcm: Vec::new() }
+        Mixer {
+            written: 0,
+            mix: Vec::new(),
+            pcm: Vec::new(),
+        }
     }
     pub(crate) fn written(&self) -> u64 {
         self.written
     }
 
     /// Writes audio up to media time `upto_hns`.
-    pub(crate) fn write(&mut self, w: &IMFSinkWriter, stream: u32, shared: &Shared, upto_hns: i64) -> Result<()> {
+    pub(crate) fn write(
+        &mut self,
+        w: &IMFSinkWriter,
+        stream: u32,
+        shared: &Shared,
+        upto_hns: i64,
+    ) -> Result<()> {
         if upto_hns <= 0 {
             return Ok(());
         }
@@ -319,11 +370,24 @@ impl Mixer {
             self.mix.clear();
             self.mix.resize(n * 2, 0.0);
             for s in &sources {
-                let on = if s.is_mic() { shared.mic_on.load(Ordering::Relaxed) } else { shared.sys_on.load(Ordering::Relaxed) };
-                s.tl.lock().unwrap().take_into(self.written, n, &mut self.mix, if on { 1.0 } else { 0.0 });
+                let on = if s.is_mic() {
+                    shared.mic_on.load(Ordering::Relaxed)
+                } else {
+                    shared.sys_on.load(Ordering::Relaxed)
+                };
+                s.tl.lock().unwrap().take_into(
+                    self.written,
+                    n,
+                    &mut self.mix,
+                    if on { 1.0 } else { 0.0 },
+                );
             }
             self.pcm.clear();
-            self.pcm.extend(self.mix.iter().map(|v| (v.clamp(-1.0, 1.0) * 32767.0) as i16));
+            self.pcm.extend(
+                self.mix
+                    .iter()
+                    .map(|v| (v.clamp(-1.0, 1.0) * 32767.0) as i16),
+            );
             unsafe {
                 let bytes = (self.pcm.len() * 2) as u32;
                 let buf = MFCreateMemoryBuffer(bytes)?;
@@ -353,7 +417,9 @@ pub fn list_mics() -> Vec<(String, String)> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(en) = enumerator() else { return v };
-        let Ok(col) = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return v };
+        let Ok(col) = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else {
+            return v;
+        };
         let n = col.GetCount().unwrap_or(0);
         for i in 0..n {
             let Ok(d) = col.Item(i) else { continue };

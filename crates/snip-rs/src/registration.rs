@@ -21,11 +21,30 @@ const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 fn set_str(root: HKEY, path: &str, name: Option<&str>, value: &str) -> windows::core::Result<()> {
     unsafe {
         let mut k = HKEY::default();
-        RegCreateKeyExW(root, &HSTRING::from(path), None, None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut k, None).ok()?;
+        RegCreateKeyExW(
+            root,
+            &HSTRING::from(path),
+            None,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut k,
+            None,
+        )
+        .ok()?;
         let v: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
         let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
         let n = name.map(HSTRING::from);
-        let r = RegSetValueExW(k, n.as_ref().map(|h| PCWSTR(h.as_ptr())).unwrap_or(PCWSTR::null()), None, REG_SZ, Some(bytes));
+        let r = RegSetValueExW(
+            k,
+            n.as_ref()
+                .map(|h| PCWSTR(h.as_ptr()))
+                .unwrap_or(PCWSTR::null()),
+            None,
+            REG_SZ,
+            Some(bytes),
+        );
         let _ = RegCloseKey(k);
         r.ok()
     }
@@ -56,7 +75,9 @@ pub fn read_str(root: HKEY, path: &str, name: Option<&str>) -> Option<String> {
         RegGetValueW(
             root,
             &HSTRING::from(path),
-            nm.as_ref().map(|h| PCWSTR(h.as_ptr())).unwrap_or(PCWSTR::null()),
+            nm.as_ref()
+                .map(|h| PCWSTR(h.as_ptr()))
+                .unwrap_or(PCWSTR::null()),
             RRF_RT_REG_SZ,
             None,
             Some(buf.as_mut_ptr() as _),
@@ -70,7 +91,9 @@ pub fn read_str(root: HKEY, path: &str, name: Option<&str>) -> Option<String> {
 }
 
 fn exe() -> String {
-    std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
+    std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default()
 }
 
 fn progid(id: &str, desc: &str, exe: &str, url: bool) -> windows::core::Result<()> {
@@ -79,10 +102,30 @@ fn progid(id: &str, desc: &str, exe: &str, url: bool) -> windows::core::Result<(
     if url {
         set_str(HKEY_CURRENT_USER, &base, Some("URL Protocol"), "")?;
     }
-    set_str(HKEY_CURRENT_USER, &format!("{base}\\DefaultIcon"), None, &format!("\"{exe}\",0"))?;
-    set_str(HKEY_CURRENT_USER, &format!("{base}\\Application"), Some("ApplicationName"), APP_NAME)?;
-    set_str(HKEY_CURRENT_USER, &format!("{base}\\Application"), Some("AppUserModelID"), AUMID)?;
-    set_str(HKEY_CURRENT_USER, &format!("{base}\\shell\\open\\command"), None, &format!("\"{exe}\" \"%1\""))
+    set_str(
+        HKEY_CURRENT_USER,
+        &format!("{base}\\DefaultIcon"),
+        None,
+        &format!("\"{exe}\",0"),
+    )?;
+    set_str(
+        HKEY_CURRENT_USER,
+        &format!("{base}\\Application"),
+        Some("ApplicationName"),
+        APP_NAME,
+    )?;
+    set_str(
+        HKEY_CURRENT_USER,
+        &format!("{base}\\Application"),
+        Some("AppUserModelID"),
+        AUMID,
+    )?;
+    set_str(
+        HKEY_CURRENT_USER,
+        &format!("{base}\\shell\\open\\command"),
+        None,
+        &format!("\"{exe}\" \"%1\""),
+    )
 }
 
 /// Writes all handler keys. Safe to run again after the exe moves.
@@ -92,21 +135,64 @@ pub fn register() -> windows::core::Result<()> {
     progid(PROGID_SKETCH, "URL:ms-screensketch (snip-rs)", &exe, true)?;
     progid(PROGID_IMAGE, "Image (snip-rs)", &exe, false)?;
     set_str(HKEY_CURRENT_USER, CAPS, Some("ApplicationName"), APP_NAME)?;
-    set_str(HKEY_CURRENT_USER, CAPS, Some("ApplicationDescription"), "Screen capture and screen recording")?;
-    set_str(HKEY_CURRENT_USER, CAPS, Some("ApplicationIcon"), &format!("\"{exe}\",0"))?;
-    set_str(HKEY_CURRENT_USER, &format!("{CAPS}\\URLAssociations"), Some("ms-screenclip"), PROGID_CLIP)?;
-    set_str(HKEY_CURRENT_USER, &format!("{CAPS}\\URLAssociations"), Some("ms-screensketch"), PROGID_SKETCH)?;
+    set_str(
+        HKEY_CURRENT_USER,
+        CAPS,
+        Some("ApplicationDescription"),
+        "Screen capture and screen recording",
+    )?;
+    set_str(
+        HKEY_CURRENT_USER,
+        CAPS,
+        Some("ApplicationIcon"),
+        &format!("\"{exe}\",0"),
+    )?;
+    set_str(
+        HKEY_CURRENT_USER,
+        &format!("{CAPS}\\URLAssociations"),
+        Some("ms-screenclip"),
+        PROGID_CLIP,
+    )?;
+    set_str(
+        HKEY_CURRENT_USER,
+        &format!("{CAPS}\\URLAssociations"),
+        Some("ms-screensketch"),
+        PROGID_SKETCH,
+    )?;
     for ext in [".png", ".jpg", ".jpeg", ".gif", ".bmp"] {
-        set_str(HKEY_CURRENT_USER, &format!("{CAPS}\\FileAssociations"), Some(ext), PROGID_IMAGE)?;
-        set_str(HKEY_CURRENT_USER, &format!("Software\\Classes\\{ext}\\OpenWithProgids"), Some(PROGID_IMAGE), "")?;
+        set_str(
+            HKEY_CURRENT_USER,
+            &format!("{CAPS}\\FileAssociations"),
+            Some(ext),
+            PROGID_IMAGE,
+        )?;
+        set_str(
+            HKEY_CURRENT_USER,
+            &format!("Software\\Classes\\{ext}\\OpenWithProgids"),
+            Some(PROGID_IMAGE),
+            "",
+        )?;
     }
-    set_str(HKEY_CURRENT_USER, "Software\\RegisteredApplications", Some(APP_NAME), CAPS)?;
+    set_str(
+        HKEY_CURRENT_USER,
+        "Software\\RegisteredApplications",
+        Some(APP_NAME),
+        CAPS,
+    )?;
     // App identity for toasts from an unpackaged process.
     let aumid = format!("Software\\Classes\\AppUserModelId\\{AUMID}");
     set_str(HKEY_CURRENT_USER, &aumid, Some("DisplayName"), APP_NAME)?;
-    let icon = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("app.png"))).filter(|p| p.exists());
+    let icon = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("app.png")))
+        .filter(|p| p.exists());
     if let Some(i) = icon {
-        set_str(HKEY_CURRENT_USER, &aumid, Some("IconUri"), &i.display().to_string())?;
+        set_str(
+            HKEY_CURRENT_USER,
+            &aumid,
+            Some("IconUri"),
+            &i.display().to_string(),
+        )?;
     }
     notify_assoc_changed();
     Ok(())
@@ -117,24 +203,44 @@ pub fn unregister() {
         delete_tree(HKEY_CURRENT_USER, &format!("Software\\Classes\\{id}"));
     }
     for ext in [".png", ".jpg", ".jpeg", ".gif", ".bmp"] {
-        delete_value(HKEY_CURRENT_USER, &format!("Software\\Classes\\{ext}\\OpenWithProgids"), PROGID_IMAGE);
+        delete_value(
+            HKEY_CURRENT_USER,
+            &format!("Software\\Classes\\{ext}\\OpenWithProgids"),
+            PROGID_IMAGE,
+        );
     }
     delete_tree(HKEY_CURRENT_USER, "Software\\LoreanXavier\\snip-rs");
-    delete_value(HKEY_CURRENT_USER, "Software\\RegisteredApplications", APP_NAME);
-    delete_tree(HKEY_CURRENT_USER, &format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
+    delete_value(
+        HKEY_CURRENT_USER,
+        "Software\\RegisteredApplications",
+        APP_NAME,
+    );
+    delete_tree(
+        HKEY_CURRENT_USER,
+        &format!("Software\\Classes\\AppUserModelId\\{AUMID}"),
+    );
     set_start_at_login(false);
     notify_assoc_changed();
 }
 
 /// Whether the handler keys exist and point at the running exe.
 pub fn is_registered_here() -> bool {
-    read_str(HKEY_CURRENT_USER, &format!("Software\\Classes\\{PROGID_CLIP}\\shell\\open\\command"), None)
-        .is_some_and(|c| c == format!("\"{}\" \"%1\"", exe()))
+    read_str(
+        HKEY_CURRENT_USER,
+        &format!("Software\\Classes\\{PROGID_CLIP}\\shell\\open\\command"),
+        None,
+    )
+    .is_some_and(|c| c == format!("\"{}\" \"%1\"", exe()))
 }
 
 pub fn set_start_at_login(on: bool) {
     if on {
-        let _ = set_str(HKEY_CURRENT_USER, RUN, Some(APP_NAME), &format!("\"{}\" --background", exe()));
+        let _ = set_str(
+            HKEY_CURRENT_USER,
+            RUN,
+            Some(APP_NAME),
+            &format!("\"{}\" --background", exe()),
+        );
     } else {
         delete_value(HKEY_CURRENT_USER, RUN, APP_NAME);
     }
@@ -151,9 +257,15 @@ fn notify_assoc_changed() {
 /// ProgID Windows will use right now for a protocol.
 pub fn current_handler(protocol: &str) -> Option<String> {
     unsafe {
-        let reg: IApplicationAssociationRegistration =
-            CoCreateInstance(&ApplicationAssociationRegistration, None, CLSCTX_INPROC_SERVER).ok()?;
-        let p = reg.QueryCurrentDefault(&HSTRING::from(protocol), AT_URLPROTOCOL, AL_EFFECTIVE).ok()?;
+        let reg: IApplicationAssociationRegistration = CoCreateInstance(
+            &ApplicationAssociationRegistration,
+            None,
+            CLSCTX_INPROC_SERVER,
+        )
+        .ok()?;
+        let p = reg
+            .QueryCurrentDefault(&HSTRING::from(protocol), AT_URLPROTOCOL, AL_EFFECTIVE)
+            .ok()?;
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0 as _));
         s
@@ -173,7 +285,14 @@ pub fn open_default_apps_page() {
 
 pub fn shell_open(target: &str) {
     unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(target),
+            None,
+            None,
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
     }
 }
 

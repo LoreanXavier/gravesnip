@@ -26,6 +26,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 pub struct Monitor {
     pub handle: isize,
     pub rect: Rect,
+    #[allow(dead_code)] // work area, for placing toolbars off the taskbar
     pub work: Rect,
     pub dpi: u32,
     pub primary: bool,
@@ -50,11 +51,12 @@ impl Frame {
             let o = y as usize * self.stride as usize + r.left as usize * 4;
             out.extend_from_slice(&self.bgra[o..o + w as usize * 4]);
         }
-        Frame { width: w, height: h, stride: w * 4, bgra: out }
-    }
-    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        let o = (y * self.stride + x * 4) as usize;
-        [self.bgra[o], self.bgra[o + 1], self.bgra[o + 2], self.bgra[o + 3]]
+        Frame {
+            width: w,
+            height: h,
+            stride: w * 4,
+            bgra: out,
+        }
     }
 }
 
@@ -83,7 +85,11 @@ pub fn monitors() -> Vec<Monitor> {
             let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
             let r = mi.monitorInfo.rcMonitor;
             let wk = mi.monitorInfo.rcWork;
-            let len = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(mi.szDevice.len());
+            let len = mi
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(mi.szDevice.len());
             v.push(Monitor {
                 handle: h.0 as isize,
                 rect: Rect::new(r.left, r.top, r.right, r.bottom),
@@ -117,7 +123,11 @@ impl Capturer {
                 D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
                 flags,
-                Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1]),
+                Some(&[
+                    D3D_FEATURE_LEVEL_11_1,
+                    D3D_FEATURE_LEVEL_11_0,
+                    D3D_FEATURE_LEVEL_10_1,
+                ]),
                 D3D11_SDK_VERSION,
                 Some(&mut d3d),
                 None,
@@ -138,7 +148,8 @@ impl Capturer {
             }
             let d3d: ID3D11Device = d3d.unwrap();
             let dxgi: IDXGIDevice = d3d.cast()?;
-            let winrt_device: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
+            let winrt_device: IDirect3DDevice =
+                CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
             Ok(Capturer {
                 d3d,
                 ctx: ctx.unwrap(),
@@ -147,10 +158,6 @@ impl Capturer {
                 last_ms: 0.0,
             })
         }
-    }
-
-    pub fn device(&self) -> &ID3D11Device {
-        &self.d3d
     }
 
     /// Captures all monitors. Never fails as a whole: each monitor falls
@@ -194,7 +201,8 @@ impl Capturer {
 
     fn wgc(&self, m: &Monitor) -> windows::core::Result<Frame> {
         unsafe {
-            let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+            let interop =
+                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             let item: GraphicsCaptureItem = interop.CreateForMonitor(HMONITOR(m.handle as _))?;
             let size = item.Size()?;
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
@@ -265,7 +273,11 @@ impl Capturer {
         }
     }
 
-    fn read_texture(&self, tex: &ID3D11Texture2D, sub: Option<Rect>) -> windows::core::Result<Frame> {
+    fn read_texture(
+        &self,
+        tex: &ID3D11Texture2D,
+        sub: Option<Rect>,
+    ) -> windows::core::Result<Frame> {
         unsafe {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             tex.GetDesc(&mut desc);
@@ -280,7 +292,10 @@ impl Capturer {
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: desc.Format,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Usage: D3D11_USAGE_STAGING,
                 BindFlags: 0,
                 CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
@@ -297,9 +312,11 @@ impl Capturer {
                 bottom: r.bottom as u32,
                 back: 1,
             };
-            self.ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, tex, 0, Some(&bx));
+            self.ctx
+                .CopySubresourceRegion(&staging, 0, 0, 0, 0, tex, 0, Some(&bx));
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-            self.ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            self.ctx
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
             let stride = w * 4;
             let mut px = vec![0u8; (stride * h) as usize];
             for y in 0..h as usize {
@@ -313,7 +330,12 @@ impl Capturer {
             for a in px.iter_mut().skip(3).step_by(4) {
                 *a = 255;
             }
-            Ok(Frame { width: w, height: h, stride, bgra: px })
+            Ok(Frame {
+                width: w,
+                height: h,
+                stride,
+                bgra: px,
+            })
         }
     }
 }
@@ -334,7 +356,12 @@ pub fn test_frames(ms: &[Monitor]) -> Option<Vec<Frame>> {
         ms.iter()
             .map(|m| {
                 let mut f = blank(&m.rect);
-                let src = Rect::xywh(m.rect.left - v.left, m.rect.top - v.top, m.rect.width(), m.rect.height());
+                let src = Rect::xywh(
+                    m.rect.left - v.left,
+                    m.rect.top - v.top,
+                    m.rect.width(),
+                    m.rect.height(),
+                );
                 let part = img.crop(&src);
                 for y in 0..part.height as usize {
                     let s = &part.bgra[y * part.stride as usize..][..part.width as usize * 4];
@@ -352,7 +379,12 @@ fn blank(r: &Rect) -> Frame {
     for a in px.iter_mut().skip(3).step_by(4) {
         *a = 255;
     }
-    Frame { width: w, height: h, stride: w * 4, bgra: px }
+    Frame {
+        width: w,
+        height: h,
+        stride: w * 4,
+        bgra: px,
+    }
 }
 
 /// GDI fallback. CAPTUREBLT includes layered windows.
@@ -376,7 +408,17 @@ pub fn gdi(r: &Rect) -> windows::core::Result<Frame> {
         let mut bits = std::ptr::null_mut();
         let bmp = CreateDIBSection(Some(mem), &bi, DIB_RGB_COLORS, &mut bits, None, 0)?;
         let old = SelectObject(mem, bmp.into());
-        let ok = BitBlt(mem, 0, 0, w, h, Some(screen), r.left, r.top, SRCCOPY | CAPTUREBLT);
+        let ok = BitBlt(
+            mem,
+            0,
+            0,
+            w,
+            h,
+            Some(screen),
+            r.left,
+            r.top,
+            SRCCOPY | CAPTUREBLT,
+        );
         let mut px = vec![0u8; (w * h * 4) as usize];
         if ok.is_ok() {
             std::ptr::copy_nonoverlapping(bits as *const u8, px.as_mut_ptr(), px.len());
@@ -389,6 +431,11 @@ pub fn gdi(r: &Rect) -> windows::core::Result<Frame> {
         for a in px.iter_mut().skip(3).step_by(4) {
             *a = 255;
         }
-        Ok(Frame { width: w as u32, height: h as u32, stride: w as u32 * 4, bgra: px })
+        Ok(Frame {
+            width: w as u32,
+            height: h as u32,
+            stride: w as u32 * 4,
+            bgra: px,
+        })
     }
 }

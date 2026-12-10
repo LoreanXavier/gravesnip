@@ -37,7 +37,9 @@ fn session_id() -> u32 {
 /// Test hook: `SNIP_RS_INSTANCE=<name>` runs a separate resident (for
 /// tests on a hidden desktop next to a real one).
 fn test_suffix() -> String {
-    std::env::var("SNIP_RS_INSTANCE").map(|s| format!(".{s}")).unwrap_or_default()
+    std::env::var("SNIP_RS_INSTANCE")
+        .map(|s| format!(".{s}"))
+        .unwrap_or_default()
 }
 
 pub fn mutex_name() -> HSTRING {
@@ -47,7 +49,11 @@ pub fn mutex_name() -> HSTRING {
 }
 
 pub fn pipe_name() -> HSTRING {
-    HSTRING::from(format!("\\\\.\\pipe\\snip-rs.v1.{}{}", session_id(), test_suffix()))
+    HSTRING::from(format!(
+        "\\\\.\\pipe\\snip-rs.v1.{}{}",
+        session_id(),
+        test_suffix()
+    ))
 }
 
 /// Returns the lock if we are the first instance in this session.
@@ -123,7 +129,10 @@ pub fn serve(on_message: impl Fn(Forwarded) + Send + 'static) {
                     CreateNamedPipeW(
                         &name,
                         PIPE_ACCESS_INBOUND,
-                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                        PIPE_TYPE_BYTE
+                            | PIPE_READMODE_BYTE
+                            | PIPE_WAIT
+                            | PIPE_REJECT_REMOTE_CLIENTS,
                         PIPE_UNLIMITED_INSTANCES,
                         0,
                         64 * 1024,
@@ -163,4 +172,3 @@ pub fn serve(on_message: impl Fn(Forwarded) + Send + 'static) {
         })
         .expect("pipe thread");
 }
-
