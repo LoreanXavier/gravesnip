@@ -24,6 +24,8 @@ Tags:
 - rust
 # Icons is only accepted from verified publishers on winget-pkgs
 # ("Field usage requires verified publishers"). Uncomment once verified.
+# icon-256.png is the 256 px app icon, written by tools/make_icon.py from
+# docs/media/icon/gravesnip.svg (the same image as the exe's 256 px icon).
 # Icons:
 # - IconUrl: https://raw.githubusercontent.com/LoreanXavier/gravesnip/main/docs/media/icon-256.png
 #   IconFileType: png

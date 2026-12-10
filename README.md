@@ -4,7 +4,7 @@
 
 <a href="https://www.patreon.com/loreanxavier"><img src="https://img.shields.io/badge/Support%20the%20port%20on%20Patreon-F96854?style=for-the-badge&logo=patreon&logoColor=white" alt="Support the port on Patreon" height="48"></a>
 
-<img src="docs/media/icon.svg" alt="gravesnip icon" width="128" height="128">
+<img src="docs/media/icon.svg" alt="gravesnip icon: a white pixel-art ghost headstone between two yellow selection corners on a teal tile" width="128" height="128">
 
 <!-- TODO: record docs/demo.gif (Win+Shift+S, a snip, the editor, a short recording). It does not exist yet. -->
 <img src="docs/demo.gif" alt="gravesnip demo" width="100%">
