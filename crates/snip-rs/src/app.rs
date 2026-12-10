@@ -416,6 +416,27 @@ fn on_overlay_done() {
 }
 
 /// Everything that is not on the clipboard path: save, toast, API reply.
+/// Called on the resident thread when a recording ends: toast with a
+/// click-to-open, and the answer for a launch-API caller.
+pub fn recording_finished(path: Option<&std::path::Path>, api: Option<(Option<String>, String)>) {
+    let hwnd = resident_hwnd();
+    if let Some(p) = path {
+        let id = with_app(|a| {
+            a.captures.push(p.to_path_buf());
+            a.captures.len() - 1
+        })
+        .unwrap_or(0);
+        let _ = toast::show_recording(hwnd, id, p);
+    }
+    if let Some((redirect, corr)) = api {
+        match path.and_then(|p| crate::sharing::file_token(p).ok()) {
+            Some(t) => respond(&redirect, Status::Success, &corr, Some(&t), None),
+            None if path.is_none() => respond(&redirect, Status::Cancelled, &corr, None, None),
+            None => respond(&redirect, Status::Internal, &corr, None, None),
+        }
+    }
+}
+
 fn after_capture(hwnd: HWND, id: usize, frame: Frame, auto_save: bool, dir: PathBuf, api: Option<(Option<String>, String)>) {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
@@ -469,7 +490,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_APP_TOAST_CLICK => {
             let p = with_app(|a| a.captures.get(wp.0).cloned()).flatten();
             if let Some(p) = p.filter(|p| p.exists()) {
-                crate::editor::open_file(&p);
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+                    crate::registration::shell_open(&p.display().to_string());
+                } else {
+                    crate::editor::open_file(&p);
+                }
             }
             LRESULT(0)
         }
@@ -499,6 +524,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_RENDERALLFORMATS => {
             clipboard::render_all(hwnd);
+            LRESULT(0)
+        }
+        clipboard::WM_APP_CLIP_FILL => {
+            clipboard::fill(hwnd, wp.0 as u64);
             LRESULT(0)
         }
         WM_DESTROYCLIPBOARD => {

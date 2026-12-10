@@ -1,10 +1,16 @@
 //! Clipboard writer, built for the "paste right after the snip" case.
 //!
 //! `CF_DIBV5` is written synchronously in the same call that ends the
-//! selection. `CF_DIB` and the registered `PNG` format use delayed
-//! rendering: we promise them now and produce them only when a program
-//! asks, from the copy we keep. The resident window owns the clipboard and
-//! handles WM_RENDERFORMAT / WM_RENDERALLFORMATS through `render`.
+//! selection; Windows synthesizes `CF_DIB` and `CF_BITMAP` from it, so those
+//! are never promised by us. The registered `PNG` format (what browsers,
+//! Discord and Office prefer) is promised with delayed rendering, encoded
+//! on a worker thread right away, and filled in as soon as it is ready, so
+//! it survives even if we exit before anyone pastes. A paste that arrives
+//! before the worker finishes gets it through WM_RENDERFORMAT.
+//!
+//! Order matters: `EmptyClipboard` sends WM_DESTROYCLIPBOARD to the
+//! previous owner, which is often us, and that clears the pending image.
+//! So the pending image is stored only after the clipboard was emptied.
 
 use crate::capture::Frame;
 use crate::imaging;
@@ -16,7 +22,17 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5, CF_UNICODETEXT};
 
-static PENDING: Mutex<Option<Frame>> = Mutex::new(None);
+/// Message the owner window must route to [`fill`] (wparam = generation).
+pub const WM_APP_CLIP_FILL: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 32;
+
+struct Pending {
+    generation: u64,
+    frame: Frame,
+    png: Option<std::sync::Arc<Vec<u8>>>,
+}
+
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn png_format() -> u32 {
     unsafe { RegisterClipboardFormatW(w!("PNG")) }
@@ -92,42 +108,96 @@ fn dib(frame: &Frame, v5: bool) -> Option<HGLOBAL> {
 /// is what makes it pasteable.
 pub fn put_image(owner: HWND, frame: Frame) -> bool {
     let Some(h) = dib(&frame, true) else { return false };
-    *PENDING.lock().unwrap() = Some(frame);
     if !open(owner) {
         unsafe {
             let _ = GlobalFree(Some(h));
         }
         return false;
     }
+    let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let ok = unsafe {
+        // May call `release` on this thread (we were the owner).
         let _ = EmptyClipboard();
+        *PENDING.lock().unwrap() = Some(Pending { generation, frame: frame.clone(), png: None });
         let ok = SetClipboardData(CF_DIBV5.0 as u32, Some(HANDLE(h.0))).is_ok();
-        // Promises, filled in by `render`.
-        let _ = SetClipboardData(CF_DIB.0 as u32, None);
-        let _ = SetClipboardData(png_format(), None);
+        if ok {
+            // Promise, filled by the worker below or by `render`.
+            let _ = SetClipboardData(png_format(), None);
+        } else {
+            let _ = GlobalFree(Some(h));
+        }
         let _ = CloseClipboard();
         ok
     };
+    if ok {
+        let owner_raw = owner.0 as isize;
+        std::thread::spawn(move || {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            let Ok(bytes) = imaging::encode(&frame, imaging::Format::Png) else { return };
+            let mut g = PENDING.lock().unwrap();
+            if let Some(p) = g.as_mut().filter(|p| p.generation == generation) {
+                p.png = Some(std::sync::Arc::new(bytes));
+                drop(g);
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(HWND(owner_raw as _)),
+                        WM_APP_CLIP_FILL,
+                        WPARAM(generation as usize),
+                        LPARAM(0),
+                    );
+                }
+            }
+        });
+    }
     ok
+}
+
+/// WM_APP_CLIP_FILL on the owner window: the PNG is ready; put it on the
+/// clipboard now instead of waiting for someone to ask.
+pub fn fill(owner: HWND, generation: u64) {
+    let current = PENDING.lock().unwrap().as_ref().map(|p| p.generation);
+    if current != Some(generation) || !open(owner) {
+        return;
+    }
+    unsafe {
+        if GetClipboardOwner().ok() == Some(owner) {
+            render(png_format());
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+fn global(bytes: &[u8]) -> Option<HGLOBAL> {
+    unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
+        let p = GlobalLock(h) as *mut u8;
+        if p.is_null() {
+            let _ = GlobalFree(Some(h));
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+        let _ = GlobalUnlock(h);
+        Some(h)
+    }
 }
 
 /// WM_RENDERFORMAT: the clipboard is already open by the requester.
 pub fn render(format: u32) {
-    let guard = PENDING.lock().unwrap();
-    let Some(f) = guard.as_ref() else { return };
-    let h = if format == CF_DIB.0 as u32 {
-        dib(f, false)
-    } else if format == png_format() {
-        imaging::encode(f, imaging::Format::Png).ok().and_then(|b| unsafe {
-            let h = GlobalAlloc(GMEM_MOVEABLE, b.len()).ok()?;
-            let p = GlobalLock(h) as *mut u8;
-            std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
-            let _ = GlobalUnlock(h);
-            Some(h)
-        })
-    } else {
-        None
+    if format != png_format() {
+        return;
+    }
+    let png = {
+        let mut g = PENDING.lock().unwrap();
+        let Some(p) = g.as_mut() else { return };
+        if p.png.is_none() {
+            // Asked before the worker finished: encode here.
+            p.png = imaging::encode(&p.frame, imaging::Format::Png).ok().map(std::sync::Arc::new);
+        }
+        p.png.clone()
     };
+    let h = png.and_then(|b| global(&b));
     if let Some(h) = h {
         unsafe {
             if SetClipboardData(format, Some(HANDLE(h.0))).is_err() {
@@ -144,7 +214,6 @@ pub fn render_all(owner: HWND) {
     }
     unsafe {
         if GetClipboardOwner().ok() == Some(owner) {
-            render(CF_DIB.0 as u32);
             render(png_format());
         }
         let _ = CloseClipboard();
@@ -250,4 +319,140 @@ pub fn dib_to_frame(b: &[u8]) -> Option<Frame> {
         }
     }
     Some(Frame { width: w as u32, height: hh as u32, stride: w as u32 * 4, bgra: px })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Runs against a private window station, so the real clipboard of the
+    //! person at the PC is never touched. The outer test re-runs this test
+    //! binary for the inner one, because switching window stations affects
+    //! the whole process.
+    use super::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::StationsAndDesktops::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    fn frame(seed: u8) -> Frame {
+        let (w, h) = (97u32, 41u32);
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for (i, px) in bgra.chunks_mut(4).enumerate() {
+            px.copy_from_slice(&[(i as u8).wrapping_mul(seed), seed, (i / 97) as u8, 255]);
+        }
+        Frame { width: w, height: h, stride: w * 4, bgra }
+    }
+
+    unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match m {
+            WM_RENDERFORMAT => render(wp.0 as u32),
+            WM_RENDERALLFORMATS => render_all(h),
+            WM_DESTROYCLIPBOARD => release(),
+            WM_APP_CLIP_FILL => fill(h, wp.0 as u64),
+            _ => return unsafe { DefWindowProcW(h, m, wp, lp) },
+        }
+        LRESULT(0)
+    }
+
+    fn pump_until(done: &std::sync::atomic::AtomicBool) {
+        let t = std::time::Instant::now();
+        while !done.load(std::sync::atomic::Ordering::SeqCst) && t.elapsed().as_secs() < 20 {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// Reads what a pasting program would see, from another thread.
+    fn read_formats() -> (Option<Frame>, Option<Frame>) {
+        std::thread::spawn(|| unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            assert!(open(HWND::default()));
+            let dib = GetClipboardData(CF_DIB.0 as u32).ok().and_then(|h| {
+                let g = HGLOBAL(h.0);
+                let r = dib_to_frame(std::slice::from_raw_parts(GlobalLock(g) as *const u8, GlobalSize(g)));
+                let _ = GlobalUnlock(g);
+                r
+            });
+            let png = GetClipboardData(png_format()).ok().and_then(|h| {
+                let g = HGLOBAL(h.0);
+                let r = imaging::load_bytes(std::slice::from_raw_parts(GlobalLock(g) as *const u8, GlobalSize(g))).ok();
+                let _ = GlobalUnlock(g);
+                r
+            });
+            let _ = CloseClipboard();
+            (dib, png)
+        })
+        .join()
+        .unwrap()
+    }
+
+    fn same(a: &Frame, b: &Frame) -> bool {
+        a.width == b.width
+            && a.height == b.height
+            && (0..a.height as usize).all(|y| {
+                let r = a.width as usize * 4;
+                a.bgra[y * a.stride as usize..][..r].iter().zip(&b.bgra[y * b.stride as usize..][..r]).enumerate().all(|(i, (x, y))| i % 4 == 3 || x == y)
+            })
+    }
+
+    #[test]
+    #[ignore = "run through clipboard_repeated_copies_paste"]
+    fn clipboard_inner() {
+        unsafe {
+            let ws = CreateWindowStationW(None, 0, 0x37F, None).expect("window station");
+            SetProcessWindowStation(ws).unwrap();
+            let desk = CreateDesktopW(windows::core::w!("clip"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x01FF, None).expect("desktop");
+            SetThreadDesktop(desk).unwrap();
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            let inst = GetModuleHandleW(None).unwrap();
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: inst.into(), lpszClassName: windows::core::w!("cliptest"), ..Default::default() };
+            RegisterClassW(&wc);
+            let owner = CreateWindowExW(Default::default(), windows::core::w!("cliptest"), None, WS_OVERLAPPED, 0, 0, 10, 10, None, None, Some(inst.into()), None).unwrap();
+
+            for seed in 1..=3u8 {
+                let f = frame(seed);
+                assert!(put_image(owner, f.clone()), "put {seed}");
+                // A paste right away, before the PNG worker has finished.
+                let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let d2 = done.clone();
+                let reader = std::thread::spawn(move || {
+                    let r = read_formats();
+                    d2.store(true, std::sync::atomic::Ordering::SeqCst);
+                    r
+                });
+                pump_until(&done);
+                let (dib, png) = reader.join().unwrap();
+                assert!(dib.as_ref().is_some_and(|d| same(d, &f)), "copy {seed}: CF_DIB missing or wrong");
+                assert!(png.as_ref().is_some_and(|p| same(p, &f)), "copy {seed}: PNG missing or wrong");
+            }
+            // After the owner is gone the last image must still be there.
+            let f = frame(9);
+            assert!(put_image(owner, f.clone()));
+            let t = std::time::Instant::now();
+            while t.elapsed().as_millis() < 500 {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let _ = DestroyWindow(owner);
+            let (dib, png) = read_formats();
+            assert!(dib.as_ref().is_some_and(|d| same(d, &f)), "after exit: CF_DIB missing");
+            assert!(png.as_ref().is_some_and(|p| same(p, &f)), "after exit: PNG missing");
+        }
+    }
+
+    #[test]
+    fn clipboard_repeated_copies_paste() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["clipboard::tests::clipboard_inner", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
 }

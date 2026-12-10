@@ -5,6 +5,7 @@
 //!   1. the SNIP_RS_MUX_WINMD environment variable,
 //!   2. the installed Microsoft.UI.Xaml.2.8 framework package,
 //!   3. a Microsoft.UI.Xaml 2.8 NuGet package in the NuGet cache (CI).
+//!
 //! WinUI 2 is MIT licensed; nothing from it is committed to this repository.
 
 use std::path::{Path, PathBuf};

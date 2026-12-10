@@ -20,6 +20,20 @@ fn esc(s: &str) -> String {
 }
 
 /// Shows the capture toast. `id` comes back in WM_APP_TOAST_CLICK's wParam.
+/// Toast for a saved recording (no hero image; the file is a video).
+pub fn show_recording(notify: HWND, id: usize, video: &Path) -> windows::core::Result<()> {
+    show_xml(
+        notify,
+        id,
+        format!(
+            r#"<toast launch="open:{id}" activationType="foreground"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
+            esc(tr(S::ToastVideoTitle)),
+            esc(tr(S::ToastVideoBody)),
+            esc(&video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+        ),
+    )
+}
+
 pub fn show_capture(notify: HWND, id: usize, image: &Path, saved: bool, video: bool) -> windows::core::Result<()> {
     let (title, body) = match (video, saved) {
         (false, true) => (tr(S::ToastSnipTitle), tr(S::ToastSnipSavedBody)),
@@ -32,6 +46,10 @@ pub fn show_capture(notify: HWND, id: usize, image: &Path, saved: bool, video: b
         esc(body),
         esc(&format!("file:///{}", image.display().to_string().replace('\\', "/")))
     );
+    show_xml(notify, id, xml)
+}
+
+fn show_xml(notify: HWND, id: usize, xml: String) -> windows::core::Result<()> {
     let doc = XmlDocument::new()?;
     doc.LoadXml(&HSTRING::from(xml))?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
