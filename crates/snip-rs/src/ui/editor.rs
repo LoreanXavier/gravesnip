@@ -20,13 +20,18 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
-use windows_core::{interface, IUnknown, Interface, HRESULT};
+use windows_core::Interface;
 
-#[interface("63aad0b8-7c24-40ff-85a8-640d944cc325")]
 #[allow(non_snake_case)]
-unsafe trait ISwapChainPanelNative: IUnknown {
-    fn SetSwapChain(&self, chain: *mut core::ffi::c_void) -> HRESULT;
+mod native {
+    use windows_core::{interface, IUnknown, HRESULT};
+
+    #[interface("63aad0b8-7c24-40ff-85a8-640d944cc325")]
+    pub unsafe trait ISwapChainPanelNative: IUnknown {
+        fn SetSwapChain(&self, chain: *mut core::ffi::c_void) -> HRESULT;
+    }
 }
+use native::ISwapChainPanelNative;
 
 /// Width breakpoints of the original layout (DIPs).
 const WIDE: f64 = 1024.0;
