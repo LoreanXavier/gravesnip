@@ -382,16 +382,16 @@ impl Source {
             d.format = format.clone();
             d.started = true;
         }
-        crate::metrics::record(
-            "recording_audio_source",
-            serde_json::json!({
-                "source": self.label(),
-                "state": "start",
-                "device": device,
-                "format": format,
-                "attempts": self.diag.lock().unwrap().attempts.clone(),
-            }),
-        );
+        let ev = serde_json::json!({
+            "source": self.label(),
+            "state": "start",
+            "device": device,
+            "format": format,
+            "attempts": self.diag.lock().unwrap().attempts.clone(),
+        });
+        // Not on this thread: capture starts right after, and a slow disk
+        // (a virus scan of the metrics file) must not delay it.
+        std::thread::spawn(move || crate::metrics::record("recording_audio_source", ev));
     }
     fn attempt_failed(&self, what: String, e: &windows::core::Error) {
         self.diag
