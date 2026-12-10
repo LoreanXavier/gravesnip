@@ -1,0 +1,70 @@
+# Screen recording: decisions and open questions
+
+Newest at the bottom of each section.
+
+## Decisions
+
+### 2026-12-10: the microphone records silence
+
+Report: while recording, the microphone does not work, and the recording bar has no way to choose the microphone like the original has.
+
+- **Root cause.** The mic source always opened the default capture endpoint (`GetDefaultAudioEndpoint(eCapture, eConsole)`). The bar had no device picker, so nothing else could be chosen. On the reference machine the default is a virtual webcam mic, "Microphone (Iriun Webcam)", and it delivers exact digital zeros while no phone is connected. The real headset, "Microphone (H2015 Pro)", is only the eCommunications default. No error was raised and nothing was logged. The user's 39.5 s recording opened the mic for its whole length (CapabilityAccessManager) and has no audio error in metrics.jsonl.
+- **Evidence.** These are headless runs (`--test-record` with `SNIP_TEST_AUDIO=1`) that decode the MP4's audio track.
+
+  | Build | Device | Peak | RMS |
+  | --- | --- | --- | --- |
+  | Before (4aab289), default device | Iriun | 0.0 | 0.0 |
+  | After (5a43610), `recording.mic_device` = H2015 | H2015 Pro, "2ch 48000 Hz 32-bit float (autoconvert)" | 0.516 | 0.0795 (speech) |
+
+  - The before run captured 141600 frames, all of them zero.
+  - `real_mic_records_chosen_device` fails before the fix (it opens Iriun, peak 0) and passes after it.
+  - A second virtual device, V-Z632, is also digital silence.
+- **Endpoint id spelling.** The device ids we store are the exact strings from `EnumAudioEndpoints`, in lower case. `GetDevice` also accepts an upper-case GUID, for example one copied from a PnP InstanceId. With that spelling, though, `IAudioClient::Initialize` fails with 0x887C001A for every format and flag combination we tried. `resolve_mic` matches case-insensitively and returns the enumerated spelling.
+- **Format chain.** The mic is opened in this order:
+  1. 48 kHz stereo float with `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY`.
+  2. The device mix format, on a fresh client.
+  3. The `IsFormatSupported` closest match.
+
+  Every failure is kept in the source's `attempts`. Mono, 44.1 kHz, 16-bit, 24-bit, 32-bit and float input is converted to stereo float and resampled to 48 kHz. `GRAVESNIP_TEST_NO_AUTOCONVERT` skips step 1. `real_mic_mix_format_fallback` covers it.
+- **A failing mic does not stop the recording.**
+  - The mic source ends on its own and the recording continues with video and the other audio.
+  - A `recording_audio_source` event with state `fail` is logged, carrying the device, HRESULT, message and attempts. When a device starts, the event has state `start`, with the device and format.
+  - `recording_saved` now carries per-source `started`, `frames`, `peak` and `mixed_frames`.
+  - The control bar shows a failed mic as off.
+- **Tail of the track.** Before, sources stopped on the engine's stop flag, which lost their last packet (about 58 ms of silence at the end). Now they run until the engine has finished with them. The final mix waits up to 150 ms for every live source to cover the end. Measured tail is 14.6 ms, the AAC padding.
+- **Test hooks.**
+  - `GRAVESNIP_TEST_MIC_SINE=<hz>[,<ch>x<rate>x<bits>[f]]` replaces the device with a sine. It goes through the same convert, resample, timeline and mixer path as WASAPI.
+  - `GRAVESNIP_TEST_MICS=id=name;...` replaces the device list. The first entry is the default.
+  - `SNIP_TEST_SWITCH_MIC=<id>` switches the mic halfway through a headless run.
+
+### 2026-12-10: microphone picker
+
+- **The original.** This comes from the RecordingOverlayToolbar XAML in re/.
+  - With one mic, the button is the 32x32 MicrophoneToggleButton.
+  - With more than one, it is MultiMicrophoneToggleButton. Its spec: 56x32, CornerRadius 3, no fill or border at rest. Content is the mic glyph and ChevronDownSmall (E96E) at 8 px, with 8 px spacing.
+  - The button opens a MenuFlyout: a ToggleMenuFlyoutItem "Mute" (checked while the mic is off), a separator, then device items that are added in code.
+  - The mic buttons sit outside the pre-recording and recording control groups, so they are there in both states.
+  - The settings key `SelectedMicrophoneId` shows the choice is remembered.
+- **Ours.**
+  - **Overlay recording bar.** This is the same 56 DIP button. In the menu, the separator is 3 DIP (WinUI 2.8: 1 px line, 1 px padding above and below). Device text lines up after Mute's check column. The chosen device gets the accent pill that our other overlay menus use.
+  - **Saving the choice.** It is saved as `recording.mic_device`, the endpoint id; None means the system default. `Outcome::RecordRegion` carries it, and `recorder::start` passes it to the engine as `SourceKind::Mic(id)`.
+  - **Keyboard.** Tab focuses the button and Enter or Space opens the menu on the checked device. Up and Down skip the separator, Enter picks and Tab closes.
+- **Picking a device turns the mic on.** The user asked for that mic, so the pick unmutes it. The original's code-behind is NativeAOT and could not be read, so this is our choice.
+- **Unplugged device.** A remembered device that is not plugged in shows as the default, with the default checked, and the recording uses the default. The saved id is kept, so the device is used again when it comes back.
+- **During a recording.** The control bar has the same button and menu. Because the bar never takes focus, the menu is a layered, non-activating window excluded from capture, and a click outside closes it. Picking a device closes the old device and opens the new one in the same recording (`Recording::set_mic_device`). The old source stays in the report. `mic_switch_mid_recording` checks that both devices are mixed with no gap beyond about 50 ms.
+- **The metrics write moved off the capture thread.** Under load, a `recording_audio_source` start event once took more than a second to write before the device started. After a switch that lost 1.4 s of the new mic's audio. The likely cause is a virus scan of metrics.jsonl, but this is not proven. The event is now written from its own thread.
+- **Hidden-desktop input.** Hidden-desktop tests now ignore the real Shift and Ctrl keys. `GetKeyState` follows the visible desktop's keyboard, so someone typing there reversed the tests' Tab order. With `GRAVESNIP_TEST_FRAME` set, only posted keys count.
+- **Wording.**
+  - The menu toggle uses the original's "Mute" string; ours in Turkish is "Sessize al".
+  - The single-mic button keeps "Mute microphone" and "Unmute microphone" (tr-TR: "Mikrofonu kapat" and "Mikrofonu aç").
+  - The original has no tooltip on the multi-mic button, so ours has none either.
+  - The original has no "default device" string, so device names are shown as Windows reports them.
+
+## Open questions
+
+- **Device rows.** The original adds them in code that we could not read. Which item type it uses (radio, toggle or plain), how it orders them, and how it marks the chosen one are all unknown.
+- **Default device.** It is unknown which default the original records from when nothing is chosen, eConsole or eCommunications. We use eConsole.
+- **Picking while muted.** Whether the original unmutes, and whether the device menu is disabled during a recording, are unknown.
+- **Colours.** Flyout hover and pressed colours in the control bar are approximations.
+- **Control bar keyboard.** The control bar has no keyboard access, because it never takes focus. That is unchanged from before.
+- **Access denied.** When microphone access is denied in Privacy settings, the original disables the button and shows a tip. That is not done yet (RC-09).
