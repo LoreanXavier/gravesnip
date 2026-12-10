@@ -5,7 +5,8 @@
 //! writes `<out>.json` with the engine's counters and exits.
 //!
 //! Optional environment: `SNIP_TEST_PAUSE=<at>,<len>` pauses at `at`
-//! seconds for `len` seconds; `SNIP_TEST_SIZE=<w>x<h>` sets the window size.
+//! seconds for `len` seconds; `SNIP_TEST_SIZE=<w>x<h>` sets the window size;
+//! `SNIP_TEST_GIF=1` also exports `<out>.gif` (15 fps, 640 px wide).
 
 use super::engine::{Recording, Stats};
 use snip_core::geometry::Rect;
@@ -112,6 +113,9 @@ impl Painter {
         let mut text: Vec<u16> = format!("frame {n}").encode_utf16().collect();
         let mut rc = RECT { left: 24, top: 24, right: self.w, bottom: self.h };
         DrawTextW(self.dc, &mut text, &mut rc, DT_LEFT | DT_TOP | DT_SINGLELINE);
+        if FLASH_AT.load(std::sync::atomic::Ordering::Relaxed) != 0 && in_burst(super::engine::now_hns()) {
+            px.fill(0x00FF_FFFF);
+        }
         let _ = BitBlt(target, 0, 0, self.w, self.h, Some(self.dc), 0, 0, SRCCOPY);
     }
 }
@@ -196,7 +200,9 @@ pub fn run(args: &[String]) -> i32 {
         };
         let (ww, wh) = (ww.min(mon.rect.width()), wh.min(mon.rect.height()));
         let x = mon.rect.left + (mon.rect.width() - ww) / 2;
-        let y = mon.rect.top + (mon.rect.height() - wh) / 2;
+        // The UI test puts the window at the top edge so the control bar
+        // lands inside the recorded region (it must not show in the video).
+        let y = if std::env::var("SNIP_TEST_UI").is_ok() { mon.rect.top } else { mon.rect.top + (mon.rect.height() - wh) / 2 };
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -246,8 +252,11 @@ pub fn run(args: &[String]) -> i32 {
         let _ = GetWindowRect(hwnd, &mut wr);
         let region = Rect::new(wr.left, wr.top, wr.right, wr.bottom);
         let settings = RecordingSettings { fps, codec, resolution: res, ..Default::default() };
-        let refresh = refresh_rate();
+        let refresh = refresh_rate(Some(&mon.name));
         let cfg = settings.resolve(region.width() as u32, region.height() as u32, refresh, |c| super::engine::encoders_available().contains(&c));
+        if std::env::var("SNIP_TEST_UI").is_ok() {
+            return ui_flow(region, mon, seconds, &out, &mut painter, dc, hwnd, n);
+        }
         let rec = match Recording::start(region, mon, cfg, None, true, false, out.clone()) {
             Ok(r) => r,
             Err(e) => {
@@ -257,6 +266,9 @@ pub fn run(args: &[String]) -> i32 {
             }
         };
         let t0 = Instant::now();
+        if std::env::var("SNIP_TEST_TONE").is_ok() {
+            start_tone();
+        }
         let mut paused_for = 0.0;
         let mut in_pause = false;
         let total = seconds + pause.map(|p| p.1).unwrap_or(0.0);
@@ -285,6 +297,12 @@ pub fn run(args: &[String]) -> i32 {
                 let mut j = stats_json(&s, seconds + pause.map(|p| p.1).unwrap_or(0.0), pause.map(|p| p.1).unwrap_or(0.0));
                 j["pattern_frames_drawn"] = serde_json::json!(n);
                 j["refresh"] = serde_json::json!(refresh);
+                if std::env::var("SNIP_TEST_GIF").is_ok() {
+                    let g = out.with_extension("gif");
+                    let t = Instant::now();
+                    let r = super::gif::export_gif(&out, &g, 15, 640);
+                    j["gif"] = serde_json::json!({"ok": r.is_ok(), "error": r.err().map(|e| format!("{e:?}")), "ms": t.elapsed().as_millis() as u64});
+                }
                 write_json(&out, j);
                 0
             }
@@ -296,11 +314,138 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// Refresh rate of the primary display.
-pub(crate) fn refresh_rate() -> u32 {
+/// Drives the real countdown and control bar: waits for the countdown,
+/// pauses for 1 s at 40 %, stops through the bar's Stop action and reports
+/// where the file was saved.
+#[allow(clippy::too_many_arguments)]
+unsafe fn ui_flow(region: Rect, mon: crate::capture::Monitor, seconds: f64, out: &std::path::Path, painter: &mut Painter, dc: HDC, hwnd: HWND, mut n: u64) -> i32 {
+    let pump = || {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    };
+    let mut frame = |n: &mut u64| {
+        pump();
+        painter.draw(*n, dc);
+        *n += 1;
+        let _ = DwmFlush();
+    };
+    let t_begin = Instant::now();
+    super::ui::test_snapshots(out.parent().map(|p| p.to_path_buf()));
+    super::ui::begin(region, mon, None);
+    while !super::ui::test_recording() && t_begin.elapsed() < Duration::from_secs(10) {
+        frame(&mut n);
+    }
+    let countdown_s = t_begin.elapsed().as_secs_f64();
+    let t0 = Instant::now();
+    let (mut paused, mut resumed) = (false, false);
+    while t0.elapsed().as_secs_f64() < seconds + 1.0 {
+        let e = t0.elapsed().as_secs_f64();
+        if !paused && e >= seconds * 0.4 {
+            super::ui::test_click("pause");
+            paused = true;
+        } else if paused && !resumed && e >= seconds * 0.4 + 1.0 {
+            super::ui::test_click("pause");
+            resumed = true;
+        }
+        frame(&mut n);
+    }
+    let discard = std::env::var("SNIP_TEST_UI").is_ok_and(|v| v == "discard");
+    let dir = crate::app::recordings_dir(&crate::app::settings());
+    let list = |d: &std::path::Path| -> Vec<PathBuf> { std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default() };
+    let before = list(&dir);
+    super::ui::test_click(if discard { "discard" } else { "stop" });
+    let t1 = Instant::now();
+    let mut result = None;
+    while result.is_none() && t1.elapsed() < Duration::from_secs(15) {
+        frame(&mut n);
+        result = super::ui::test_result();
+    }
+    ReleaseDC(Some(hwnd), dc);
+    let _ = DestroyWindow(hwnd);
+    let saved = result.flatten();
+    // Files that appeared in the recordings folder during this test.
+    let leftover: Vec<String> = list(&dir).into_iter().filter(|p| !before.contains(p) && Some(p) != saved.as_ref()).map(|p| p.display().to_string()).collect();
+    let in_progress: Vec<String> = before.iter().filter(|p| !list(&dir).contains(p)).map(|p| p.display().to_string()).collect();
+    write_json(
+        out,
+        serde_json::json!({
+            "ok": saved.is_some() != discard,
+            "ui": true,
+            "discard": discard,
+            "new_files_besides_saved": leftover,
+            "removed_files": in_progress,
+            "saved": saved.as_ref().map(|p| p.display().to_string()),
+            "countdown_to_recording_s": countdown_s,
+            "stop_ms": t1.elapsed().as_millis() as u64,
+            "mics": super::audio::list_mics().len(),
+        }),
+    );
+    if saved.is_some() != discard { 0 } else { 1 }
+}
+
+/// QPC (100 ns) origin of the A/V sync bursts; 0 = off.
+static FLASH_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// True during the first 100 ms of every second after FLASH_AT.
+fn in_burst(t_hns: i64) -> bool {
+    let t0 = FLASH_AT.load(std::sync::atomic::Ordering::Relaxed);
+    t0 != 0 && t_hns >= t0 && (t_hns - t0) % 10_000_000 < 1_000_000
+}
+
+/// A/V sync check (`SNIP_TEST_TONE=1`): plays a quiet 1 kHz tone for the
+/// first 100 ms of every second on the default output, while the pattern
+/// flashes white over the same QPC interval. Both are timed by when they
+/// reach the user: samples by their place behind the queued padding,
+/// frames by the vsync DwmFlush waits for.
+fn start_tone() {
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::*;
+    FLASH_AT.store(super::engine::now_hns() + 5_000_000, std::sync::atomic::Ordering::Relaxed);
+    std::thread::spawn(|| unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let r = (|| -> windows::core::Result<()> {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+            let fmt = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: 48000, nAvgBytesPerSec: 384000, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 300_000, 0, &fmt, None)?;
+            let size = client.GetBufferSize()?;
+            let rc: IAudioRenderClient = client.GetService()?;
+            client.Start()?;
+            let mut phase = 0f32;
+            loop {
+                let pad = client.GetCurrentPadding()?;
+                let n = size - pad;
+                if n > 0 {
+                    let now = super::engine::now_hns();
+                    let p = rc.GetBuffer(n)? as *mut f32;
+                    for i in 0..n as usize {
+                        let t = now + ((pad as i64 + i as i64) * 10_000_000) / 48000;
+                        let v = if in_burst(t) { (phase * std::f32::consts::TAU).sin() * 0.1 } else { 0.0 };
+                        phase = (phase + 1000.0 / 48000.0).fract();
+                        *p.add(i * 2) = v;
+                        *p.add(i * 2 + 1) = v;
+                    }
+                    rc.ReleaseBuffer(n, 0)?;
+                }
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        })();
+        let _ = r;
+    });
+}
+
+/// Refresh rate of a display by GDI device name (`\\.\DISPLAY1`), or of
+/// the primary display.
+pub(crate) fn refresh_rate(device: Option<&str>) -> u32 {
     unsafe {
         let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
-        if EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut dm).as_bool() && dm.dmDisplayFrequency > 1 {
+        let name = device.map(windows::core::HSTRING::from);
+        let pn = name.as_ref().map(|n| windows::core::PCWSTR(n.as_ptr())).unwrap_or(windows::core::PCWSTR::null());
+        if EnumDisplaySettingsW(pn, ENUM_CURRENT_SETTINGS, &mut dm).as_bool() && dm.dmDisplayFrequency > 1 {
             dm.dmDisplayFrequency
         } else {
             60

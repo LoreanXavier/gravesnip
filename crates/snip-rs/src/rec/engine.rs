@@ -150,6 +150,9 @@ pub struct Stats {
     pub duration: Duration,
 }
 
+// Parts of the public API (info, toggles' state, counters, plain stop) are
+// for the settings page and the lead's wiring and have no caller yet.
+#[allow(dead_code)]
 pub struct Recording {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<Result<Stats>>>,
@@ -250,9 +253,11 @@ impl Recording {
     pub fn elapsed(&self) -> Duration {
         Duration::from_nanos(self.shared.clock.media_now().max(0) as u64 * 100)
     }
+    #[allow(dead_code)]
     pub fn mic_on(&self) -> bool {
         self.shared.mic_on.load(Ordering::Relaxed)
     }
+    #[allow(dead_code)]
     pub fn system_audio_on(&self) -> bool {
         self.shared.sys_on.load(Ordering::Relaxed)
     }
@@ -270,6 +275,7 @@ impl Recording {
             self.ensure_source(SourceKind::System);
         }
     }
+    #[allow(dead_code)]
     pub fn counters(&self) -> (u64, u64, u64) {
         (
             self.shared.frames.load(Ordering::Relaxed),
@@ -294,6 +300,7 @@ impl Recording {
     }
 
     /// Stops, finalizes the MP4 and returns its path.
+    #[allow(dead_code)]
     pub fn stop(self) -> Result<PathBuf> {
         self.stop_with_stats().map(|(p, _)| p)
     }
@@ -611,12 +618,15 @@ unsafe fn make_writer(out: &Path, cfg: &EncoderConfig, codec: Codec, hw: bool, m
 /// H.264 in software.
 unsafe fn open_writer(p: &Params, gpu: &Gpu, mgr: &IMFDXGIDeviceManager) -> Result<(Writer, Codec)> {
     let mut chain = Vec::new();
-    if !hw_encoders(p.cfg.codec, Some(gpu.luid)).is_empty() {
-        chain.push((p.cfg.codec, true));
+    if std::env::var("SNIP_TEST_SOFTWARE").is_err() {
+        if !hw_encoders(p.cfg.codec, Some(gpu.luid)).is_empty() {
+            chain.push((p.cfg.codec, true));
+        }
+        if p.cfg.codec != Codec::H264 && !hw_encoders(Codec::H264, Some(gpu.luid)).is_empty() {
+            chain.push((Codec::H264, true));
+        }
     }
-    if p.cfg.codec != Codec::H264 {
-        chain.push((Codec::H264, true));
-    }
+    // SNIP_TEST_SOFTWARE (test hook) leaves only this last link.
     chain.push((Codec::H264, false));
     let mut last = err("no encoder");
     for (codec, hw) in chain {
@@ -935,7 +945,7 @@ unsafe fn run_inner(p: &Params, shared: &Arc<Shared>, init: &mpsc::SyncSender<Re
             continue;
         }
         // Audio first: it lags real time a little so late packets fit.
-        if let Err(e) = mixer.write(w, 1, &shared, t_k - audio::LAG_HNS) {
+        if let Err(e) = mixer.write(w, 1, shared, t_k - audio::LAG_HNS) {
             fatal = Some(e);
             break;
         }
@@ -981,7 +991,7 @@ unsafe fn run_inner(p: &Params, shared: &Arc<Shared>, init: &mpsc::SyncSender<Re
     drop(capture);
     let end = due(k);
     if fatal.is_none() && !shared.discard.load(Ordering::SeqCst) {
-        let _ = mixer.write(w, 1, &shared, end);
+        let _ = mixer.write(w, 1, shared, end);
         w.Finalize()?;
     }
     if let Some(e) = fatal {

@@ -346,7 +346,8 @@ impl Mixer {
     }
 }
 
-/// Active capture endpoints as (id, friendly name).
+/// Active capture endpoints as (id, friendly name), for the settings page.
+#[allow(dead_code)]
 pub fn list_mics() -> Vec<(String, String)> {
     let mut v = Vec::new();
     unsafe {
