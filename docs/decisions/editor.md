@@ -125,6 +125,97 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
   was not started by this agent was terminated with taskkill (before the
   coordinator asked us to stop using the visible desktop).
 
+## Recording player
+
+The view the original shows after a recording stops (matrix VP rows). It
+lives in the same window as the editor: `home.rs` has a `View` (landing,
+editor, player) and three more hosts (`PlayerMiddle`, `PlayerRight`,
+`PlayerBody`). `ui/player.rs` holds the per-window state, `player_xaml.rs`
+the markup, `player_media.rs` the blocking media work (probe, trim, file
+drop), `snip_core::play` the trim and GIF arithmetic with tests.
+
+- **Playback.** A system-XAML `MediaPlayerElement`. The snip-xaml
+  bindings have no typed `Source`/`MediaPlayer` setters (their signatures
+  name types outside the filters), so properties go through
+  `IDependencyObject::SetValue`. Setting `MediaPlayerProperty` to our own
+  `MediaPlayer` fails with E_UNEXPECTED in the island, so the element gets
+  a `MediaSource` (`SourceProperty`, from a percent-encoded file URI) and
+  its own player is read back with `GetValue` and used from then on.
+  AutoPlay is off in the markup, so nothing sounds before scripted runs
+  mute it.
+  Built-in transport controls are off; ours sit in a bar under the video
+  (play/pause, position, track, length, volume flyout with mute and a
+  0-100 slider), with the TrimView measurements in re/notes (bar max width
+  720, 48 px track, 24 px side margins, 14x20 head with radius 4, rail 4 px
+  in #8C8C8C).
+- **Events.** MediaPlayer events fire off the XAML thread, so none are
+  used: the position, play state and the trim loop are read on each
+  `CompositionTarget::Rendering` tick (redrawn only when something moved).
+- **Trim.** Trim (Ctrl+E) shows start/end handles on the same track, and
+  Apply / Cancel (Enter / Esc) in the top bar's centre. Handles keep at least
+  0.5 s between them; arrows move the selected handle by 0.1 s, Ctrl+arrows
+  or Page keys by 1 s. While trimming, playback loops the kept part. Apply
+  writes the kept part to a new file in our temp folder with
+  `MediaComposition` (Precise trimming, the source's own encoding profile)
+  on a worker thread and shows that file; the recording itself is never
+  overwritten. Save as then saves the trimmed copy.
+- **Top bar.** Save as (Ctrl+S, copies the shown file to a chosen .mp4),
+  Copy (Ctrl+C, the file as CF_HDROP with "Preferred DropEffect" = copy, so
+  Explorer, chat and mail paste the video), Share, Create GIF (Ctrl+G), a
+  separator, and More (Open screen recordings folder, Settings). The
+  original collapses its Share button in the playback view; it is shown
+  here because the task asked for it. Edit in Clipchamp is left out (online
+  app hand-off). Capture tools stay on the left as in the original.
+- **GIF.** Create GIF opens a dialog with the original's two qualities
+  (High 24 fps, Low 12 fps) and a size line (seconds, pixels, estimated
+  KB/MB), then Export (save dialog) or Copy (file drop of a temp GIF).
+  Clips over 30 s first get the original's "Export the first 30 seconds"
+  notice and are cut to their first 30 s through the same trim. Width
+  limits are ours: High at most 1280 px, Low at most 640 px, never
+  upscaled; the size estimate (0.08 bytes per pixel per frame) is ours too.
+  Export runs `recorder::export_gif` on a worker with a progress note.
+  Errors show the original's "Can't export this" dialog.
+- **Ask to save.** A recording counts as unsaved when it is in our temp
+  folder (auto-save off) or is a trimmed copy. There is no separate
+  setting for recordings, so the image editor's "ask to save edited" one
+  covers both; the dialog's Save runs the player's Save as. The one
+  ask-to-save/close path (`editor::ask_to_save`, `confirm_close`) checks
+  either the editor's edits or the player's file, and opening an image or
+  a recording in a window drops whichever the window held before.
+- **Opening.** `recording_finished` keeps the toast and also opens the
+  player, except for recordings requested by another app over the protocol
+  (those go back to the caller). A toast click on an MP4 opens the player
+  instead of the default video app; `open_file` sends .mp4 paths (command
+  line, Open file) to the player too.
+- **Strings.** Player and GIF dialog strings are appended to the editor
+  block of strings.rs (`Pl*`); "MPEG-4 video", "Couldn't trim this video"
+  and "Couldn't play this video" are ours.
+- **windows features.** `Media_Core`, `Media_Editing`,
+  `Media_MediaProperties`, `Media_Playback`, `Media_Transcoding` were added
+  to snip-rs's windows crate features.
+- **Tests.** In scripted runs (`SNIP_RS_EDITOR_SCRIPT`) the player is
+  muted right after the element creates it (AutoPlay off, so before any
+  playback), and Copy, GIF copy and Share do nothing,
+  so hidden-desktop tests never reach the user's speakers or clipboard.
+  Player scripts: `play`, `pause`, `seek MS`, `trim`, `start MS`, `end MS`,
+  `apply`, `cancel`, `save PATH`, `gif PATH [low]`, `gif-dialog`,
+  `busy`, `note TEXT`, `state FILE`, `wait MS`; they run once the media
+  has opened.
+- **Hidden-desktop checks done (player).** h264_1080.mp4: opens with
+  video drawn, natural duration 4031 ms, width 1440, position advances
+  ~1.15 s per 1.2 s of `play`; trim 1-3 s then Apply gives a 2.005 s
+  H.264 + AAC copy at 1440x1080 60 fps in our temp folder (the original
+  file is untouched) and the player switches to it; Save copies it; GIF
+  Low gives 640x480, 12 fps, 25 frames; busy ring and progress note
+  render; trim handles and kept range drawn. A recording in the temp
+  folder raises the ask-to-save dialog on WM_CLOSE and when a second
+  launch forwards an image into the window.
+- **Test interference.** Other worktrees' builds (`tg-ov`) were started
+  on the same machine during some runs; they share the single-instance
+  lock, so a run that overlaps one of them can be cut short or receive its
+  command line. Two early trim runs died that way; the runner now checks
+  for any snip-rs before starting, and results above come from clean runs.
+
 ## Glyphs (Segoe Fluent Icons)
 
 The original's private icon font is not used. Where its code point exists in
@@ -171,6 +262,12 @@ glyph:
 | Copy all text | Copy E8C8 | same |
 | Quick redact | RedactText (missing) | drawn: three bars, the middle one thick |
 | QR code | QRCode ED14 | same |
+| Video trim (player) | not checked | E78A |
+| Save as / Copy / Share (player) | not checked | E74E / E8C8 / E72D, as in the editor |
+| Create GIF | not checked | F4A9 GIF |
+| Open recordings folder | not checked | ED25 |
+| Play / Pause | not checked | F5B0 / F8AE |
+| Volume / Mute | not checked | E767 / E74F |
 
 ## Visual checks pending
 

@@ -22,8 +22,10 @@ pub struct Info {
     pub height: u32,
 }
 
+/// StorageFile refuses forward slashes (ERROR_BAD_PATHNAME).
 fn file(p: &Path) -> Result<StorageFile> {
-    StorageFile::GetFileFromPathAsync(&HSTRING::from(p.as_os_str()))?.join()
+    let p = p.to_string_lossy().replace('/', "\\");
+    StorageFile::GetFileFromPathAsync(&HSTRING::from(p))?.join()
 }
 
 fn span(d: Duration) -> TimeSpan {
@@ -92,6 +94,20 @@ pub fn trim(src: &Path, out: &Path, start: Duration, end: Duration) -> Result<()
         ));
     }
     Ok(())
+}
+
+/// `file:///` URI for a local path, percent-encoding everything but
+/// unreserved characters and separators (names have spaces, may have `#`).
+pub fn file_uri(p: &Path) -> String {
+    let mut out = String::from("file:///");
+    for b in p.to_string_lossy().replace('\\', "/").bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/:".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// DROPFILES block for `paths`: header, then NUL-separated wide paths and
@@ -208,5 +224,13 @@ mod tests {
             .map(|c| u16::from_le_bytes(*c))
             .collect();
         assert_eq!(String::from_utf16_lossy(&wide), "C:\\a.mp4\0\0");
+    }
+
+    #[test]
+    fn file_uri_escapes() {
+        assert_eq!(
+            file_uri(Path::new("C:\\Rec\\Screen Recording #1 ü.mp4")),
+            "file:///C:/Rec/Screen%20Recording%20%231%20%C3%BC.mp4"
+        );
     }
 }

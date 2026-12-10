@@ -113,8 +113,7 @@ fn is_temp(p: &Path) -> bool {
 }
 
 fn source(path: &Path) -> windows::core::Result<IMediaPlaybackSource> {
-    let url = format!("file:///{}", path.display()).replace('\\', "/");
-    let uri = windows::Foundation::Uri::CreateUri(&HSTRING::from(url))?;
+    let uri = windows::Foundation::Uri::CreateUri(&HSTRING::from(media::file_uri(path)))?;
     MediaSource::CreateFromUri(&uri)?.cast()
 }
 
@@ -142,6 +141,8 @@ fn open_here(path: PathBuf, info: windows::core::Result<media::Info>) {
         let made = info.and_then(|info| {
             super::editor::forget(target);
             drop_win(target);
+            super::home::show_view(target, super::home::View::Player);
+            super::show(target);
             create(target, &path, info)
         });
         match made {
@@ -158,12 +159,17 @@ fn open_here(path: PathBuf, info: windows::core::Result<media::Info>) {
     });
 }
 
+/// Tags an error with the step that failed (for the metrics note).
+fn at<T>(step: &str, r: windows::core::Result<T>) -> windows::core::Result<T> {
+    r.map_err(|e| windows::core::Error::new(e.code(), format!("{step}: {}", e.message())))
+}
+
 fn create(hwnd: HWND, path: &Path, info: media::Info) -> windows::core::Result<()> {
     let page = super::home::page(hwnd)
         .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
-    let middle = load(&px::middle())?;
-    let right = load(&px::right())?;
-    let body = load(&px::body())?;
+    let middle = at("middle", load(&px::middle()))?;
+    let right = at("right", load(&px::right()))?;
+    let body = at("body", load(&px::body()))?;
     for (host, el) in [
         ("PlayerMiddle", &middle),
         ("PlayerRight", &right),
@@ -175,19 +181,27 @@ fn create(hwnd: HWND, path: &Path, info: media::Info) -> windows::core::Result<(
             c.Append(&el.cast::<x::UIElement>()?)?;
         }
     }
-    let player = MediaPlayer::new()?;
+    // Setting MediaPlayerElement.MediaPlayer fails with E_UNEXPECTED in
+    // system XAML islands, so the element gets the source and its own
+    // player is used. AutoPlay is off in the markup: nothing plays (or
+    // sounds) before the player is set up below.
+    let el: x::FrameworkElement = find(&body, "PlVideo")
+        .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
+    let dobj = el.cast::<x::IDependencyObject>()?;
+    at(
+        "source",
+        source(path).and_then(|s| dobj.SetValue(&x::MediaPlayerElement::SourceProperty()?, &s)),
+    )?;
+    let player: MediaPlayer = at(
+        "player",
+        dobj.GetValue(&x::MediaPlayerElement::MediaPlayerProperty()?)
+            .and_then(|p| p.cast()),
+    )?;
     player.SetAutoPlay(false)?;
     if scripted() {
         // Hidden-desktop tests share the user's speakers.
         player.SetIsMuted(true)?;
     }
-    player.SetSource(&source(path)?)?;
-    let el: x::FrameworkElement = find(&body, "PlVideo")
-        .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
-    el.cast::<x::IDependencyObject>()?.SetValue(
-        &x::MediaPlayerElement::MediaPlayerProperty()?,
-        &player.cast::<windows_core::IInspectable>()?,
-    )?;
     let name = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -230,7 +244,14 @@ pub fn drop_win(hwnd: HWND) {
     if let Some(w) = w {
         let _ = w.player.Pause();
         let _ = w.player.SetSource(None::<&IMediaPlaybackSource>);
-        let _ = w.player.Close();
+        // The element owns the player; dropping it from the page ends both.
+        if let Some(page) = super::home::page(hwnd) {
+            for host in ["PlayerMiddle", "PlayerRight", "PlayerBody"] {
+                if let Some(p) = find::<x::Panel>(&page, host) {
+                    let _ = p.Children().and_then(|c| c.Clear());
+                }
+            }
+        }
     }
 }
 
@@ -310,6 +331,36 @@ impl PWin {
             .PlaybackSession()
             .and_then(|s| s.NaturalDuration())
             .is_ok_and(|d| d.duration > 0)
+    }
+
+    /// One line describing the playback session, for test scripts.
+    fn state_line(&self) -> String {
+        let session = self.player.PlaybackSession().ok();
+        let state = session
+            .as_ref()
+            .and_then(|s| s.PlaybackState().ok())
+            .map(|s| s.0)
+            .unwrap_or(-1);
+        let natural = session
+            .as_ref()
+            .and_then(|s| s.NaturalDuration().ok())
+            .map(dur)
+            .unwrap_or_default();
+        let vw = session
+            .as_ref()
+            .and_then(|s| s.NaturalVideoWidth().ok())
+            .unwrap_or(0);
+        format!(
+            "state={state} natural_ms={} pos_ms={} video_w={vw} duration_ms={} trim={:?} current={} saved={} busy={} muted={}\n",
+            natural.as_millis(),
+            self.position().as_millis(),
+            self.duration.as_millis(),
+            self.trim.map(|t| (t.start.as_millis(), t.end.as_millis())),
+            self.current.display(),
+            self.saved,
+            self.busy,
+            self.player.IsMuted().unwrap_or(false),
+        )
     }
 
     fn seek(&mut self, t: Duration) {
@@ -780,7 +831,7 @@ pub fn share(h: isize) {
         use windows::Win32::UI::Shell::IDataTransferManagerInterop;
         let p = with(h, |w| w.current.clone())
             .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
-        let file_path = HSTRING::from(p.as_os_str());
+        let file_path = HSTRING::from(p.to_string_lossy().replace('/', "\\"));
         let interop = windows::core::factory::<DataTransferManager, IDataTransferManagerInterop>()?;
         let dtm: DataTransferManager = unsafe { interop.GetForWindow(hwnd(h))? };
         if let Some(old) = with(h, |w| w.share_token.take()).flatten() {
@@ -1008,7 +1059,8 @@ fn gif_export(h: isize, plan: play::GifPlan, out: PathBuf, copy: bool) {
 
 /// Test script for the player (hidden desktop): one command per line.
 /// `play`, `pause`, `seek MS`, `trim`, `start MS`, `end MS`, `apply`,
-/// `cancel`, `save PATH`, `gif PATH [low]`, `wait MS`.
+/// `cancel`, `save PATH`, `gif PATH [low]`, `gif-dialog`, `state FILE`,
+/// `wait MS`.
 fn run_script(h: isize, path: &str) {
     let Ok(src) = std::fs::read_to_string(path) else {
         return;
@@ -1086,6 +1138,23 @@ fn run_lines(h: isize, lines: Vec<String>) {
                 }
             }
             "gif-dialog" => gif(h),
+            "busy" => {
+                with(h, |w| {
+                    w.busy = !w.busy;
+                    w.sync();
+                });
+            }
+            "note" => {
+                with(h, |w| w.toast(arg.trim(), true));
+            }
+            "state" => {
+                let line = with(h, |w| w.state_line()).unwrap_or_default();
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(arg.trim())
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+            }
             _ => {}
         }
     }
