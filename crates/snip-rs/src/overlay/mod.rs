@@ -749,7 +749,13 @@ fn client(st: &State, win: usize, p: Point) -> Point {
 /// What reacts under `p` (virtual pixels): open flyout, menu, then bars.
 /// The quick markup teaching tip under its button, if it is up.
 fn tip(st: &State) -> Option<(usize, draw::TipLayout)> {
-    if !st.tip || st.aux != Aux::None || st.kind != Kind::Snip || st.phase != Phase::Select {
+    // Hidden while a menu is open: the mode menu drops into the same place.
+    if !st.tip
+        || st.menu.is_some()
+        || st.aux != Aux::None
+        || st.kind != Kind::Snip
+        || st.phase != Phase::Select
+    {
         return None;
     }
     let (win, target) = bars(st).iter().find_map(|b| {

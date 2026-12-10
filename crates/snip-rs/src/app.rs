@@ -374,8 +374,7 @@ fn on_overlay_done() {
                 respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
             }
         }
-        Outcome::Image { frame, mode, t_release, post, rect } => {
-            let rect = Some(rect);
+        Outcome::Image { frame, mode, t_release, mut post, rect } => {
             let hwnd = with_app(|a| a.hwnd).unwrap();
             // Bug fix 2: clipboard first, before anything else runs.
             // SNIP_RS_TEST_QUIET: hidden-desktop tests leave the user's
@@ -409,12 +408,17 @@ fn on_overlay_done() {
                 std::thread::spawn(move || overlay::save::save_as(&f, &d, &name));
             }
             if post == Post::Share && (!quiet || std::env::var_os("SNIP_RS_TEST_SHARE").is_some()) {
-                if let Some(rect) = rect {
-                    let _ = overlay::share::share(&frame, rect, &timestamp_name("Screenshot", "png"));
+                if overlay::share::share(&frame, rect, &timestamp_name("Screenshot", "png")).is_err() {
+                    // No share sheet: do not lose the snip, take the normal path.
+                    if !quiet {
+                        clipboard::put_image(hwnd, frame.clone());
+                    }
+                    post = Post::Normal;
                 }
             }
             // "Copy only", "Save to" and "Share" skip auto-save and the notification;
             // a launch-API caller still gets its answer.
+            let auto_save = auto_save && post == Post::Normal;
             if !quiet && (post == Post::Normal || api_corr.is_some()) {
                 std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));
             }

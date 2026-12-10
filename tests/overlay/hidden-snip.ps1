@@ -4,10 +4,11 @@
 # visible desktop, the clipboard, the screenshots folder or notifications.
 # usage: hidden-snip.ps1 -Exe <snip-rs.exe> -Frame <png> -Out <dir>
 #        [-Uri ms-screenclip:///?source=HotKey] [-Script "down,400,300;move,800,600;dump,1;up,800,600"]
+# -Tips keeps first-use teaching tips (off by default).
 # Steps: down/move/hover/up,x,y (client px) | key,vk | dump,n (offscreen render
 # of the overlay to state-n-<monitor>.png) | grab,name (PrintWindow) | wait,ms
 param([string]$Exe, [string]$Frame, [string]$Out, [string]$Uri = 'ms-screenclip:///?source=HotKey',
-      [string]$Script = 'grab,idle;down,400,300;move,600,450;move,800,600;grab,drag;up,800,600;wait,600')
+      [string]$Script = 'grab,idle;down,400,300;move,600,450;move,800,600;grab,drag;up,800,600;wait,600', [switch]$Tips)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../harness/HiddenDesktop.ps1"
 $desk = 'snip-rs-test'
@@ -15,6 +16,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $env:SNIP_RS_INSTANCE = 'hidden-test'
 $env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
 $env:SNIP_RS_TEST_QUIET = '1'
+# First-use teaching tips cover part of the screen; -Tips keeps them.
+if ($Tips) { Remove-Item Env:SNIP_RS_NO_TIPS -ErrorAction SilentlyContinue } else { $env:SNIP_RS_NO_TIPS = '1' }
 $env:SNIP_RS_TEST_DUMP = (Resolve-Path $Out).Path
 [void][HD]::Open($desk)
 $p = [HD]::Start($desk, $Exe, $Uri, (Split-Path $Exe))
