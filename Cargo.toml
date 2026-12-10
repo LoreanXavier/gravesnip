@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/snip-core", "crates/snip-rs"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/LoreanXavier/snip-rs"
+
+[workspace.dependencies]
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"

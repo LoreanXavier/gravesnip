@@ -1,0 +1,10 @@
+[package]
+name = "snip-core"
+description = "Platform independent logic for snip-rs: URI protocol, settings, geometry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

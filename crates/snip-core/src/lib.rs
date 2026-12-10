@@ -1,0 +1,8 @@
+//! Logic that does not touch Win32: protocol parsing, settings, geometry.
+//! Everything here is unit tested on its own.
+
+pub mod geometry;
+pub mod pct;
+pub mod recording;
+pub mod settings;
+pub mod uri;
