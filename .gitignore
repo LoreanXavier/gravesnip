@@ -1,0 +1,5 @@
+/target/
+/re/
+*.pdb
+/tests/parity/out/
+/dist/
