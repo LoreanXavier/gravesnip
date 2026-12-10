@@ -223,14 +223,23 @@ pub fn unregister() {
     notify_assoc_changed();
 }
 
-/// Whether the handler keys exist and point at the running exe.
-pub fn is_registered_here() -> bool {
-    read_str(
+/// True when there is no handler registration, or it points at an exe
+/// that no longer exists.
+pub fn registration_is_dangling() -> bool {
+    match read_str(
         HKEY_CURRENT_USER,
         &format!("Software\\Classes\\{PROGID_CLIP}\\shell\\open\\command"),
         None,
-    )
-    .is_some_and(|c| c == format!("\"{}\" \"%1\"", exe()))
+    ) {
+        None => true,
+        Some(cmd) => registered_exe(&cmd).is_none_or(|p| !std::path::Path::new(&p).exists()),
+    }
+}
+
+/// The exe path out of a `"C:\path\snip-rs.exe" "%1"` command line.
+fn registered_exe(cmd: &str) -> Option<String> {
+    let rest = cmd.trim().strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_string())
 }
 
 pub fn set_start_at_login(on: bool) {
@@ -298,3 +307,15 @@ pub fn shell_open(target: &str) {
 
 #[allow(dead_code)]
 fn _keep(_: HWND) {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parses_registered_exe() {
+        assert_eq!(
+            super::registered_exe(r#""C:\a b\snip-rs.exe" "%1""#).as_deref(),
+            Some(r"C:\a b\snip-rs.exe")
+        );
+        assert_eq!(super::registered_exe("garbage"), None);
+    }
+}
