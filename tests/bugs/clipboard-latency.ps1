@@ -11,13 +11,15 @@ $uri = 'ms-screenclip:///?source=HotKey'
 $show = @(); $clip = @()
 for ($r = 0; $r -lt $Runs; $r++) {
   $pid0 = 0
-  if ($Target -eq 'original') { $pid0 = (Get-Process SnippingTool | Sort-Object StartTime | Select-Object -First 1).Id }
+  if ($Target -eq 'original') { $pid0 = (Get-Process SnippingTool -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1).Id }
   $sw = [Diagnostics.Stopwatch]::StartNew()
+  # Both apps are activated through Windows.System.Launcher. Ours must be the
+  # ms-screenclip default; the original is targeted by package family name.
   if ($Target -eq 'ours') {
-    [void][Diagnostics.Process]::Start($Exe, $uri)
+    Start-ScreenClip
     $t = [H]::WaitWindow('snip-rs.overlay', 0, $sw, 5000)
   } else {
-    [void][Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{ FileName = $uri; UseShellExecute = $true })
+    Start-ScreenClip 'Microsoft.ScreenSketch_8wekyb3d8bbwe'
     $t = -1
     while ($sw.ElapsedMilliseconds -lt 5000 -and $t -lt 0) {
       foreach ($p in Get-Process SnippingTool -ErrorAction SilentlyContinue) { if ([H]::CountFullscreenWindowsOf($p.Id) -gt 0) { $t = $sw.Elapsed.TotalMilliseconds } }

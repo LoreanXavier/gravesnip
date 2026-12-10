@@ -51,3 +51,17 @@ public static class H {
 '@
 function Get-ClipImage { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::GetImage() }
 function Get-ClipFormats { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::GetDataObject().GetFormats() }
+
+# Activates ms-screenclip through Windows.System.Launcher, the same broker
+# path for both apps. -Pfn targets one package (the original:
+# Microsoft.ScreenSketch_8wekyb3d8bbwe); without it Windows picks the
+# default handler. Returns at once; the launch completes asynchronously.
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.System.Launcher, Windows.System, ContentType = WindowsRuntime]
+$null = [Windows.System.LauncherOptions, Windows.System, ContentType = WindowsRuntime]
+$script:LaunchOps = New-Object System.Collections.ArrayList
+function Start-ScreenClip([string]$Pfn = '', [string]$Uri = 'ms-screenclip:///?source=HotKey') {
+  $opt = New-Object Windows.System.LauncherOptions
+  if ($Pfn) { $opt.TargetApplicationPackageFamilyName = $Pfn }
+  [void]$script:LaunchOps.Add([Windows.System.Launcher]::LaunchUriAsync([Uri]$Uri, $opt))
+}

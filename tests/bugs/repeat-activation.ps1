@@ -24,7 +24,7 @@ function Get-OverlayCount {
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
 for ($i = 0; $i -lt $Count; $i++) {
-  if ($Target -eq 'ours') { Start-Process -FilePath $Exe -ArgumentList $uri } else { Start-Process $uri }
+  if ($Target -eq 'ours') { Start-ScreenClip } else { Start-ScreenClip 'Microsoft.ScreenSketch_8wekyb3d8bbwe' }
   if ($i % 7 -eq 3) { [H]::Key(0x1B, $false) }
   $due = [int](($i + 1) * 2000 / $Count)
   $wait = $due - $sw.ElapsedMilliseconds
@@ -41,7 +41,7 @@ $orphans = Get-OverlayCount
 # Next capture must work: open, drag, check clipboard.
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.Clipboard]::Clear()
-if ($Target -eq 'ours') { Start-Process -FilePath $Exe -ArgumentList $uri } else { Start-Process $uri }
+if ($Target -eq 'ours') { Start-ScreenClip } else { Start-ScreenClip 'Microsoft.ScreenSketch_8wekyb3d8bbwe' }
 Start-Sleep -Seconds 2
 [H]::Down(300, 300); Start-Sleep -Milliseconds 60; [H]::Move(500, 420); Start-Sleep -Milliseconds 60; [H]::Up(500, 420)
 Start-Sleep -Seconds 2
