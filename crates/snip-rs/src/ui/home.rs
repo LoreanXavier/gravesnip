@@ -96,12 +96,12 @@ fn page_xaml() -> String {
     </Button>
     <Button x:Name="DelayButton" Width="44" Margin="4,0,0,0" {subtle} {delay_tip}>
       <StackPanel Orientation="Horizontal" Spacing="6">
-        <Grid Width="16" Height="16"><FontIcon x:Name="DelayIcon" Glyph="{clock}" FontSize="16" FontFamily="{FONT}"/><Line x:Name="DelaySlash" X1="1" Y1="1" X2="15" Y2="15" StrokeThickness="1.2" Stroke="{{Binding Foreground, ElementName=DelayIcon}}"/></Grid>
+        <Grid Width="16" Height="16"><FontIcon x:Name="DelayIcon" Glyph="{clock}" FontSize="16" FontFamily="{FONT}"/><Line x:Name="DelaySlash" X1="1" Y1="1" X2="15" Y2="15" StrokeThickness="1" Stroke="{{Binding Foreground, ElementName=DelayIcon}}"/></Grid>
         <FontIcon Glyph="{chev}" FontSize="8" FontFamily="{FONT}"/></StackPanel>
       <Button.Flyout><MenuFlyout Placement="Bottom">{delay_items}</MenuFlyout></Button.Flyout>
     </Button>
-    <Border Width="1" Height="32" Margin="8,0,8,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
-    <Button x:Name="TextExtractor" Width="40" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
+    <Border Width="1" Height="32" Margin="2,0,0,0" Background="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
+    <Button x:Name="TextExtractor" Width="36" {subtle} {text_tip}><Grid><FontIcon Glyph="{scan}" FontSize="16" FontFamily="{FONT}"/><FontIcon Glyph="{lines}" FontSize="8" FontFamily="{FONT}"/></Grid></Button>
   </StackPanel>
   <Button x:Name="More" Grid.Column="1" Width="40" Margin="0,0,8,0" {subtle} {more_tip}>
     {more}
