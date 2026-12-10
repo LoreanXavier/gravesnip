@@ -6,9 +6,10 @@
 #   winget/<ver>/                     the winget manifests with version, URL
 #                                     and InstallerSha256 filled in
 #
-# Usage: pwsh scripts/package.ps1 [-NoBuild]
+# Usage: pwsh scripts/package.ps1 [-NoBuild] [-OutDir <dir>]  (default: dist/;
+# the folder is replaced)
 # Honors CARGO_TARGET_DIR. Needs makepri (Windows SDK) for resources.pri.
-param([switch]$NoBuild)
+param([switch]$NoBuild, [string]$OutDir)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -35,7 +36,7 @@ if (-not (Test-Path $pri) -or (Get-Item $pri).Length -eq 0) {
     throw "missing or empty $pri (is makepri.exe from the Windows SDK installed?)"
 }
 
-$dist = Join-Path $repo 'dist'
+$dist = if ($OutDir) { [IO.Path]::GetFullPath($OutDir) } else { Join-Path $repo 'dist' }
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $dist | Out-Null
 
@@ -82,6 +83,8 @@ foreach ($f in Get-ChildItem $tmpl -Filter '*.yaml') {
     $t = $t -replace 'download/v[^/]+/gravesnip-[^/]+-x64-setup\.exe', "download/v$ver/$setupName"
     $t = $t -replace 'releases/tag/v[0-9][^\s]*', "releases/tag/v$ver"
     $t = $t -replace 'InstallerSha256: .*', "InstallerSha256: $setupHash"
+    # The template's note about the placeholder hash does not apply here.
+    $t = $t -replace '(?m)^# (InstallerSha256 is a placeholder|manifests \(version).*\r?\n', ''
     [IO.File]::WriteAllText((Join-Path $out $f.Name), $t)
 }
 

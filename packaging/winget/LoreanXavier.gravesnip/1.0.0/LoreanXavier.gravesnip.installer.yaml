@@ -15,6 +15,16 @@ InstallerSwitches:
   SilentWithProgress: --install --quiet
   Interactive: --install
 UpgradeBehavior: install
+# Setup's exit codes (docs/decisions/setup.md): 2 = gravesnip is recording
+# or has unsaved work, 3 = a newer version is installed, 4 = another setup
+# is running.
+ExpectedReturnCodes:
+- InstallerReturnCode: 2
+  ReturnResponse: packageInUse
+- InstallerReturnCode: 3
+  ReturnResponse: downgrade
+- InstallerReturnCode: 4
+  ReturnResponse: installInProgress
 ProductCode: gravesnip
 Dependencies:
   PackageDependencies:
