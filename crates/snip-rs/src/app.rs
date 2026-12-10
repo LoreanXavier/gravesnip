@@ -407,14 +407,13 @@ fn on_overlay_done() {
                 let (f, d, name) = (frame.clone(), dir.clone(), timestamp_name("Screenshot", "png"));
                 std::thread::spawn(move || overlay::save::save_as(&f, &d, &name));
             }
-            if post == Post::Share && (!quiet || std::env::var_os("SNIP_RS_TEST_SHARE").is_some()) {
-                if overlay::share::share(&frame, rect, &timestamp_name("Screenshot", "png")).is_err() {
-                    // No share sheet: do not lose the snip, take the normal path.
-                    if !quiet {
-                        clipboard::put_image(hwnd, frame.clone());
-                    }
-                    post = Post::Normal;
+            let share_on = !quiet || std::env::var_os("SNIP_RS_TEST_SHARE").is_some();
+            // No share sheet: do not lose the snip, take the normal path.
+            if post == Post::Share && share_on && overlay::share::share(&frame, rect, &timestamp_name("Screenshot", "png")).is_err() {
+                if !quiet {
+                    clipboard::put_image(hwnd, frame.clone());
                 }
+                post = Post::Normal;
             }
             // "Copy only", "Save to" and "Share" skip auto-save and the notification;
             // a launch-API caller still gets its answer.
