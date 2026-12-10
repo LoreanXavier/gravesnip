@@ -190,6 +190,28 @@ fn mic_switch_mid_recording() {
     }
 }
 
+/// Picking the device that failed again retries it (the bar's menu, or a
+/// device that came back): a second source is started for the same id.
+#[test]
+fn mic_retry_same_device() {
+    let run = Run::new("retry");
+    let dead = "{0.0.1.00000000}.{00000000-0000-0000-0000-00000000dead}";
+    let j = run.record(
+        "2",
+        &[("SNIP_TEST_MIC", dead), ("SNIP_TEST_SWITCH_MIC", dead)],
+    );
+    let mics: Vec<&serde_json::Value> = j["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["source"] == "mic")
+        .collect();
+    assert_eq!(mics.len(), 2, "failed, then retried: {j}");
+    for m in mics {
+        assert_eq!(m["started"], false, "{j}");
+    }
+}
+
 /// A mic that cannot be opened ends its own source only: the recording
 /// goes on with video and the other audio, and the failure is logged.
 #[test]

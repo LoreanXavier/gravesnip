@@ -738,6 +738,8 @@ pub struct Mic {
 /// Bumped by the endpoint watcher whenever a device is added, removed,
 /// enabled or disabled, or the default capture device changes.
 static MIC_GEN: AtomicU64 = AtomicU64::new(0);
+/// The watcher is registered with MMDevice.
+static WATCHING: AtomicBool = AtomicBool::new(false);
 
 #[windows_core::implement(IMMNotificationClient)]
 struct DeviceWatch;
@@ -803,6 +805,7 @@ pub fn mic_generation() -> u64 {
                 if en.RegisterEndpointNotificationCallback(&client).is_err() {
                     return;
                 }
+                WATCHING.store(true, Ordering::SeqCst);
                 // Registered for the life of the process; this thread keeps
                 // the apartment the enumerator lives in.
                 loop {
@@ -1037,6 +1040,19 @@ mod tests {
         // [2880, 5760): padding to 4800, then 960 captured.
         assert_eq!(t.take_into(2880, 2880, &mut out, 1.0), 960);
         assert!(t.filled.is_empty());
+    }
+
+    #[test]
+    fn device_watch_registers() {
+        if std::env::var_os("GRAVESNIP_TEST_MICS_FILE").is_some() {
+            return;
+        }
+        mic_generation();
+        let t = std::time::Instant::now();
+        while !WATCHING.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(WATCHING.load(Ordering::SeqCst));
     }
 
     #[test]

@@ -156,6 +156,8 @@ $both = "$one;$second=Headset Microphone (Fake H2)"
 [IO.File]::WriteAllText($micsFile, $one)
 $env:GRAVESNIP_TEST_MICS_FILE = $micsFile
 $plugDir = Join-Path $Out 'plug'
+# The job watches for this run's dumps, not a previous run's.
+Remove-Item -Recurse -Force $plugDir -ErrorAction SilentlyContinue
 $job = Start-Job -ArgumentList $plugDir, $micsFile, $both, $one -ScriptBlock {
   param($dir, $file, $both, $one)
   $t = [Diagnostics.Stopwatch]::StartNew()
