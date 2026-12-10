@@ -181,11 +181,13 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         // happens to run (see registration::set_start_at_login).
         registration::set_start_at_login(settings.start_at_login);
     }
-    // The installed copy cleans up what an update set aside.
+    // The installed copy cleans up what an update set aside, unless a
+    // setup is running now (those files are its rollback copies).
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(std::path::Path::to_path_buf))
         .filter(|d| d.file_name().is_some_and(|n| n == registration::APP_NAME))
+        .filter(|_| !instance::setup_running())
     {
         crate::install::clean_leftovers(&dir);
     }

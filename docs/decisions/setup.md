@@ -37,7 +37,7 @@ Unsaved work is asked on the XAML thread with a 1 s timeout; a timeout counts as
 1. Every payload file (exe, resources.pri, app.png) that differs from the installed one is staged in `Programs\gravesnip\.new`. Identical files are skipped. This matters because a running resident maps resources.pri and the installed exe, and those cannot be overwritten.
 2. Each changed file is then swapped: the old one is renamed to `<file>.old<n>` (a running exe can be renamed), and the staged one is renamed into place.
 3. A journal records each swap. If any later step fails (another swap, registration, Run entry, shortcut, Uninstall entry), Drop renames everything back and setup returns 1.
-4. On a successful commit, the asides are deleted. Any still locked are deleted by the installed copy the next time it starts (`install::clean_leftovers`).
+4. On a successful commit, the asides are deleted. Any still locked are deleted by the installed copy the next time it starts (`install::clean_leftovers`). It skips that while a setup holds or waits for its mutex (`instance::setup_running`): if Win+Shift+S starts gravesnip in the middle of an update, `.new` and the asides are that setup's rollback copies.
 5. `free_aside` only picks a name that does not exist yet. An earlier version reused existing aside names and could delete the copy a rollback was about to restore; the rollback unit test caught it.
 6. `GRAVESNIP_TEST_FAIL_AT=<step>` injects a failure at each step. It is honoured only under a test install root. The unit test goes through every step; the integration test fails at `uninstall-entry` over a running resident and checks the old copy is back and running.
 
@@ -144,5 +144,6 @@ The protocol handler is the supported route. Revisit only if the one-click dialo
   - the `ms-settings:` fallback;
   - toasts;
   - `SHCNE_ASSOCCHANGED` delivery;
-  - SmartScreen's prompt for the unsigned setup;
-  - a real winget run.
+  - SmartScreen's prompt for the unsigned setup. e2e starts every process with CreateProcess, never ShellExecute, so a setup carrying the mark of the web does not go through the attachment manager or SmartScreen there (that could show UI on the user's screen or look the file up online);
+  - a real winget run;
+  - an update over a resident built before this change. By reading efe4591: its `--quit` arm matches only the first argument, so `--quit --unless-busy` quits it.

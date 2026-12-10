@@ -53,6 +53,20 @@ pub fn setup_mutex_name() -> HSTRING {
     HSTRING::from(format!("Local\\gravesnip.setup.v1{}", test_suffix()))
 }
 
+/// A setup (install, update or uninstall) holds or waits for its mutex.
+/// While it runs, the install folder's `.new` and `.old<n>` files are its
+/// rollback copies and must not be cleaned up.
+pub fn setup_running() -> bool {
+    unsafe {
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &setup_mutex_name()) {
+            Ok(h) => {
+                let _ = CloseHandle(h);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
 pub fn pipe_name() -> HSTRING {
     HSTRING::from(format!(
         "\\\\.\\pipe\\gravesnip.v1.{}{}",
