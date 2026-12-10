@@ -7,6 +7,14 @@
 //! Optional environment: `SNIP_TEST_PAUSE=<at>,<len>` pauses at `at`
 //! seconds for `len` seconds; `SNIP_TEST_SIZE=<w>x<h>` sets the window size;
 //! `SNIP_TEST_GIF=1` also exports `<out>.gif` (15 fps, 640 px wide).
+//!
+//! Audio check: `SNIP_TEST_AUDIO=1` records without a window or screen
+//! capture (black frames, `GRAVESNIP_TEST_HEADLESS`), with the mic on
+//! (`SNIP_TEST_MIC=<endpoint id>`, default device when unset) and system
+//! audio off unless `SNIP_TEST_SYSTEM=1`, then decodes the MP4's audio
+//! track and reports peak and RMS per channel next to each source's own
+//! counters. `GRAVESNIP_TEST_MIC_SINE` (rec/audio.rs) replaces the device
+//! with a sine.
 
 use super::engine::{Recording, Stats};
 use gravesnip_core::geometry::Rect;
@@ -239,6 +247,9 @@ pub fn run(args: &[String]) -> i32 {
         std::process::exit(3);
     });
 
+    if std::env::var_os("SNIP_TEST_AUDIO").is_some() {
+        return audio_run(seconds, &out, codec);
+    }
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Some(mon) = crate::capture::monitors().into_iter().find(|m| m.primary) else {
@@ -479,6 +490,204 @@ unsafe fn ui_flow(
         }),
     );
     if saved.is_some() != discard {
+        0
+    } else {
+        1
+    }
+}
+
+/// Peak and RMS of a decoded audio track.
+#[derive(Default, Debug)]
+pub(crate) struct Levels {
+    pub frames: u64,
+    pub peak: [f32; 2],
+    pub rms: [f32; 2],
+    /// From 1 s in, when every source has started, to 0.3 s before the
+    /// end.
+    pub rms_settled: [f32; 2],
+    /// Frequency over the same span, from the left channel's upward
+    /// crossings.
+    pub hz: f32,
+    /// Quiet frames at the very end (both channels under -40 dBFS).
+    pub tail_silence_ms: f32,
+}
+
+/// Decodes the first audio stream of `mp4` to 16-bit stereo PCM.
+pub(crate) fn audio_levels(mp4: &std::path::Path) -> windows::core::Result<Levels> {
+    use windows::core::HSTRING;
+    use windows::Win32::Media::MediaFoundation::*;
+    let mut pcm: Vec<[i16; 2]> = Vec::new();
+    let rate;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(mp4.as_os_str()), None)?;
+        let a = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+        reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
+        reader.SetStreamSelection(a, true)?;
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+        t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+        reader.SetCurrentMediaType(a, None, &t)?;
+        let cur = reader.GetCurrentMediaType(a)?;
+        rate = cur.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?.max(1) as usize;
+        loop {
+            let mut flags = 0u32;
+            let mut sample = None;
+            reader.ReadSample(a, 0, None, Some(&mut flags), None, Some(&mut sample))?;
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                break;
+            }
+            let Some(sample) = sample else { continue };
+            let buf = sample.ConvertToContiguousBuffer()?;
+            let mut p = std::ptr::null_mut();
+            let mut len = 0u32;
+            buf.Lock(&mut p, None, Some(&mut len))?;
+            let s = std::slice::from_raw_parts(p as *const i16, len as usize / 2);
+            pcm.extend_from_slice(s.as_chunks::<2>().0);
+            let _ = buf.Unlock();
+        }
+    }
+    let v = |x: i16| x as f32 / 32768.0;
+    let mut l = Levels {
+        frames: pcm.len() as u64,
+        ..Default::default()
+    };
+    let span = rate.min(pcm.len())..pcm.len().saturating_sub(rate * 3 / 10).max(rate);
+    let span = span.start..span.end.max(span.start);
+    let (mut sum, mut sum2) = ([0f64; 2], [0f64; 2]);
+    for (i, f) in pcm.iter().enumerate() {
+        for c in 0..2 {
+            let x = v(f[c]);
+            l.peak[c] = l.peak[c].max(x.abs());
+            sum[c] += (x * x) as f64;
+            if span.contains(&i) {
+                sum2[c] += (x * x) as f64;
+            }
+        }
+    }
+    // Upward crossings with hysteresis, so codec noise around zero does
+    // not count.
+    let (mut up, mut armed) = (0u32, false);
+    for f in &pcm[span.clone()] {
+        if armed && f[0] > 1600 {
+            up += 1;
+            armed = false;
+        } else if f[0] < -1600 {
+            armed = true;
+        }
+    }
+    for c in 0..2 {
+        l.rms[c] = (sum[c] / pcm.len().max(1) as f64).sqrt() as f32;
+        l.rms_settled[c] = (sum2[c] / span.len().max(1) as f64).sqrt() as f32;
+    }
+    l.hz = up as f32 / (span.len().max(1) as f32 / rate as f32);
+    let quiet = pcm
+        .iter()
+        .rev()
+        .take_while(|f| f[0].unsigned_abs() < 328 && f[1].unsigned_abs() < 328)
+        .count();
+    l.tail_silence_ms = quiet as f32 * 1000.0 / rate as f32;
+    Ok(l)
+}
+
+/// `SNIP_TEST_AUDIO=1`: see the module comment.
+fn audio_run(seconds: f64, out: &std::path::Path, codec: Codec) -> i32 {
+    std::env::set_var("GRAVESNIP_TEST_HEADLESS", "1");
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let Some(mon) = crate::capture::monitors().into_iter().find(|m| m.primary) else {
+        write_json(out, serde_json::json!({"ok": false, "error": "no monitor"}));
+        return 2;
+    };
+    let r = &mon.rect;
+    let region = Rect::new(r.left, r.top, r.left + 320, r.top + 240);
+    let settings = RecordingSettings {
+        fps: 30,
+        codec,
+        ..Default::default()
+    };
+    let cfg = settings.resolve(320, 240, 60, |c| {
+        super::engine::encoders_available().contains(&c)
+    });
+    let mic = std::env::var("SNIP_TEST_MIC").unwrap_or_default();
+    let system = std::env::var("SNIP_TEST_SYSTEM").is_ok_and(|v| v == "1");
+    let rec = match Recording::start(
+        region,
+        mon,
+        cfg,
+        Some(mic),
+        system,
+        false,
+        out.to_path_buf(),
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            write_json(
+                out,
+                serde_json::json!({"ok": false, "error": format!("start: {e:?}")}),
+            );
+            return 1;
+        }
+    };
+    std::thread::sleep(Duration::from_secs_f64(seconds));
+    let (path, st) = match rec.stop_with_stats() {
+        Ok(v) => v,
+        Err(e) => {
+            write_json(
+                out,
+                serde_json::json!({"ok": false, "error": format!("stop: {e:?}")}),
+            );
+            return 1;
+        }
+    };
+    let sources: Vec<_> = st
+        .sources
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "source": if s.mic { "mic" } else { "system" },
+                "device": s.device,
+                "format": s.format,
+                "started": s.started,
+                "hresult": s.error.as_ref().map(|e| e.0.clone()),
+                "error": s.error.as_ref().map(|e| e.1.clone()),
+                "attempts": s.attempts,
+                "frames": s.frames,
+                "peak": s.peak,
+                "mixed_frames": s.mixed_frames,
+            })
+        })
+        .collect();
+    let lv = audio_levels(&path);
+    let j = match &lv {
+        Ok(l) => serde_json::json!({
+            "ok": true,
+            "duration_s": st.duration.as_secs_f64(),
+            "audio_frames_written": st.audio_frames,
+            "sources": sources,
+            "decoded_frames": l.frames,
+            "peak": l.peak,
+            "rms": l.rms,
+            "rms_settled": l.rms_settled,
+            "hz": l.hz,
+            "tail_silence_ms": l.tail_silence_ms,
+        }),
+        Err(e) => serde_json::json!({
+            "ok": false,
+            "error": format!("decode: {e:?}"),
+            "sources": sources,
+        }),
+    };
+    // Real-mic runs must leave no audio behind; the report is enough.
+    if std::env::var_os("SNIP_TEST_KEEP").is_none() {
+        let _ = std::fs::remove_file(&path);
+    }
+    write_json(out, j);
+    if lv.is_ok() {
         0
     } else {
         1

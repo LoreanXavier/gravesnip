@@ -43,6 +43,17 @@ pub fn event(name: &str, fields: &[(&str, f64)]) {
     write(serde_json::Value::Object(m));
 }
 
+/// An event with fields of any JSON type (names, formats, HRESULTs).
+pub fn record(name: &str, fields: serde_json::Value) {
+    let mut m = match fields {
+        serde_json::Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    m.insert("event".into(), name.into());
+    m.insert("t".into(), now_ms().into());
+    write(serde_json::Value::Object(m));
+}
+
 pub fn note(name: &str, value: &str) {
     write(serde_json::json!({"event": name, "t": now_ms(), "value": value}));
 }

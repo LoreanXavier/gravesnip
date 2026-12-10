@@ -1,0 +1,174 @@
+//! Records with the mic source on through `--test-record` in its headless
+//! audio mode (`SNIP_TEST_AUDIO=1`: black frames, no window, no screen
+//! capture), then reads the report the exe writes after decoding the MP4's
+//! audio track. The MP4 is deleted by the exe; only the JSON stays, in a
+//! temp folder this test removes.
+//!
+//! `mic_sine_*` replace the device with a sine (GRAVESNIP_TEST_MIC_SINE)
+//! and run everywhere. The `real_mic_*` tests capture a few seconds from a
+//! real device and are ignored by default; run them with
+//! `GRAVESNIP_TEST_REAL_MIC_ID=<endpoint id>` and
+//! `GRAVESNIP_TEST_REAL_MIC_NAME=<friendly name>` set.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Run {
+    dir: PathBuf,
+}
+
+impl Run {
+    fn new(name: &str) -> Run {
+        let dir =
+            std::env::temp_dir().join(format!("gravesnip-audio-it-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        Run { dir }
+    }
+
+    fn data(&self) -> PathBuf {
+        self.dir.join("data")
+    }
+
+    fn record(&self, seconds: &str, env: &[(&str, &str)]) -> serde_json::Value {
+        let out = self.dir.join("rec.mp4");
+        let mut c = Command::new(env!("CARGO_BIN_EXE_gravesnip"));
+        c.args(["--test-record", seconds])
+            .arg(&out)
+            .env("SNIP_TEST_AUDIO", "1")
+            .env("GRAVESNIP_DATA_DIR", self.data())
+            .env(
+                "GRAVESNIP_INSTANCE",
+                format!("audio-it-{}", std::process::id()),
+            )
+            .env("GRAVESNIP_REG_ROOT", "Software\\gravesnip-test\\audio-it")
+            .env_remove("SNIP_TEST_MIC")
+            .env_remove("SNIP_TEST_KEEP")
+            .env_remove("GRAVESNIP_TEST_MIC_SINE");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let code = c.status().expect("run gravesnip").code();
+        assert!(!out.exists(), "the recording must not be left behind");
+        let json = read_json(&out);
+        assert_eq!(code, Some(0), "{json}");
+        json
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn read_json(out: &Path) -> serde_json::Value {
+    let mut p = out.as_os_str().to_owned();
+    p.push(".json");
+    let s = std::fs::read_to_string(PathBuf::from(p)).expect("report written");
+    serde_json::from_str(&s).unwrap()
+}
+
+fn f(v: &serde_json::Value) -> f64 {
+    v.as_f64().unwrap_or(f64::NAN)
+}
+
+fn mic_source(j: &serde_json::Value) -> &serde_json::Value {
+    j["sources"]
+        .as_array()
+        .and_then(|a| a.iter().find(|s| s["source"] == "mic"))
+        .unwrap_or_else(|| panic!("no mic source: {j}"))
+}
+
+/// A 0.5 amplitude 440 Hz sine in the given device format must reach the
+/// file at that level, on both channels and at its pitch.
+fn check_sine(format: &str) {
+    let run = Run::new(&format.replace('x', "-"));
+    let j = run.record(
+        "2.5",
+        &[("GRAVESNIP_TEST_MIC_SINE", &format!("440,{format}"))],
+    );
+    let m = mic_source(&j);
+    assert_eq!(m["started"], true, "{format}: {j}");
+    assert!(f(&m["frames"]) > 48000.0 * 2.0, "{format}: {j}");
+    assert!(f(&m["mixed_frames"]) > 48000.0 * 2.0, "{format}: {j}");
+    for c in 0..2 {
+        let peak = f(&j["peak"][c]);
+        let rms = f(&j["rms_settled"][c]);
+        assert!(
+            (0.47..0.53).contains(&peak),
+            "{format} ch{c} peak {peak}: {j}"
+        );
+        // 0.5 / sqrt(2)
+        assert!(
+            (0.33..0.375).contains(&rms),
+            "{format} ch{c} rms {rms}: {j}"
+        );
+    }
+    let hz = f(&j["hz"]);
+    assert!((431.0..449.0).contains(&hz), "{format} hz {hz}: {j}");
+}
+
+#[test]
+fn mic_sine_mono_44k_16bit() {
+    check_sine("1x44100x16");
+}
+
+#[test]
+fn mic_sine_mono_48k_24bit() {
+    check_sine("1x48000x24");
+}
+
+#[test]
+fn mic_sine_stereo_44k_float() {
+    check_sine("2x44100x32f");
+}
+
+#[test]
+fn mic_sine_stereo_16k_16bit() {
+    check_sine("2x16000x16");
+}
+
+fn real_mic() -> (String, String) {
+    (
+        std::env::var("GRAVESNIP_TEST_REAL_MIC_ID").expect("GRAVESNIP_TEST_REAL_MIC_ID"),
+        std::env::var("GRAVESNIP_TEST_REAL_MIC_NAME").expect("GRAVESNIP_TEST_REAL_MIC_NAME"),
+    )
+}
+
+/// The device chosen in settings (`recording.mic_device`) is the one that
+/// records, and it delivers signal: a live mic is never digital zero.
+#[test]
+#[ignore = "captures from a real microphone"]
+fn real_mic_records_chosen_device() {
+    let (id, name) = real_mic();
+    let run = Run::new("real");
+    let settings = serde_json::json!({ "recording": { "mic_device": id } });
+    std::fs::write(run.data().join("settings.json"), settings.to_string()).unwrap();
+    let j = run.record("3", &[]);
+    let m = mic_source(&j);
+    assert_eq!(m["device"], name.as_str(), "{j}");
+    assert_eq!(m["started"], true, "{j}");
+    assert!(f(&m["peak"]) > 0.0, "{j}");
+    assert!(f(&j["peak"][0]) > 0.0 && f(&j["peak"][1]) > 0.0, "{j}");
+}
+
+/// A device that rejects the 48 kHz float request records in its mix
+/// format instead.
+#[test]
+#[ignore = "captures from a real microphone"]
+fn real_mic_mix_format_fallback() {
+    let (id, _) = real_mic();
+    let run = Run::new("fallback");
+    let j = run.record(
+        "2",
+        &[
+            ("SNIP_TEST_MIC", &id),
+            ("GRAVESNIP_TEST_NO_AUTOCONVERT", "1"),
+        ],
+    );
+    let m = mic_source(&j);
+    assert_eq!(m["started"], true, "{j}");
+    assert!(m["format"].as_str().unwrap().contains("mix format"), "{j}");
+    assert!(f(&m["frames"]) > 48000.0, "{j}");
+}

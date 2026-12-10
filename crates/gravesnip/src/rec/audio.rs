@@ -7,7 +7,7 @@
 
 use super::engine::{Result, Shared};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::core::PWSTR;
@@ -66,14 +66,17 @@ impl Timeline {
     }
 
     /// Adds frames `[start, start + n)` into `out` and forgets them.
-    fn take_into(&mut self, start: u64, n: usize, out: &mut [f32], gain: f32) {
+    /// Returns how many of them the timeline had.
+    fn take_into(&mut self, start: u64, n: usize, out: &mut [f32], gain: f32) -> usize {
         let end = self.end();
+        let mut had = 0;
         for i in 0..n {
             let idx = start + i as u64;
             if idx >= self.front && idx < end {
                 let o = ((idx - self.front) * 2) as usize;
                 out[i * 2] += self.data[o] * gain;
                 out[i * 2 + 1] += self.data[o + 1] * gain;
+                had += 1;
             }
         }
         let upto = start + n as u64;
@@ -85,6 +88,7 @@ impl Timeline {
                 self.front = self.front.max(upto);
             }
         }
+        had
     }
 }
 
@@ -94,6 +98,39 @@ pub(crate) struct Source {
     alive: AtomicBool,
     quit: AtomicBool,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    diag: Mutex<Diag>,
+    /// 48 kHz frames placed on the timeline.
+    frames: AtomicU64,
+    /// Largest absolute sample placed on the timeline, as f32 bits.
+    peak: AtomicU32,
+    /// 48 kHz frames the mixer took from this source with its toggle on.
+    mixed: AtomicU64,
+}
+
+#[derive(Default, Clone)]
+struct Diag {
+    device: String,
+    format: String,
+    started: bool,
+    error: Option<(String, String)>,
+    /// Initialize attempts that failed: "<format>: <HRESULT>".
+    attempts: Vec<String>,
+}
+
+/// What one audio source did during a recording, for `recording_saved`
+/// and the `--test-record` report.
+#[derive(Debug, Clone, Default)]
+pub struct SourceReport {
+    pub mic: bool,
+    pub device: String,
+    pub format: String,
+    pub started: bool,
+    /// (HRESULT, message) of the failure that ended the source.
+    pub error: Option<(String, String)>,
+    pub attempts: Vec<String>,
+    pub frames: u64,
+    pub peak: f32,
+    pub mixed_frames: u64,
 }
 
 impl Source {
@@ -104,6 +141,10 @@ impl Source {
             alive: AtomicBool::new(true),
             quit: AtomicBool::new(false),
             thread: Mutex::new(None),
+            diag: Mutex::new(Diag::default()),
+            frames: AtomicU64::new(0),
+            peak: AtomicU32::new(0),
+            mixed: AtomicU64::new(0),
         });
         let s2 = s.clone();
         let h = std::thread::Builder::new()
@@ -111,15 +152,37 @@ impl Source {
             .spawn(move || {
                 let r = unsafe { capture_loop(&s2, &shared) };
                 if let Err(e) = r {
-                    crate::metrics::note(
-                        "recording_audio_error",
-                        &format!("{:?}: {}", s2.kind, e.message()),
+                    let hr = format!("0x{:08X}", e.code().0 as u32);
+                    let msg = e.message().to_string();
+                    let d = {
+                        let mut d = s2.diag.lock().unwrap();
+                        d.error = Some((hr.clone(), msg.clone()));
+                        d.clone()
+                    };
+                    crate::metrics::record(
+                        "recording_audio_source",
+                        serde_json::json!({
+                            "source": s2.label(),
+                            "state": if d.started { "error" } else { "fail" },
+                            "device": d.device,
+                            "format": d.format,
+                            "hresult": hr,
+                            "error": msg,
+                            "attempts": d.attempts,
+                        }),
                     );
                 }
                 s2.alive.store(false, Ordering::SeqCst);
             });
         *s.thread.lock().unwrap() = h.ok();
         s
+    }
+    fn label(&self) -> &'static str {
+        if self.is_mic() {
+            "mic"
+        } else {
+            "system"
+        }
     }
     pub(crate) fn is_mic(&self) -> bool {
         matches!(self.kind, SourceKind::Mic(_))
@@ -131,6 +194,58 @@ impl Source {
         self.quit.store(true, Ordering::SeqCst);
         if let Some(h) = self.thread.lock().unwrap().take() {
             let _ = h.join();
+        }
+    }
+    pub(crate) fn report(&self) -> SourceReport {
+        let d = self.diag.lock().unwrap().clone();
+        SourceReport {
+            mic: self.is_mic(),
+            device: d.device,
+            format: d.format,
+            started: d.started,
+            error: d.error,
+            attempts: d.attempts,
+            frames: self.frames.load(Ordering::Relaxed),
+            peak: f32::from_bits(self.peak.load(Ordering::Relaxed)),
+            mixed_frames: self.mixed.load(Ordering::Relaxed),
+        }
+    }
+    /// Converts one packet in the device format, resamples it and places
+    /// it on the timeline at its QPC time. Shared by WASAPI and the test
+    /// sine so both take the same path to the mixer.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn deliver(
+        &self,
+        shared: &Shared,
+        fmt: &Format,
+        rs: &mut Resampler,
+        data: *const u8,
+        frames: usize,
+        silent: bool,
+        qpc: i64,
+        tmp: &mut Vec<f32>,
+        out: &mut Vec<f32>,
+    ) {
+        tmp.clear();
+        if silent || data.is_null() {
+            tmp.resize(frames * 2, 0.0);
+        } else {
+            to_stereo(fmt, data, frames, tmp);
+        }
+        out.clear();
+        rs.process(tmp, out);
+        if out.is_empty() {
+            return;
+        }
+        if let Some(t) = shared.clock.media_at(qpc) {
+            if t >= 0 {
+                let pos = (t as i128 * RATE as i128 / 10_000_000) as u64;
+                self.tl.lock().unwrap().push_at(pos, out);
+                self.frames
+                    .fetch_add((out.len() / 2) as u64, Ordering::Relaxed);
+                let pk = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+                self.peak.fetch_max(pk.to_bits(), Ordering::Relaxed);
+            }
         }
     }
 }
@@ -234,7 +349,66 @@ fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
 
+impl Format {
+    fn describe(&self) -> String {
+        format!(
+            "{}ch {} Hz {}-bit {}",
+            self.channels,
+            self.rate,
+            self.bits,
+            if self.float { "float" } else { "int" }
+        )
+    }
+}
+
+unsafe fn friendly_name(d: &IMMDevice) -> Option<String> {
+    let ps = d.OpenPropertyStore(STGM_READ).ok()?;
+    let pv = ps.GetValue(&PKEY_Device_FriendlyName).ok()?;
+    let p: PWSTR = PropVariantToStringAlloc(&pv).ok()?;
+    let s = p.to_string().unwrap_or_default();
+    CoTaskMemFree(Some(p.0 as _));
+    Some(s)
+}
+
+impl Source {
+    fn started(&self, device: &str, format: String) {
+        {
+            let mut d = self.diag.lock().unwrap();
+            d.device = device.to_string();
+            d.format = format.clone();
+            d.started = true;
+        }
+        crate::metrics::record(
+            "recording_audio_source",
+            serde_json::json!({
+                "source": self.label(),
+                "state": "start",
+                "device": device,
+                "format": format,
+                "attempts": self.diag.lock().unwrap().attempts.clone(),
+            }),
+        );
+    }
+    fn attempt_failed(&self, what: String, e: &windows::core::Error) {
+        self.diag
+            .lock()
+            .unwrap()
+            .attempts
+            .push(format!("{what}: 0x{:08X}", e.code().0 as u32));
+    }
+    fn set_device(&self, device: &str, format: String) {
+        let mut d = self.diag.lock().unwrap();
+        d.device = device.to_string();
+        d.format = format;
+    }
+}
+
 unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
+    if src.is_mic() {
+        if let Some(t) = test_sine() {
+            return sine_loop(src, shared, t);
+        }
+    }
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     let en = enumerator()?;
     let (device, loopback) = match &src.kind {
@@ -247,6 +421,8 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
             false,
         ),
     };
+    let name = friendly_name(&device).unwrap_or_default();
+    src.set_device(&name, String::new());
     let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
     let base = if loopback {
         AUDCLNT_STREAMFLAGS_LOOPBACK
@@ -265,8 +441,12 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
         cbSize: 0,
     };
     let buffer = 1_000_000i64; // 100 ms
-    let fmt = if client
-        .Initialize(
+                               // Test hook: GRAVESNIP_TEST_NO_AUTOCONVERT skips the converted request,
+                               // as on a device that rejects it, so the mix format path runs.
+    let r = if std::env::var_os("GRAVESNIP_TEST_NO_AUTOCONVERT").is_some() {
+        Err(windows::core::Error::from(AUDCLNT_E_UNSUPPORTED_FORMAT))
+    } else {
+        client.Initialize(
             AUDCLNT_SHAREMODE_SHARED,
             base | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
             buffer,
@@ -274,18 +454,27 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
             &want,
             None,
         )
-        .is_ok()
-    {
+    };
+    if let Err(e) = &r {
+        src.attempt_failed(format!("{} autoconvert", parse_format(&want).describe()), e);
+    }
+    let fmt = if r.is_ok() {
         parse_format(&want)
     } else {
         let client2: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
         let mix = client2.GetMixFormat()?;
         let f = parse_format(mix);
+        src.set_device(&name, format!("{} (mix format)", f.describe()));
         let r = client2.Initialize(AUDCLNT_SHAREMODE_SHARED, base, buffer, 0, mix, None);
         CoTaskMemFree(Some(mix as _));
+        if let Err(e) = &r {
+            src.attempt_failed(format!("{} mix format", f.describe()), e);
+        }
         r?;
+        src.started(&name, format!("{} (mix format)", f.describe()));
         return run_client(src, shared, client2, f);
     };
+    src.started(&name, format!("{} (autoconvert)", fmt.describe()));
     run_client(src, shared, client, fmt)
 }
 
@@ -312,24 +501,104 @@ unsafe fn run_client(
             let mut flags = 0u32;
             let mut qpc = 0u64;
             cap.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?;
-            tmp.clear();
-            if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                tmp.resize(frames as usize * 2, 0.0);
-            } else {
-                to_stereo(&fmt, data, frames as usize, &mut tmp);
-            }
+            // Converted before the buffer goes back to WASAPI.
+            src.deliver(
+                shared,
+                &fmt,
+                &mut rs,
+                data,
+                frames as usize,
+                flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0,
+                qpc as i64,
+                &mut tmp,
+                &mut out,
+            );
             cap.ReleaseBuffer(frames)?;
-            out.clear();
-            rs.process(&tmp, &mut out);
-            if let Some(t) = shared.clock.media_at(qpc as i64) {
-                if t >= 0 && !out.is_empty() {
-                    let pos = (t as i128 * RATE as i128 / 10_000_000) as u64;
-                    src.tl.lock().unwrap().push_at(pos, &out);
-                }
-            }
         }
     }
     let _ = client.Stop();
+    Ok(())
+}
+
+/// Test hook `GRAVESNIP_TEST_MIC_SINE=<hz>[,<channels>x<rate>x<bits>[f]]`:
+/// the mic source plays a 0.5 amplitude sine in the given device format
+/// (default mono 44.1 kHz 16-bit) instead of opening a capture device,
+/// through the same conversion, timeline, mixer and writer as a real mic.
+pub(crate) struct TestSine {
+    hz: f32,
+    fmt: Format,
+}
+
+fn test_sine() -> Option<TestSine> {
+    let v = std::env::var("GRAVESNIP_TEST_MIC_SINE").ok()?;
+    let (hz, f) = v.split_once(',').unwrap_or((&v, "1x44100x16"));
+    let hz: f32 = hz.trim().parse().ok()?;
+    let float = f.ends_with('f');
+    let mut it = f.trim_end_matches('f').split('x');
+    let channels: usize = it.next()?.parse().ok()?;
+    let rate: u32 = it.next()?.parse().ok()?;
+    let bits: u16 = it.next()?.parse().ok()?;
+    Some(TestSine {
+        hz,
+        fmt: Format {
+            channels,
+            rate,
+            bits,
+            float,
+            block: channels * (bits / 8) as usize,
+        },
+    })
+}
+
+fn encode_sample(fmt: &Format, v: f32, out: &mut Vec<u8>) {
+    match (fmt.float, fmt.bits) {
+        (true, 32) => out.extend_from_slice(&v.to_le_bytes()),
+        (false, 16) => out.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes()),
+        (false, 24) => out.extend_from_slice(&((v * 8_388_607.0) as i32).to_le_bytes()[..3]),
+        (false, 32) => out.extend_from_slice(&((v as f64 * 2_147_483_647.0) as i32).to_le_bytes()),
+        _ => out.extend(std::iter::repeat_n(0u8, (fmt.bits / 8) as usize)),
+    }
+}
+
+unsafe fn sine_loop(src: &Source, shared: &Shared, t: TestSine) -> Result<()> {
+    let fmt = t.fmt;
+    src.started("test sine", format!("{} (test sine)", fmt.describe()));
+    let mut rs = Resampler::new(fmt.rate);
+    let (mut tmp, mut out, mut bytes) = (Vec::new(), Vec::new(), Vec::new());
+    let t0 = super::engine::now_hns();
+    let mut made: u64 = 0;
+    let mut phase = 0f32;
+    while !src.quit.load(Ordering::SeqCst) && !shared.stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+        // Like a device: whole 10 ms packets, stamped with the QPC time of
+        // their first frame.
+        let packet = (fmt.rate / 100) as u64;
+        let due = ((super::engine::now_hns() - t0) as u64 * fmt.rate as u64 / 10_000_000) / packet
+            * packet;
+        while made < due {
+            bytes.clear();
+            for _ in 0..packet {
+                let v = (phase * std::f32::consts::TAU).sin() * 0.5;
+                phase = (phase + t.hz / fmt.rate as f32).fract();
+                for _ in 0..fmt.channels {
+                    encode_sample(&fmt, v, &mut bytes);
+                }
+            }
+            let qpc = t0 + (made as i128 * 10_000_000 / fmt.rate as i128) as i64;
+            src.deliver(
+                shared,
+                &fmt,
+                &mut rs,
+                bytes.as_ptr(),
+                packet as usize,
+                false,
+                qpc,
+                &mut tmp,
+                &mut out,
+            );
+            made += packet;
+        }
+    }
     Ok(())
 }
 
@@ -375,12 +644,15 @@ impl Mixer {
                 } else {
                     shared.sys_on.load(Ordering::Relaxed)
                 };
-                s.tl.lock().unwrap().take_into(
+                let had = s.tl.lock().unwrap().take_into(
                     self.written,
                     n,
                     &mut self.mix,
                     if on { 1.0 } else { 0.0 },
                 );
+                if on {
+                    s.mixed.fetch_add(had as u64, Ordering::Relaxed);
+                }
             }
             self.pcm.clear();
             self.pcm.extend(
@@ -445,4 +717,97 @@ pub fn list_mics() -> Vec<(String, String)> {
         }
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fmt(channels: usize, rate: u32, bits: u16, float: bool) -> Format {
+        Format {
+            channels,
+            rate,
+            bits,
+            float,
+            block: channels * (bits / 8) as usize,
+        }
+    }
+
+    fn convert(f: &Format, v: &[f32]) -> Vec<f32> {
+        let mut bytes = Vec::new();
+        for &x in v {
+            for _ in 0..f.channels {
+                encode_sample(f, x, &mut bytes);
+            }
+        }
+        let mut out = Vec::new();
+        to_stereo(f, bytes.as_ptr(), v.len(), &mut out);
+        out
+    }
+
+    #[test]
+    fn mono_and_packed_formats_reach_both_channels() {
+        let v = [0.5f32, -0.25, 0.0, 0.75];
+        for f in [
+            fmt(1, 48000, 16, false),
+            fmt(1, 44100, 24, false),
+            fmt(1, 48000, 32, false),
+            fmt(1, 48000, 32, true),
+            fmt(2, 44100, 16, false),
+            fmt(2, 48000, 24, false),
+        ] {
+            let out = convert(&f, &v);
+            assert_eq!(out.len(), v.len() * 2, "{}", f.describe());
+            for (i, x) in v.iter().enumerate() {
+                assert!((out[i * 2] - x).abs() < 1e-3, "{} L{i}", f.describe());
+                assert!((out[i * 2 + 1] - x).abs() < 1e-3, "{} R{i}", f.describe());
+            }
+        }
+    }
+
+    #[test]
+    fn resampler_keeps_length_and_pitch() {
+        // 1 s of 440 Hz at 44.1 kHz, fed in 10 ms packets.
+        let mut rs = Resampler::new(44100);
+        let mut out = Vec::new();
+        let mut phase = 0f32;
+        for _ in 0..100 {
+            let mut p = Vec::new();
+            for _ in 0..441 {
+                let v = (phase * std::f32::consts::TAU).sin() * 0.5;
+                phase = (phase + 440.0 / 44100.0).fract();
+                p.push(v);
+                p.push(v);
+            }
+            rs.process(&p, &mut out);
+        }
+        let frames = out.len() / 2;
+        assert!((47990..=48000).contains(&frames), "{frames}");
+        let mut up = 0;
+        for i in 1..frames {
+            if out[(i - 1) * 2] < 0.0 && out[i * 2] >= 0.0 {
+                up += 1;
+            }
+        }
+        assert!((439..=441).contains(&up), "{up}");
+    }
+
+    #[test]
+    fn timeline_fills_gaps_and_drops_overlap() {
+        let mut t = Timeline::default();
+        t.push_at(0, &[1.0; 960 * 2]);
+        // A late packet 100 ms on: silence in between.
+        t.push_at(5760, &[0.5; 480 * 2]);
+        assert_eq!(t.end(), 5760 + 480);
+        // An early duplicate is cut to what is new.
+        t.push_at(0, &[0.25; 7000 * 2]);
+        assert_eq!(t.end(), 7000);
+        let mut out = vec![0.0; 7000 * 2];
+        let had = t.take_into(0, 7000, &mut out, 1.0);
+        assert_eq!(had, 7000);
+        assert_eq!(out[0], 1.0);
+        assert_eq!(out[2000 * 2], 0.0);
+        assert_eq!(out[5760 * 2], 0.5);
+        assert_eq!(out[6500 * 2], 0.25);
+    }
 }

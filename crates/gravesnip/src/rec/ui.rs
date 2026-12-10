@@ -807,20 +807,37 @@ fn stop(discard: bool) {
 fn on_stopped(r: Option<windows::core::Result<(PathBuf, Stats)>>) {
     match r {
         Some(Ok((path, st))) => {
-            crate::metrics::event(
-                "recording_saved",
-                &[
-                    ("width", st.info.width as f64),
-                    ("height", st.info.height as f64),
-                    ("fps", st.info.fps as f64),
-                    ("bitrate", st.info.bitrate_bps as f64),
-                    ("frames", st.frames as f64),
-                    ("dropped_frames", st.dropped as f64),
-                    ("duplicated_frames", st.duplicated as f64),
-                    ("duration", st.duration.as_secs_f64()),
-                    ("hardware", st.info.hardware as i32 as f64),
-                ],
-            );
+            let mut f = vec![
+                ("width", st.info.width as f64),
+                ("height", st.info.height as f64),
+                ("fps", st.info.fps as f64),
+                ("bitrate", st.info.bitrate_bps as f64),
+                ("frames", st.frames as f64),
+                ("dropped_frames", st.dropped as f64),
+                ("duplicated_frames", st.duplicated as f64),
+                ("duration", st.duration.as_secs_f64()),
+                ("hardware", st.info.hardware as i32 as f64),
+                ("audio_frames", st.audio_frames as f64),
+            ];
+            // Per audio source: 48 kHz frames captured, their peak, and the
+            // frames that went into the file with the toggle on.
+            for r in &st.sources {
+                let k: [&str; 4] = if r.mic {
+                    ["mic_started", "mic_frames", "mic_peak", "mic_mixed_frames"]
+                } else {
+                    [
+                        "system_started",
+                        "system_frames",
+                        "system_peak",
+                        "system_mixed_frames",
+                    ]
+                };
+                f.push((k[0], r.started as i32 as f64));
+                f.push((k[1], r.frames as f64));
+                f.push((k[2], r.peak as f64));
+                f.push((k[3], r.mixed_frames as f64));
+            }
+            crate::metrics::event("recording_saved", &f);
             crate::metrics::note("recording_encoder", &st.info.encoder);
             finish(Some(path));
         }

@@ -162,6 +162,8 @@ pub struct Stats {
     pub captured: u64,
     pub audio_frames: u64,
     pub duration: Duration,
+    /// One entry per audio source that ran.
+    pub sources: Vec<audio::SourceReport>,
 }
 
 // Parts of the public API (info, toggles' state, counters, plain stop) are
@@ -321,10 +323,15 @@ impl Recording {
             None => Err(err("already stopped")),
         };
         let sources = std::mem::take(&mut *self.shared.sources.lock().unwrap());
+        let mut reports = Vec::new();
         for s in sources {
             s.stop();
+            reports.push(s.report());
         }
-        r
+        r.map(|mut st| {
+            st.sources = reports;
+            st
+        })
     }
 
     /// Stops, finalizes the MP4 and returns its path.
@@ -1110,16 +1117,25 @@ unsafe fn run_inner(
         device: wdev,
         pool_size: Mutex::new(Default::default()),
     });
-    let capture = start_capture(
-        p.monitor.handle,
-        target,
-        shared.clone(),
-        p.show_cursor,
-        p.cfg.fps,
-    )?;
+    // Test hook: GRAVESNIP_TEST_HEADLESS records black frames without
+    // capturing the screen, for the audio tests.
+    let capture = if std::env::var_os("GRAVESNIP_TEST_HEADLESS").is_some() {
+        drop(target);
+        None
+    } else {
+        Some(start_capture(
+            p.monitor.handle,
+            target,
+            shared.clone(),
+            p.show_cursor,
+            p.cfg.fps,
+        )?)
+    };
     // WGC sends the first frame right after StartCapture.
     let t = std::time::Instant::now();
-    while shared.captured.load(Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_millis(1000)
+    while capture.is_some()
+        && shared.captured.load(Ordering::Relaxed) == 0
+        && t.elapsed() < Duration::from_millis(1000)
     {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -1219,5 +1235,6 @@ unsafe fn run_inner(
         captured: shared.captured.load(Ordering::Relaxed),
         audio_frames: mixer.written(),
         duration: Duration::from_nanos(end as u64 * 100),
+        sources: Vec::new(),
     })
 }
