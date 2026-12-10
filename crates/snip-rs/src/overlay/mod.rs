@@ -5,13 +5,21 @@
 //! when the user finishes, the outcome is stored and WM_APP_OVERLAY_DONE is
 //! posted to the resident window, which handles clipboard, toast and save.
 
+#[allow(dead_code)]
+mod acrylic;
 mod anim;
 #[allow(dead_code)]
 mod color;
 #[allow(dead_code)]
+mod ink;
+#[allow(dead_code)]
+mod keys;
+#[allow(dead_code)]
 mod layout;
 #[allow(dead_code)]
 mod style;
+#[allow(dead_code)]
+mod textsel;
 
 use crate::capture::{Frame, Monitor};
 use crate::design::Overlay as D;
