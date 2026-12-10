@@ -23,6 +23,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_APP_FORWARD: u32 = WM_APP + 1;
+pub const WM_APP_SETTINGS: u32 = WM_APP + 2;
 const TIMER_HEARTBEAT: usize = 1;
 const TIMER_DELAY: usize = 2;
 
@@ -50,8 +51,6 @@ struct ApiCall {
 struct App {
     hwnd: HWND,
     capturer: Option<Capturer>,
-    settings: Settings,
-    settings_path: PathBuf,
     api: Option<ApiCall>,
     pending: Option<(overlay::Request, u64)>,
     captures: Vec<PathBuf>,
@@ -118,6 +117,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     let settings_path = Settings::default_path(&local_app_data());
     let settings = Settings::load(&settings_path);
     apply_theme(&settings);
+    *SETTINGS.lock().unwrap() = Some((settings, settings_path));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
@@ -152,8 +152,6 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
             *a.borrow_mut() = Some(App {
                 hwnd,
                 capturer,
-                settings,
-                settings_path,
                 api: None,
                 pending: None,
                 captures: Vec::new(),
@@ -194,12 +192,45 @@ fn apply_theme(s: &Settings) {
     );
 }
 
+/// Queues a command for the resident thread, as if a second launch had
+/// forwarded it. Safe from any thread.
+pub fn post(args: Vec<String>) {
+    QUEUE.lock().unwrap().push_back(Forwarded { args, cwd: String::new(), t0: metrics::qpc() });
+    unsafe {
+        let _ = PostMessageW(Some(resident_hwnd()), WM_APP_FORWARD, WPARAM(0), LPARAM(0));
+    }
+}
+
+fn mode_from_name(n: &str) -> Mode {
+    match n {
+        "window" => Mode::Window,
+        "freeform" => Mode::Freeform,
+        "fullscreen" => Mode::Fullscreen,
+        _ => Mode::Rectangle,
+    }
+}
+
 fn dispatch(m: Forwarded) {
     let first = m.args.first().cloned().unwrap_or_default();
     match first.as_str() {
         "--background" => {}
         "--quit" => unsafe { PostQuitMessage(0) },
         "--settings" => crate::editor::open_settings(),
+        // From the main window: --snip <mode> <delay> / --record
+        "--snip" => {
+            let mode = mode_from_name(m.args.get(1).map(String::as_str).unwrap_or(""));
+            let delay = m.args.get(2).and_then(|d| d.parse().ok()).unwrap_or(0);
+            let req = overlay::Request { mode, enabled: ModeSet::ALL, kind: Kind::Snip, allow_kind_switch: true };
+            start_capture(req, delay, m.t0);
+        }
+        "--text" => {
+            let req = overlay::Request { mode: Mode::Rectangle, enabled: ModeSet::ALL, kind: Kind::Snip, allow_kind_switch: false };
+            start_capture(req, 0, m.t0);
+        }
+        "--record" => {
+            let req = overlay::Request { mode: Mode::RectangleRecord, enabled: ModeSet::ALL, kind: Kind::Record, allow_kind_switch: true };
+            start_capture(req, 0, m.t0);
+        }
         "" => crate::editor::open_home(),
         a if a.to_ascii_lowercase().starts_with("ms-screenclip:") || a.to_ascii_lowercase().starts_with("ms-screensketch:") => {
             handle_uri(a, m.t0)
@@ -261,7 +292,7 @@ fn handle_uri(u: &str, t0: u64) {
             start_capture(req, 0, t0);
         }
         Ok(Request::Shell { mode, delay_seconds, .. }) => {
-            let last = with_app(|a| a.settings.last_mode.clone()).flatten();
+            let last = settings().last_mode.clone();
             let mode = mode.unwrap_or(match last.as_deref() {
                 Some("window") => Mode::Window,
                 Some("freeform") => Mode::Freeform,
@@ -330,20 +361,19 @@ fn on_overlay_done() {
             let copied = clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
             metrics::event("clipboard_set", &[("mouseup_to_clipboard_ms", clip_ms), ("ok", copied as i32 as f64), ("w", frame.width as f64), ("h", frame.height as f64)]);
-            let (auto_save, dir, id) = with_app(|a| {
-                a.settings.last_mode = Some(
-                    match mode {
-                        Mode::Window => "window",
-                        Mode::Freeform => "freeform",
-                        _ => "rectangle",
-                    }
-                    .into(),
-                );
-                let _ = a.settings.save(&a.settings_path);
+            let mode_name = match mode {
+                Mode::Window => "window",
+                Mode::Freeform => "freeform",
+                _ => "rectangle",
+            };
+            update_settings(|s| s.last_mode = Some(mode_name.into()));
+            let st = settings();
+            let id = with_app(|a| {
                 a.captures.push(PathBuf::new());
-                (a.settings.auto_save_screenshots, screenshots_dir(&a.settings), a.captures.len() - 1)
+                a.captures.len() - 1
             })
             .unwrap();
+            let (auto_save, dir) = (st.auto_save_screenshots, screenshots_dir(&st));
             let api_corr = api.map(|c| (c.redirect, c.correlation));
             let h = hwnd.0 as isize;
             std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));
@@ -447,6 +477,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             clipboard::release();
             LRESULT(0)
         }
+        WM_APP_SETTINGS => {
+            crate::editor::theme_changed();
+            LRESULT(0)
+        }
         WM_SETTINGCHANGE => {
             crate::editor::theme_changed();
             LRESULT(0)
@@ -455,17 +489,34 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
+static SETTINGS: std::sync::Mutex<Option<(Settings, PathBuf)>> = std::sync::Mutex::new(None);
+
+/// A copy of the current settings. Safe from any thread.
 pub fn settings() -> Settings {
-    with_app(|a| a.settings.clone()).unwrap_or_default()
+    SETTINGS.lock().unwrap().as_ref().map(|s| s.0.clone()).unwrap_or_default()
 }
 
+/// Changes, saves and applies settings. Safe from any thread; side effects
+/// that need the main thread are posted to the resident window.
 pub fn update_settings(f: impl FnOnce(&mut Settings)) {
-    with_app(|a| {
-        f(&mut a.settings);
-        let _ = a.settings.save(&a.settings_path);
-        apply_theme(&a.settings);
-        registration::set_start_at_login(a.settings.start_at_login);
-    });
+    let (start, changed) = {
+        let mut g = SETTINGS.lock().unwrap();
+        let Some((s, path)) = g.as_mut() else { return };
+        let before = s.clone();
+        f(s);
+        if *s == before {
+            return;
+        }
+        let _ = s.save(path);
+        apply_theme(s);
+        (s.start_at_login, s.start_at_login != before.start_at_login || s.theme != before.theme)
+    };
+    if changed {
+        registration::set_start_at_login(start);
+        unsafe {
+            let _ = PostMessageW(Some(resident_hwnd()), WM_APP_SETTINGS, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 pub fn resident_hwnd() -> HWND {

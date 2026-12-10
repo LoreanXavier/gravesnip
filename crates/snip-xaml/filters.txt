@@ -98,3 +98,10 @@ Microsoft.UI.Xaml.Controls.NumberBox
 Microsoft.UI.Xaml.Controls.ColorPicker
 Microsoft.UI.Xaml.Controls.ColorChangedEventArgs
 Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider
+Microsoft.UI.Xaml.Controls.NumberBoxValueChangedEventArgs
+Microsoft.UI.Xaml.Controls.NumberBoxSpinButtonPlacementMode
+Windows.UI.Xaml.Controls.UIElementCollection
+Windows.UI.Xaml.Documents.Run
+Windows.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs
+Windows.UI.Xaml.IFrameworkElement2
+Windows.Foundation.IClosable

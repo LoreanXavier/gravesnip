@@ -1,16 +1,9 @@
-//! UI strings, typed by hand per locale. The keys are ours; the wording
-//! follows the original app for en-US and tr-TR.
+//! UI strings, typed by hand per locale. The keys are ours. en-US wording
+//! follows the original app; tr-TR is our own translation in Microsoft's
+//! Turkish terminology, because the original ships no tr-TR strings on the
+//! reference machine (see docs/decisions.md).
 
 use std::sync::OnceLock;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum S {
-    ToastSnipTitle,
-    ToastSnipBody,
-    ToastSnipSavedBody,
-    ToastVideoTitle,
-    ToastVideoBody,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -21,10 +14,12 @@ pub enum Lang {
 pub fn lang() -> Lang {
     static L: OnceLock<Lang> = OnceLock::new();
     *L.get_or_init(|| {
-        let mut buf = [0u16; 85];
-        let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut buf) };
-        let name = String::from_utf16_lossy(&buf[..(n.max(1) as usize - 1)]);
-        if name.to_ascii_lowercase().starts_with("tr") {
+        if let Ok(v) = std::env::var("SNIP_RS_LANG") {
+            return if v.starts_with("tr") { Lang::Tr } else { Lang::En };
+        }
+        let n = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+        // PRIMARYLANGID 0x1F is Turkish
+        if n & 0x3FF == 0x1F {
             Lang::Tr
         } else {
             Lang::En
@@ -32,29 +27,118 @@ pub fn lang() -> Lang {
     })
 }
 
-pub fn tr(s: S) -> &'static str {
-    match lang() {
-        Lang::En => en(s),
-        Lang::Tr => tr_tr(s),
-    }
+macro_rules! strings {
+    ($($k:ident => $en:expr, $tr:expr;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[allow(dead_code)]
+        pub enum S { $($k),* }
+        pub fn tr(s: S) -> &'static str {
+            match (lang(), s) {
+                $((Lang::En, S::$k) => $en, (Lang::Tr, S::$k) => $tr,)*
+            }
+        }
+    };
 }
 
-fn en(s: S) -> &'static str {
-    match s {
-        S::ToastSnipTitle => "Snip copied to clipboard",
-        S::ToastSnipBody => "Select here to mark up and share.",
-        S::ToastSnipSavedBody => "Select here to mark up and share. Saved to Screenshots.",
-        S::ToastVideoTitle => "Screen recording saved",
-        S::ToastVideoBody => "Select here to view and share.",
-    }
-}
+strings! {
+    AppName => "snip-rs", "snip-rs";
+    On => "On", "Açık";
+    Off => "Off", "Kapalı";
+    Back => "Back", "Geri";
 
-fn tr_tr(s: S) -> &'static str {
-    match s {
-        S::ToastSnipTitle => "Ekran alıntısı panoya kopyalandı",
-        S::ToastSnipBody => "İşaretlemek ve paylaşmak için burayı seçin.",
-        S::ToastSnipSavedBody => "İşaretlemek ve paylaşmak için burayı seçin. Ekran Görüntüleri klasörüne kaydedildi.",
-        S::ToastVideoTitle => "Ekran kaydı kaydedildi",
-        S::ToastVideoBody => "Görüntülemek ve paylaşmak için burayı seçin.",
-    }
+    // Toasts
+    ToastSnipTitle => "Screenshot copied to clipboard", "Ekran görüntüsü panoya kopyalandı";
+    ToastSnipBody => "Select here to mark up and share.", "İşaretlemek ve paylaşmak için burayı seçin.";
+    ToastSnipSavedBody => "Automatically saved to screenshots folder.", "Ekran görüntüleri klasörüne otomatik olarak kaydedildi.";
+    ToastSaveFailedTitle => "Screenshot wasn't automatically saved", "Ekran görüntüsü otomatik olarak kaydedilmedi";
+    ToastSaveFailedBody => "Your screenshot was still copied to the clipboard.", "Ekran görüntünüz yine de panoya kopyalandı.";
+    ToastVideoTitle => "Screen recording saved", "Ekran kaydı kaydedildi";
+    ToastVideoBody => "Select here to view and share.", "Görüntülemek ve paylaşmak için burayı seçin.";
+
+    // Settings page
+    Settings => "Settings", "Ayarlar";
+    SecSnipping => "Snipping", "Ekran alıntısı alma";
+    AutoCopy => "Automatically copy changes", "Değişiklikleri otomatik olarak kopyala";
+    AutoCopyShotSub => "Edits to your screenshot are automatically copied to your clipboard", "Ekran görüntünüzde yaptığınız düzenlemeler otomatik olarak panonuza kopyalanır";
+    AutoSaveShots => "Automatically save original screenshots", "Orijinal ekran görüntülerini otomatik olarak kaydet";
+    ShotsSavedTo => "Screenshots are saved to", "Ekran görüntülerinin kaydedildiği yer";
+    Change => "Change", "Değiştir";
+    OpenFolder => "Open folder", "Klasörü aç";
+    AskSaveShots => "Ask to save edited screenshots", "Düzenlenen ekran görüntülerini kaydetmeyi sor";
+    MultiWindows => "Multiple windows", "Birden çok pencere";
+    MultiWindowsSub => "Open new screenshots in different windows", "Yeni ekran görüntülerini farklı pencerelerde aç";
+    AddBorder => "Add border to each screenshot", "Her ekran görüntüsüne kenarlık ekle";
+    BorderColor => "Color", "Renk";
+    BorderThickness => "Thickness", "Kalınlık";
+    Hdr => "HDR screenshot color corrector", "HDR ekran görüntüsü renk düzelticisi";
+    HdrSub => "Adjusts colors for screenshots taken on HDR monitors", "HDR monitörlerde alınan ekran görüntülerinin renklerini ayarlar";
+    SecRecording => "Screen recording", "Ekran kaydı";
+    AutoCopyRecSub => "Edits to your screen recording are automatically copied to your clipboard", "Ekran kaydınızda yaptığınız düzenlemeler otomatik olarak panonuza kopyalanır";
+    AutoSaveRecs => "Automatically save original screen recordings", "Orijinal ekran kayıtlarını otomatik olarak kaydet";
+    RecsSavedTo => "Screen recordings are saved to", "Ekran kayıtlarının kaydedildiği yer";
+    AskSaveRecs => "Ask to save edited screen recordings", "Düzenlenen ekran kayıtlarını kaydetmeyi sor";
+    MicDefault => "Include microphone input by default when a screen recording starts", "Ekran kaydı başladığında mikrofon girişini varsayılan olarak dahil et";
+    SysAudioDefault => "Include system audio by default when a screen recording starts", "Ekran kaydı başladığında sistem sesini varsayılan olarak dahil et";
+    SecShortcuts => "Shortcuts", "Kısayollar";
+    PrintScreen => "Use the Print screen key to open snip-rs", "snip-rs'i açmak için Print Screen tuşunu kullan";
+    ChangeInWindows => "Change in Windows settings", "Windows ayarlarında değiştir";
+    SecAppearance => "Appearance", "Görünüm";
+    AppTheme => "App theme", "Uygulama teması";
+    Light => "Light", "Açık";
+    Dark => "Dark", "Koyu";
+    UseSystem => "Use system setting", "Sistem ayarını kullan";
+    AboutApp => "About this app", "Bu uygulama hakkında";
+    SendFeedback => "Send feedback", "Geri bildirim gönder";
+    License => "License", "Lisans";
+    SourceCode => "Source code", "Kaynak kodu";
+    Unaffiliated => "Not affiliated with Microsoft.", "Microsoft ile bağlantılı değildir.";
+
+    // Our additions: recording quality
+    RecQuality => "Recording quality", "Kayıt kalitesi";
+    RecQualitySub => "Resolution, frame rate and format of new screen recordings", "Yeni ekran kayıtlarının çözünürlüğü, kare hızı ve biçimi";
+    Resolution => "Resolution", "Çözünürlük";
+    ResNative => "Same as screen", "Ekranla aynı";
+    FrameRate => "Frame rate", "Kare hızı";
+    Fps => "fps", "fps";
+    VideoFormat => "Video format", "Video biçimi";
+    Quality => "Quality", "Kalite";
+    QStandard => "Standard", "Standart";
+    QHigh => "High", "Yüksek";
+    QMaximum => "Maximum", "En yüksek";
+    QCustom => "Custom bitrate", "Özel bit hızı";
+    Bitrate => "Video bitrate (kbps)", "Video bit hızı (kbps)";
+    AudioQuality => "Audio bitrate", "Ses bit hızı";
+    ShowCursor => "Show mouse pointer in recordings", "Kayıtlarda fare işaretçisini göster";
+
+    // Our additions: app behaviour
+    SecStartup => "Startup and updates", "Başlangıç ve güncellemeler";
+    StartAtLogin => "Start when I sign in", "Oturum açtığımda başlat";
+    StartAtLoginSub => "Keeps the shortcut fast by having snip-rs ready in the background", "snip-rs arka planda hazır beklediği için kısayol hızlı açılır";
+    CheckUpdates => "Check for updates", "Güncellemeleri denetle";
+    CheckUpdatesSub => "Once a day, asks GitHub for a newer release. Nothing else is sent.", "Günde bir kez GitHub'dan yeni sürüm olup olmadığını sorar. Başka hiçbir şey gönderilmez.";
+    DefaultHandler => "Open snip-rs with Windows + Shift + S", "Windows + Shift + S ile snip-rs'i aç";
+    DefaultHandlerYes => "snip-rs is the screen snipping app", "Ekran alıntısı uygulaması snip-rs";
+    DefaultHandlerNo => "Another app handles screen snipping", "Ekran alıntısını başka bir uygulama açıyor";
+    SetDefault => "Set as default", "Varsayılan yap";
+
+    // Home page
+    New => "New", "Yeni";
+    PressToSnip => "to start a snip", "tuşlarına basarak ekran alıntısı alın";
+    PressToRecord => "to start a recording", "tuşlarına basarak kayıt başlatın";
+    Press => "Press", "";
+    MoreOptions => "See more", "Daha fazlasını görüntüle";
+    NewTip => "New screenshot (Ctrl + N)", "Yeni ekran görüntüsü (Ctrl + N)";
+    NewRecordTip => "New recording (Ctrl + N)", "Yeni kayıt (Ctrl + N)";
+    SnipMode => "Snip", "Alıntı";
+    RecordMode => "Record", "Kaydet";
+    SnippingMode => "Snipping mode", "Ekran alıntısı modu";
+    ModeRectangle => "Rectangle", "Dikdörtgen";
+    ModeWindow => "Window", "Pencere";
+    ModeFullscreen => "Full screen", "Tam ekran";
+    ModeFreeform => "Freeform", "Serbest biçim";
+    Delay => "Delay", "Gecikme";
+    NoDelay => "No delay", "Gecikme yok";
+    DelaySeconds => "{0}-second delay", "{0} saniye gecikme";
+    TextExtractor => "Text extractor", "Metin ayıklayıcı";
+    OpenFile => "Open file", "Dosya aç";
 }

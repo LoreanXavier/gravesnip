@@ -6,6 +6,7 @@ mod capture;
 mod clipboard;
 mod design;
 mod diagnose;
+mod dialogs;
 mod editor;
 mod glyphs;
 mod imaging;
@@ -18,6 +19,7 @@ mod sharing;
 mod strings;
 mod theme;
 mod toast;
+mod ui;
 mod watchdog;
 
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};

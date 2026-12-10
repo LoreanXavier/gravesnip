@@ -185,6 +185,7 @@ dependencies = [
  "serde",
  "serde_json",
  "snip-core",
+ "snip-xaml",
  "windows",
  "windows-core",
  "windows-numerics",
