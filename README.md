@@ -20,6 +20,13 @@ each feature of the original and whether snip-rs has it.
 It is not affiliated with or endorsed by Microsoft. Snipping Tool is a trademark of Microsoft. This repository holds
 no Microsoft code, icons, images, sounds, fonts or strings.
 
+<p align="center">
+  <img src="docs/benchmark.svg" alt="Measured hotkey-to-overlay time and size on disk of snip-rs and the installed Snipping Tool" width="880">
+</p>
+
+The chart only shows metrics measured for both apps with the same method. Data: [docs/benchmarks.json](docs/benchmarks.json),
+generator: `python -I tools/bench_chart.py`.
+
 ## Win+Shift+S and Print Screen
 
 Windows sends Win+Shift+S, and Print Screen when "Use the Print screen key to open screen capture" is on, to whichever
