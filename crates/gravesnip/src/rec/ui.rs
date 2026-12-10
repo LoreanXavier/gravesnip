@@ -1042,25 +1042,33 @@ fn toggle_mic() {
 // devices with the chosen one marked), in its own layered window so it is
 // excluded from capture like the bar.
 
-fn menu_rows(s: &Session) -> Vec<MenuRow> {
+fn menu_rows(mics: usize) -> Vec<MenuRow> {
     let mut v = vec![MenuRow::Mute, MenuRow::Sep];
-    v.extend((0..s.mics.len()).map(MenuRow::Mic));
+    v.extend((0..mics).map(MenuRow::Mic));
     v
 }
 
-/// Menu size and row rects in physical pixels.
 fn menu_layout(s: &Session) -> (i32, i32, Vec<(MenuRow, Rect)>) {
-    let dpi = s.monitor.dpi;
+    let names: Vec<String> = s.mics.iter().map(|m| m.name.clone()).collect();
+    layout_menu(&s.dwrite, s.monitor.dpi, &names)
+}
+
+/// Menu size and row rects in physical pixels for these device names.
+fn layout_menu(
+    dw: &IDWriteFactory,
+    dpi: u32,
+    names: &[String],
+) -> (i32, i32, Vec<(MenuRow, Rect)>) {
     let p = |v: f64| to_px(v, dpi);
     let widest = std::iter::once(crate::strings::tr(crate::strings::S::OvMute).to_string())
-        .chain(s.mics.iter().map(|m| m.name.clone()))
-        .map(|t| measure(&s.dwrite, &t, p(14.0) as f32))
+        .chain(names.iter().cloned())
+        .map(|t| measure(dw, &t, p(14.0) as f32))
         .fold(0f32, f32::max);
     let w = p((12.0 + 28.0 + 24.0 + widest as f64 * 96.0 / dpi as f64).max(120.0));
     let pad = p(Bar::MENU_PAD);
     let mut y = pad;
     let mut rows = Vec::new();
-    for r in menu_rows(s) {
+    for r in menu_rows(names.len()) {
         let h = if r == MenuRow::Sep {
             p(Bar::MENU_SEP)
         } else {
@@ -1520,5 +1528,79 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bar with the mic dropdown and its open menu render (offscreen,
+    /// no window): rows Mute, a 3 px separator, then each device; the
+    /// picked device has the accent mark. Set GRAVESNIP_TEST_BAR_PNG=<dir>
+    /// to keep the PNGs.
+    #[test]
+    fn mic_dropdown_and_menu_render() {
+        let dir = std::env::var_os("GRAVESNIP_TEST_BAR_PNG")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join(format!("gs-bar-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
+        }
+        test_snapshots(Some(dir.clone()));
+        let d2d =
+            unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
+                .unwrap();
+        let dw =
+            unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }.unwrap();
+        let names = vec![
+            "Microphone (A)".to_string(),
+            "Headset Microphone (B)".to_string(),
+        ];
+        let (w, h, rows) = layout_menu(&dw, 96, &names);
+        let kinds: Vec<MenuRow> = rows.iter().map(|r| r.0).collect();
+        assert_eq!(
+            kinds,
+            [
+                MenuRow::Mute,
+                MenuRow::Sep,
+                MenuRow::Mic(0),
+                MenuRow::Mic(1)
+            ]
+        );
+        assert_eq!(rows[1].1.height(), 3);
+        assert_eq!(rows[2].1.height(), 36);
+        assert_eq!(h, 4 + 36 + 3 + 36 + 36 + 4);
+        present(HWND::default(), "test-mic-menu", &d2d, w, h, |rt| {
+            paint_menu(rt, &dw, 96, w, h, &rows, &names, true, Some(1), None)
+        });
+        let (bw, bh, buttons) = bar_layout(96, true);
+        let mic = buttons.iter().find(|b| b.0 == Btn::Mic).unwrap().1;
+        assert_eq!(mic.width(), to_px(Bar::MIC_MULTI, 96));
+        let view = BarView {
+            elapsed: 0,
+            paused: false,
+            starting: false,
+            mic: true,
+            sys: false,
+            multi_mic: true,
+            hover: None,
+            pressed: None,
+            dw: &dw,
+        };
+        present(HWND::default(), "test-bar", &d2d, bw, bh, |rt| {
+            paint_bar(rt, &view, 96)
+        });
+        test_snapshots(None);
+        for n in ["test-mic-menu.png", "test-bar.png"] {
+            assert!(dir.join(n).exists(), "{n}");
+        }
+        if std::env::var_os("GRAVESNIP_TEST_BAR_PNG").is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
