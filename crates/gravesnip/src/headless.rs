@@ -85,5 +85,12 @@ mod tests {
     #[test]
     fn the_desktop_name_is_readable() {
         assert!(desktop_name().is_some_and(|n| !n.is_empty()));
+        // Under tests/harness/run-hidden.ps1 this names the hidden desktop
+        // (shown with --nocapture), which alone makes `active` true.
+        println!(
+            "desktop {:?}, test run {}",
+            desktop_name(),
+            !is_visible_desktop(desktop_name())
+        );
     }
 }
