@@ -83,7 +83,7 @@ how Win+Shift+S reaches it. Before deleting the folder, run `snip-rs.exe --unreg
   Windows 11 PCs. To check, run `Get-AppxPackage Microsoft.UI.Xaml.2.8` in PowerShell.
 
 If the package is missing, Win+Shift+S and the capture overlay still work, but the main window, the editor and the
-settings cannot open; snip-rs says so instead of opening them. To install the package, run
+settings cannot open. Opening the main window or the settings then shows a message about the missing package. To install the package, run
 `winget install Microsoft.UI.Xaml.2.8`, or get `Microsoft.UI.Xaml.2.8.x64.appx` from Microsoft's
 [microsoft-ui-xaml v2.8.6 release](https://github.com/microsoft/microsoft-ui-xaml/releases/tag/v2.8.6) and open it.
 
@@ -105,7 +105,7 @@ thumbnail).
 
 | | snip-rs | Snipping Tool |
 |---|---|---|
-| Mouse-up to image on the clipboard, 2560x1440 | 21.4 ms (median of 8) | 66 ms |
+| Mouse-up to image on the clipboard, 2560x1440 | 21.4 ms (median of 8) | TODO |
 | Same, 4K (synthetic, 50 ms budget) | 27.4 ms median, 33.2 ms max | TODO |
 | Shortcut to visible overlay | 73.6 ms (median of 8) | 122.8 ms (median of 8) |
 

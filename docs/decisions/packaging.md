@@ -9,13 +9,13 @@ Branch feat/packaging, 2026-12-10. Newest at the bottom of each section.
 - **What it carries.** build.rs now also writes `resources.pri` into `OUT_DIR`, and the exe embeds it with `include_bytes!`, plus `res/app-256.png`. `--install` writes them as `resources.pri` and `app.png` (the toast icon `registration::register_at` looks for). If makepri is missing, the embedded pri is empty: install logs it and skips it, and `package.ps1` refuses to package.
 - **Steps.** Stop a running resident (`--quit` over the pipe, then wait up to 5 s for the mutex), copy the exe (a locked exe is renamed to `snip-rs.exe.old<n>` first), write the resources, delete a stray `portable.txt`, `registration::register_at` with the installed path, the Run entry if `start_at_login` is on (default on), a Start menu shortcut via IShellLink, then the Uninstall entry: DisplayName, DisplayVersion, Publisher LoreanXavier, DisplayIcon, InstallLocation, UninstallString, QuietUninstallString, URLInfoAbout, NoModify, NoRepair, EstimatedSize (KB). A non-quiet install then starts the installed copy, which shows the first-run handler prompt. `--quiet` starts nothing and shows no dialogs, so winget's silent install leaves the user's screen alone. Progress and errors go to `install.log` in the data folder.
 - **registration.rs** now takes the registry root and the exe path (`register_at`, `unregister_at`, `set_start_at_login_at`). The old functions wrap them with HKCU and the current exe, so callers did not change.
-- **Uninstall.** It unregisters, removes `Software\LoreanXavier` if that is now empty, the Uninstall key, the shortcut and the Run entry, and deletes the program folder. It only ever deletes the computed install folder, and only if that folder is named `snip-rs`, never "the folder the exe is in". Settings stay unless `--purge` is given; `--purge` never removes a drive root.
-- **Deleting the running exe.** `MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT)` needs admin rights (it writes to HKLM), so it is out. Instead, a hidden `cmd.exe` (CREATE_NO_WINDOW, working folder %TEMP%) retries `rmdir /s /q` once a second, via ping, for up to 15 s, and our process exits right away. Measured: the folder is gone within 3 s.
+- **Uninstall.** It unregisters, removes `Software\LoreanXavier` if that is now empty, the Uninstall key, the shortcut and the Run entry, and deletes the program folder. It only ever deletes the computed install folder, and only if that folder is named `snip-rs`, never "the folder the exe is in". Settings stay unless `--purge` is given. `--purge` only removes a data folder named `snip-rs`; an override with another name (say, `%TEMP%`) is left alone and logged.
+- **Deleting the running exe.** `MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT)` needs admin rights (it writes to HKLM), so it is out. Instead, a hidden `cmd.exe` (CREATE_NO_WINDOW, working folder %TEMP%) retries `rmdir /s /q` once a second, via ping, for up to 15 s, and it is started only after the "removed" dialog closes, right before our process exits. Measured with `--quiet`: the folder is gone within 3 s. A first version started the helper before the dialog, so an interactive uninstall (Settings > Apps, which runs `UninstallString` without `--quiet`) could outlast the helper's 15 s while the dialog held the exe; fixed.
 - **No Start menu AUMID property.** Toasts already get their identity from `HKCU\Software\Classes\AppUserModelId\LoreanXavier.snip-rs`, and the process does not set an explicit AUMID. Putting one on the shortcut alone could split taskbar grouping, so the shortcut has none.
 - **Test overrides.** These are read only in `main`/`Layout::from_env`; the core functions take a `Layout`.
   - `SNIP_RS_INSTALL_ROOT=<dir>` stands in for `%LOCALAPPDATA%` (programs and data) and for the Start menu.
   - `SNIP_RS_REG_ROOT=<subkey>` replaces HKCU with `HKCU\<subkey>`. It defaults to `Software\snip-rs-test` whenever `SNIP_RS_INSTALL_ROOT` is set, so a test can never write the real keys by forgetting it.
-  - `SNIP_RS_INSTANCE` (already in instance.rs) keeps `--quit` away from the user's running copy.
+  - `SNIP_RS_INSTANCE` (already in instance.rs) keeps `--quit` away from the user's running copy. With `SNIP_RS_INSTALL_ROOT` set and no `SNIP_RS_INSTANCE`, the installer does not stop any resident at all.
   - When `SNIP_RS_INSTALL_ROOT` is set, a non-quiet install still does not launch the installed copy.
 
 ## Data folder (coordinator request)
@@ -28,7 +28,8 @@ Branch feat/packaging, 2026-12-10. Newest at the bottom of each section.
 - It is resolved once per process.
 - `--purge` follows the same override.
 - Checked on the hidden desktop: with `SNIP_RS_DATA_DIR` set, the resident wrote `metrics.jsonl` there, and nothing in the real `%LOCALAPPDATA%\snip-rs` changed.
-- Harness scripts should set `SNIP_RS_DATA_DIR` to a temp folder.
+- Harness scripts should set `SNIP_RS_DATA_DIR` to a temp folder whose last component is `snip-rs` (for example `%TEMP%\<test>\snip-rs`), so `--purge` can clean it.
+- `tests/overlay/multimon.ps1` line 37 still deletes `%LOCALAPPDATA%\snip-rs\overlay.hidden-test.json` directly; it needs to follow the override. On feat/editor and feat/overlay, the call sites that build data paths are the same ones routed here, so a merge brings them all to `data_dir()`. `app::local_app_data()` stays `pub`, so a new call site that bypasses the override would still compile; check for it in review.
 
 ## Portable
 
@@ -109,7 +110,7 @@ Branch feat/packaging, 2026-12-10. Newest at the bottom of each section.
 | README number | Source | Note |
 |---|---|---|
 | ours 21.4 ms mouse-up to clipboard (median of 8) | tests/results/bug2-ours.json | The brief says "21 ms avg"; the mean of the 8 runs is 21.9 ms. |
-| original 66 ms | the brief | **Mismatch.** tests/results/bug2-original.json has -1 for every run (no image within the test's window), and feature-matrix BG-02 says the original failed. 66 ms appears in docs only as MK-04, the quick-markup Capture button. Confirm before publishing. |
+| original: TODO (the brief says 66 ms) | none | **Mismatch, so left as TODO.** tests/results/bug2-original.json has -1 for every run (no image within the test's window), and feature-matrix BG-02 says the original failed; the README points readers at that file. 66 ms appears in docs only as MK-04, the quick-markup Capture button. Fill in once confirmed. |
 | 4K 27.4 ms median / 33.2 ms max, 50 ms budget | the brief | Not in docs; BG-02 says the 4K case is not measured on hardware. The README calls it synthetic. The original's 4K number is TODO. |
 | shortcut to overlay 73.6 ms vs 122.8 ms (medians of 8) | tests/results/bug2-*.json, BG-03 | The brief rounds these to 74 and 123. |
 | 100 activations, 1 process, next capture works | feature-matrix BG-01 | |
@@ -122,3 +123,4 @@ Branch feat/packaging, 2026-12-10. Newest at the bottom of each section.
 - Code signing. The exe is unsigned, so SmartScreen will warn on the setup download.
 - winget `Icons`, once the publisher is verified.
 - Git needs `-c core.longpaths=true` in this worktree, because the winget manifest paths pass MAX_PATH.
+- The feature-matrix rows IN-04, IN-05, IN-07, IN-08 and AD-10 are updated, but the summary line at the top is not: other branches edit it too. With these rows it becomes 56 implemented and 21 passing, and its "Code state" commit is stale.

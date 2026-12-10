@@ -4,7 +4,7 @@
 - Test: the test that proves the row, as area::name; names containing ::tests:: are snip-core unit tests and bugs::* are the scripts in tests/bugs, everything else is planned.
 - Passing: y only when that test exists today and passes on our build.
 
-Summary: 215 rows, 56 implemented, 8 external, 21 passing. Code state: commit e445d67. Reference build: Snipping Tool 11.2610.23.0 (see docs/environment.md).
+Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e445d67. Reference build: Snipping Tool 11.2610.23.0 (see docs/environment.md).
 
 ## Activation and shortcuts
 

@@ -273,13 +273,14 @@ pub fn install(l: &Layout, src: &Path) -> Result<(), String> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Removal {
     Done,
-    /// The running exe is inside the folder; a helper deletes it after we exit.
+    /// The running exe is inside the folder: the caller must call
+    /// `schedule_delete` right before exiting (after any dialog).
     Deferred,
 }
 
 /// Removes an installation. `running` is the current exe: if it lives in
-/// the install folder, the folder is deleted by a short-lived `cmd` after
-/// this process exits.
+/// the install folder, everything else is removed and `Removal::Deferred`
+/// tells the caller to schedule the folder's deletion.
 pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, String> {
     registration::unregister_at(l.root);
     unsafe {
@@ -288,9 +289,12 @@ pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, Str
     }
     registration::delete_tree(l.root, UNINSTALL_KEY);
     let _ = std::fs::remove_file(l.shortcut());
-    // Never a drive root, whatever SNIP_RS_DATA_DIR says.
-    if purge && l.data_dir.parent().is_some() {
+    // Only a folder named snip-rs, whatever SNIP_RS_DATA_DIR says, so a
+    // stray override (say, %TEMP%) is never wiped.
+    if purge && l.data_dir.file_name().is_some_and(|n| n == APP_NAME) {
         let _ = std::fs::remove_dir_all(&l.data_dir);
+    } else if purge {
+        l.log("--purge skipped: the data folder is not named snip-rs");
     } else {
         l.log("uninstalled; settings kept");
     }
@@ -322,14 +326,13 @@ pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, Str
             };
         }
     }
-    schedule_delete(dir).map_err(|e| format!("schedule delete: {e}"))?;
     Ok(Removal::Deferred)
 }
 
 /// A running exe cannot delete itself, and MoveFileEx's delete-on-reboot
 /// needs admin rights. A hidden cmd waits a few seconds (ping) for us to
 /// exit, then removes the folder.
-fn schedule_delete(dir: &Path) -> std::io::Result<()> {
+pub fn schedule_delete(dir: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let d = dir.display().to_string();
@@ -382,6 +385,13 @@ pub fn unless_xaml_failed(open: fn()) {
 
 /// Stops a running resident so its exe can be replaced or deleted.
 fn stop_resident() {
+    // A test install (SNIP_RS_INSTALL_ROOT) without its own instance name
+    // would otherwise quit the user's real copy.
+    if std::env::var_os("SNIP_RS_INSTALL_ROOT").is_some()
+        && std::env::var_os("SNIP_RS_INSTANCE").is_none()
+    {
+        return;
+    }
     if crate::instance::try_acquire().is_some() {
         return;
     }
@@ -437,9 +447,16 @@ pub fn from_args(args: &[String]) -> Option<i32> {
     stop_resident();
     if do_uninstall {
         return Some(match uninstall(&layout, has("--purge"), &exe) {
-            Ok(_) => {
+            Ok(r) => {
                 if !quiet {
                     message(tr(S::UninstallDone), MB_ICONINFORMATION);
+                }
+                // Only now: the helper gives up after ~15 s, and the exe
+                // stays locked while the dialog is open.
+                if r == Removal::Deferred {
+                    if let Err(e) = schedule_delete(&layout.install_dir) {
+                        layout.log(&format!("schedule delete: {e}"));
+                    }
                 }
                 0
             }
