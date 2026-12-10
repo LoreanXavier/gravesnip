@@ -189,7 +189,8 @@ fn set_kind(record: bool) {
 }
 
 fn with_root(f: impl Fn(&x::FrameworkElement)) {
-    let roots: Vec<x::FrameworkElement> = ROOT.with(|r| r.borrow().iter().map(|(_, e)| e.clone()).collect());
+    let roots: Vec<x::FrameworkElement> =
+        ROOT.with(|r| r.borrow().iter().map(|(_, e)| e.clone()).collect());
     for root in &roots {
         f(root);
     }
@@ -203,7 +204,12 @@ fn with_main(f: impl FnOnce(&x::FrameworkElement)) {
 
 /// The page of a window built here (main or extra editor window).
 pub fn page(hwnd: HWND) -> Option<x::FrameworkElement> {
-    ROOT.with(|r| r.borrow().iter().find(|(h, _)| *h == hwnd.0 as isize).map(|(_, e)| e.clone()))
+    ROOT.with(|r| {
+        r.borrow()
+            .iter()
+            .find(|(h, _)| *h == hwnd.0 as isize)
+            .map(|(_, e)| e.clone())
+    })
 }
 
 /// Makes sure the main window exists; returns it.

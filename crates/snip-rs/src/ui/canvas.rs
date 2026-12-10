@@ -139,7 +139,7 @@ fn premultiply(f: &Frame) -> Vec<u8> {
     let mut out = Vec::with_capacity((f.width * f.height * 4) as usize);
     for y in 0..f.height as usize {
         let row = &f.bgra[y * f.stride as usize..y * f.stride as usize + f.width as usize * 4];
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             let a = px[3] as u32;
             if a == 255 {
                 out.extend_from_slice(px);
@@ -157,7 +157,7 @@ fn premultiply(f: &Frame) -> Vec<u8> {
 }
 
 fn unpremultiply(px: &mut [u8]) {
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         let a = p[3] as u32;
         if a != 0 && a != 255 {
             for c in &mut p[..3] {
@@ -567,6 +567,7 @@ impl Surface {
 
     /// What `present` would show, drawn offscreen at `w` x `h` physical
     /// pixels over `bg` (for checks where the swap chain can't be read).
+    #[allow(clippy::too_many_arguments)]
     pub fn snapshot(
         &mut self,
         view: &View,

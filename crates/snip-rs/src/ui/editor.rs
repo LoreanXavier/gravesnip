@@ -1361,24 +1361,23 @@ fn on_key(h: isize, k: i32) -> bool {
         w.sync_tools();
         true
     })
-    .unwrap_or_else(|| {
-        // Commands that open modal dialogs run outside the borrow.
-        false
-    }) || match (m.ctrl, k) {
-        (true, 83) => {
-            super::editor_cmds::save_as(h);
-            true
+    // Commands that open modal dialogs run outside the borrow.
+    .unwrap_or(false)
+        || match (m.ctrl, k) {
+            (true, 83) => {
+                super::editor_cmds::save_as(h);
+                true
+            }
+            (true, 79) => {
+                super::editor_cmds::open_file(h);
+                true
+            }
+            (true, 80) => {
+                super::editor_cmds::print(h);
+                true
+            }
+            _ => false,
         }
-        (true, 79) => {
-            super::editor_cmds::open_file(h);
-            true
-        }
-        (true, 80) => {
-            super::editor_cmds::print(h);
-            true
-        }
-        _ => false,
-    }
 }
 
 fn ensure_rendering() {

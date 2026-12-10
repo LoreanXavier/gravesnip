@@ -295,14 +295,16 @@ fn print_frame(owner: HWND, f: &Frame) -> windows::core::Result<()> {
         };
         let mut ok = StartDocW(dc, &doc) > 0 && StartPage(dc) > 0;
         if ok {
-            let mut bmi = BITMAPINFO::default();
-            bmi.bmiHeader = BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: f.width as i32,
-                biHeight: -(f.height as i32),
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: f.width as i32,
+                    biHeight: -(f.height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             SetStretchBltMode(dc, HALFTONE);
