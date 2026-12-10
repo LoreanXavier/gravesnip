@@ -614,6 +614,15 @@ pub unsafe fn separator(cx: &Ctx, r: &Rect) {
     fill(cx.rt, rf(r), 0.0, cx.pal.separator());
 }
 
+/// The keyboard focus visual around `r` (flyout swatches and slider).
+pub unsafe fn focus_ring(cx: &Ctx, r: &Rect, radius: f64) {
+    let l = Look {
+        focused: true,
+        ..Default::default()
+    };
+    focus(cx, r, l, radius);
+}
+
 unsafe fn focus(cx: &Ctx, r: &Rect, l: Look, radius: f64) {
     if !l.focused {
         return;

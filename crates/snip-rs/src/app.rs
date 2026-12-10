@@ -535,7 +535,10 @@ fn on_overlay_done() {
                 Mode::Freeform => "freeform",
                 _ => "rectangle",
             };
-            update_settings(|s| s.last_mode = Some(mode_name.into()));
+            // Quiet test runs share the user's settings file: leave it.
+            if !quiet {
+                update_settings(|s| s.last_mode = Some(mode_name.into()));
+            }
             let st = settings();
             let id = with_app(|a| {
                 a.captures.push(PathBuf::new());

@@ -353,6 +353,10 @@ struct State {
     focus: Option<Id>,
     /// The keyboard moved the pointer (arrow keys): draw our own crosshair.
     kbd: bool,
+    /// Window mode: the window the arrow keys picked (index in `windows`).
+    win_pick: Option<usize>,
+    /// Keyboard focus inside an open colour flyout (a swatch or the slider).
+    fly_focus: Option<Hot>,
     /// Shift held, from key messages (posted test input has no key state).
     shift: bool,
     blur: RefCell<Vec<(usize, Rect, Frame)>>,
@@ -402,6 +406,17 @@ pub fn register_class() {
 
 /// Visible top level windows in z-order, for window mode hit testing.
 fn top_windows(exclude: &[HWND]) -> Vec<(HWND, Rect)> {
+    // Test hook: `SNIP_RS_TEST_WINDOWS="x,y,w,h;..."` (top first) stands in
+    // for the desktop's windows; a hidden test desktop has almost none.
+    if let Ok(s) = std::env::var("SNIP_RS_TEST_WINDOWS") {
+        return s
+            .split(';')
+            .filter_map(|p| {
+                let n: Vec<i32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (n.len() == 4).then(|| (HWND::default(), Rect::xywh(n[0], n[1], n[2], n[3])))
+            })
+            .collect();
+    }
     unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> windows::core::BOOL {
         let v = &mut *(lp.0 as *mut Vec<(HWND, Rect)>);
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
@@ -533,6 +548,8 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         hint: None,
         focus: None,
         kbd: false,
+        win_pick: None,
+        fly_focus: None,
         shift: false,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
@@ -620,6 +637,7 @@ fn reset_selection(st: &mut State) {
     st.sel = None;
     st.drag = Drag::None;
     st.path.clear();
+    st.win_pick = None;
     st.phase = Phase::Select;
     st.ink.clear();
     st.live = None;
@@ -1173,7 +1191,11 @@ fn render(
                 );
             }
         }
-        if st.kbd && st.phase == Phase::Select && st.aux != Aux::ColorPicker {
+        if st.kbd
+            && st.phase == Phase::Select
+            && st.aux != Aux::ColorPicker
+            && sel_mode(st) != Mode::Window
+        {
             let c = Point::new(st.cur.x - origin.x, st.cur.y - origin.y);
             if full.contains(c) {
                 draw::crosshair(&cx, (c.x as f32, c.y as f32));
@@ -1827,6 +1849,9 @@ unsafe fn draw_flyout(st: &State, cx: &Ctx, f: &Flyout) {
         ),
     };
     for (i, r) in &f.swatches {
+        if st.fly_focus == Some(Hot::Swatch(*i)) {
+            draw::focus_ring(cx, r, 4.0);
+        }
         let hover = st.hover == Some(Hot::Swatch(*i));
         match colors.get(*i) {
             Some(c) => draw::swatch(cx, r, *c, *i == sel, hover),
@@ -1850,6 +1875,9 @@ unsafe fn draw_flyout(st: &State, cx: &Ctx, f: &Flyout) {
         return;
     }
     let highlighter = f.kind == FlyoutKind::Highlighter;
+    if st.fly_focus == Some(Hot::Slider) {
+        draw::focus_ring(cx, &f.slider, 4.0);
+    }
     let t = slider_t(st, highlighter);
     draw::slider(
         cx,
@@ -2006,7 +2034,7 @@ fn current_selection(st: &State) -> Option<Sel> {
                 Some(Sel::Path(st.path.clone()))
             }
         }
-        Mode::Window if st.drag == Drag::None => window_at(st, st.cur).map(Sel::Rect),
+        Mode::Window if st.drag == Drag::None => picked_window(st).map(Sel::Rect),
         Mode::Fullscreen => st
             .wins
             .iter()
@@ -2017,6 +2045,84 @@ fn current_selection(st: &State) -> Option<Sel> {
             _ => st.sel.map(Sel::Rect),
         },
     }
+}
+
+/// Window mode target: the one the arrow keys picked, else the one under
+/// the pointer.
+fn picked_window(st: &State) -> Option<Rect> {
+    if st.kbd {
+        if let Some((_, r)) = st.win_pick.and_then(|i| st.windows.get(i)) {
+            return Some(r.intersect(&st.vrect));
+        }
+    }
+    window_at(st, st.cur)
+}
+
+/// Windows the arrow keys visit, top first: those on screen.
+fn pickable_windows(st: &State) -> Vec<usize> {
+    (0..st.windows.len())
+        .filter(|&i| !st.windows[i].1.intersect(&st.vrect).is_empty())
+        .collect()
+}
+
+/// The selected swatch of a flyout.
+fn flyout_sel(st: &State, kind: FlyoutKind) -> usize {
+    match kind {
+        FlyoutKind::Pen => st.prefs.pen_color,
+        FlyoutKind::Highlighter => st.prefs.highlighter_color,
+        FlyoutKind::TextColor => st.prefs.text_color,
+        FlyoutKind::TextBg => st.prefs.text_bg.unwrap_or(prefs::HIGHLIGHTER_COLORS.len()),
+    }
+}
+
+/// Keys inside an open colour flyout: arrows move between swatches (five
+/// to a row) or change the size on the slider, Tab switches between the
+/// swatches and the slider, Enter or Space picks the swatch.
+fn flyout_key(st: &mut State, vk: u16) -> Option<Option<Outcome>> {
+    const TAB: u16 = 0x09;
+    const ENTER: u16 = 0x0D;
+    const SPACE: u16 = 0x20;
+    let f = st.flyout.as_ref()?;
+    let (kind, n, slider) = (f.kind, f.swatches.len(), f.kind.has_slider());
+    let nav = matches!(
+        vk,
+        TAB | ENTER | SPACE | keys::VK_LEFT | keys::VK_RIGHT | keys::VK_UP | keys::VK_DOWN
+    );
+    if !nav || n == 0 {
+        return None;
+    }
+    let cur = st
+        .fly_focus
+        .unwrap_or(Hot::Swatch(flyout_sel(st, kind).min(n - 1)));
+    let next = match (cur, vk) {
+        (Hot::Swatch(_), TAB) if slider => Hot::Slider,
+        (Hot::Slider, TAB) => Hot::Swatch(flyout_sel(st, kind).min(n - 1)),
+        (Hot::Swatch(i), ENTER | SPACE) => {
+            let o = activate(st, Hot::Swatch(i));
+            st.fly_focus = Some(Hot::Swatch(i));
+            return Some(o);
+        }
+        (Hot::Swatch(i), keys::VK_LEFT) => Hot::Swatch((i + n - 1) % n),
+        (Hot::Swatch(i), keys::VK_RIGHT) => Hot::Swatch((i + 1) % n),
+        (Hot::Swatch(i), keys::VK_UP) => Hot::Swatch(if i >= 5 { i - 5 } else { i }),
+        (Hot::Swatch(i), keys::VK_DOWN) => Hot::Swatch(if i + 5 < n { i + 5 } else { i }),
+        (Hot::Slider, keys::VK_LEFT | keys::VK_DOWN | keys::VK_RIGHT | keys::VK_UP) => {
+            let up = matches!(vk, keys::VK_RIGHT | keys::VK_UP);
+            let d = if up { 1.0 } else { -1.0 };
+            if kind == FlyoutKind::Highlighter {
+                let (lo, hi) = prefs::HIGHLIGHTER_SIZES;
+                st.prefs.highlighter_width = (st.prefs.highlighter_width + d).clamp(lo, hi);
+            } else {
+                let (lo, hi) = prefs::PEN_SIZES;
+                st.prefs.pen_width = (st.prefs.pen_width + d).clamp(lo, hi);
+            }
+            prefs::save(&st.prefs);
+            Hot::Slider
+        }
+        (c, _) => c,
+    };
+    st.fly_focus = Some(next);
+    Some(None)
 }
 
 fn window_at(st: &State, p: Point) -> Option<Rect> {
@@ -2614,6 +2720,7 @@ fn open_menu(st: &mut State, kind: MenuKind) {
 }
 
 fn open_flyout(st: &mut State, kind: FlyoutKind) {
+    st.fly_focus = None;
     let id = kind.anchor();
     let Some((win, anchor)) = bars(st)
         .iter()
@@ -2992,6 +3099,7 @@ fn on_down(hwnd: HWND, p: Point) -> Option<(HWND, Outcome)> {
         st.cur = p;
         st.focus = None;
         st.kbd = false;
+        st.fly_focus = None;
         if let Some(h) = hot_at(st, p) {
             st.pressed = Some(h);
             st.hint = None;
@@ -3110,6 +3218,7 @@ fn on_move(p: Point) {
         let moved = p != st.cur;
         if moved {
             st.kbd = false;
+            st.fly_focus = None;
         }
         st.cur = p;
         match st.drag {
@@ -3233,7 +3342,7 @@ fn release(st: &mut State, p: Point, t_up: std::time::Instant) -> Option<(HWND, 
                 None
             }
         }
-        (Mode::Window, _) => match window_at(st, p) {
+        (Mode::Window, _) => match picked_window(st) {
             Some(r) if markup => {
                 enter_markup(st, r);
                 None
@@ -3306,7 +3415,11 @@ fn focus_items(st: &State) -> Vec<Id> {
 /// Modes where the keyboard can draw a selection (the original's
 /// keyboard snipping: rectangle, and the text extractor) or pick a colour.
 fn keyboard_mode(st: &State) -> bool {
-    st.aux == Aux::ColorPicker || matches!(sel_mode(st), Mode::Rectangle | Mode::RectangleRecord)
+    st.aux == Aux::ColorPicker
+        || matches!(
+            sel_mode(st),
+            Mode::Rectangle | Mode::RectangleRecord | Mode::Freeform
+        )
 }
 
 /// Keyboard navigation: menus, Tab focus, the focused button, and the
@@ -3315,6 +3428,11 @@ fn nav_key(st: &mut State, vk: u16, ctrl: bool, shift: bool) -> Option<Option<Ou
     const TAB: u16 = 0x09;
     const ENTER: u16 = 0x0D;
     const SPACE: u16 = 0x20;
+    if st.flyout.is_some() {
+        if let Some(o) = flyout_key(st, vk) {
+            return Some(o);
+        }
+    }
     // An open menu: Up/Down move the highlight, Enter/Space pick, Tab
     // closes it and moves on.
     if let Some(m) = &st.menu {
@@ -3380,6 +3498,10 @@ fn nav_key(st: &mut State, vk: u16, ctrl: bool, shift: bool) -> Option<Option<Ou
                     let o = activate(st, Hot::Bar(id));
                     // A menu opened from the keyboard highlights its
                     // current (or first) entry.
+                    if let Some(f) = &st.flyout {
+                        let n = f.swatches.len().max(1);
+                        st.fly_focus = Some(Hot::Swatch(flyout_sel(st, f.kind).min(n - 1)));
+                    }
                     if let Some(m) = &st.menu {
                         let pick = m
                             .items
@@ -3420,12 +3542,72 @@ fn nav_key(st: &mut State, vk: u16, ctrl: bool, shift: bool) -> Option<Option<Ou
             st.sel = Some(keys::nudge(&sel, d, shift, &st.vrect, 2));
             return Some(None);
         }
+        let window_mode = st.phase == Phase::Select
+            && st.aux == Aux::None
+            && st.kind == Kind::Snip
+            && st.mode == Mode::Window;
+        if window_mode {
+            // Arrows walk the windows, top first: Right/Down next,
+            // Left/Up back. The first press picks the one under the pointer.
+            let list = pickable_windows(st);
+            if list.is_empty() {
+                return Some(None);
+            }
+            let here = st.windows.iter().position(|(_, r)| r.contains(st.cur));
+            let cur = if st.kbd { st.win_pick.or(here) } else { here };
+            let pos = cur.and_then(|c| list.iter().position(|x| *x == c));
+            let fwd = matches!(vk, keys::VK_RIGHT | keys::VK_DOWN);
+            let n = list.len();
+            let j = match pos {
+                None => 0,
+                Some(p) if !st.kbd => p,
+                Some(p) if fwd => (p + 1) % n,
+                Some(p) => (p + n - 1) % n,
+            };
+            st.kbd = true;
+            st.win_pick = Some(list[j]);
+            return Some(None);
+        }
         if st.phase == Phase::Select && keyboard_mode(st) {
             st.kbd = true;
             st.cur = keys::move_point(st.cur, d, &st.vrect);
+            if st.drag == Drag::Freeform {
+                st.path.push(st.cur);
+            }
             return Some(None);
         }
         return None;
+    }
+    if (vk == ENTER || vk == SPACE)
+        && st.phase == Phase::Select
+        && st.aux == Aux::None
+        && st.kind == Kind::Snip
+        && st.mode == Mode::Window
+    {
+        // Enter or Space takes the picked window (or the one under the
+        // pointer).
+        let p = st.cur;
+        return Some(release(st, p, std::time::Instant::now()).map(|(_, o)| o));
+    }
+    if (vk == ENTER || vk == SPACE)
+        && st.phase == Phase::Select
+        && st.aux == Aux::None
+        && sel_mode(st) == Mode::Freeform
+    {
+        // Freeform: Enter or Space starts drawing at the pointer, arrows
+        // draw, Enter closes the shape and takes it, Space starts over.
+        if st.drag == Drag::Freeform && st.kbd {
+            if vk == SPACE {
+                st.path = vec![st.cur];
+                return Some(None);
+            }
+            let p = st.cur;
+            return Some(release(st, p, std::time::Instant::now()).map(|(_, o)| o));
+        }
+        st.kbd = true;
+        st.drag = Drag::Freeform;
+        st.path = vec![st.cur];
+        return Some(None);
     }
     if (vk == ENTER || vk == SPACE) && st.phase == Phase::Select && keyboard_mode(st) {
         if st.aux == Aux::ColorPicker {
