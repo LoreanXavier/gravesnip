@@ -296,6 +296,35 @@ fn build() -> windows_core::Result<x::FrameworkElement> {
     }
     on_click(&root, "TextExtractor", || crate::app::post(vec!["--text".into()]));
     on_click(&root, "OpenSettings", show_settings);
+    // Ctrl+V on the landing page opens the clipboard image in the editor
+    // (the editor handles it itself once it shows an image).
+    if let Ok(el) = root.cast::<x::UIElement>() {
+        let _ = el
+            .KeyDown(|s, a| {
+                let (Some(s), Some(a)) = (s.as_ref(), a.as_ref()) else {
+                    return;
+                };
+                let ctrl =
+                    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0 };
+                if !ctrl || a.Key().map(|k| k.0).unwrap_or(0) != 86 {
+                    return;
+                }
+                let me = s.cast::<windows_core::IUnknown>().ok();
+                let Some(h) = ROOT.with(|r| {
+                    r.borrow()
+                        .iter()
+                        .find(|(_, e)| e.cast::<windows_core::IUnknown>().ok() == me)
+                        .map(|(h, _)| *h)
+                }) else {
+                    return;
+                };
+                let hwnd = HWND(h as _);
+                if !super::editor::has_doc(hwnd) && super::editor::paste(hwnd) {
+                    let _ = a.SetHandled(true);
+                }
+            })
+            .map(|r| r.forget());
+    }
     on_click(&root, "OpenFile", || {
         if let Some(p) = crate::dialogs::pick_image(main_hwnd()) {
             crate::editor::open_file(&p);

@@ -1310,6 +1310,7 @@ impl Win {
 /// Keyboard shortcuts. Returns true when handled.
 fn on_key(h: isize, k: i32) -> bool {
     let m = Win::mods();
+    let typing = with(h, |w| w.ed.editing.is_some()).unwrap_or(false);
     with(h, |w| {
         let editing = w.ed.editing.is_some();
         // While typing, the text box gets everything except these.
@@ -1406,8 +1407,20 @@ fn on_key(h: isize, k: i32) -> bool {
                 super::editor_cmds::print(h);
                 true
             }
+            (true, 86) if !typing => paste(HWND(h as _)),
             _ => false,
         }
+}
+
+/// Ctrl+V: opens the image on the clipboard in this window (as a new,
+/// unsaved image, asking to save the current one first). False when the
+/// clipboard holds no image.
+pub fn paste(hwnd: HWND) -> bool {
+    let Some(f) = crate::clipboard::get_image(hwnd) else {
+        return false;
+    };
+    load_into(hwnd, f, None);
+    true
 }
 
 fn ensure_rendering() {
