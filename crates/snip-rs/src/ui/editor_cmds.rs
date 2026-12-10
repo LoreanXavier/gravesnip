@@ -583,6 +583,12 @@ pub fn command(h: isize, c: &str) {
         "print" => print(h),
         "share" => share(h),
         "settings" => super::home::settings_from(hwnd(h)),
+        "theme" => {
+            // Test hook: force the page theme (light/dark checks).
+            if let Some(root) = super::home::page(hwnd(h)) {
+                super::set_theme(&root, arg == "dark");
+            }
+        }
         "window" => {
             // Test hook: resize the window (breakpoint checks).
             let mut it = arg.split(' ').filter_map(|v| v.parse::<i32>().ok());

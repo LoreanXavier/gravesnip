@@ -1781,7 +1781,7 @@ fn run_ops(h: isize, ops: Vec<Op>, mut shift: bool) {
                         (w.ed.view.vh * w.scale) as u32,
                     );
                     let bg = if super::is_dark() {
-                        Rgba::rgb(0x272727)
+                        Rgba::rgb(0x2C2C2C)
                     } else {
                         Rgba::rgb(0xF3F3F3)
                     };

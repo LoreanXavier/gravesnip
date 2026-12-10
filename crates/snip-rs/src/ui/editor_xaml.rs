@@ -168,7 +168,7 @@ fn tool(name: &str, tip_text: &str, content: &str, chevron: bool) -> String {
 }
 
 fn sep() -> String {
-    r#"<Rectangle Width="1" Height="24" Margin="4,0,4,0" VerticalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>"#.to_string()
+    r#"<Rectangle Width="1" Height="24" Margin="6,0,6,0" VerticalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"/>"#.to_string()
 }
 
 /// The ink toolbar in the middle of the top bar.
@@ -279,14 +279,14 @@ pub fn command_bar() -> String {
     let subtle = r#"Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0""#;
     format!(
         r#"<StackPanel {NS} x:Name="EdCmdBar" Orientation="Horizontal" VerticalAlignment="Center" Spacing="0">
-<Button x:Name="EdPaint" MinWidth="36" MaxWidth="174" Height="36" Margin="2,0,2,0" Padding="12,0,12,0" Background="Transparent" BorderThickness="0" {paint_tip}>
+<Button x:Name="EdPaint" MinWidth="36" MaxWidth="174" Height="36" Margin="2,0,2,0" Padding="12,0,9,0" Background="Transparent" BorderThickness="0" {paint_tip}>
   <StackPanel Orientation="Horizontal" Spacing="8">{paint_i}<TextBlock x:Name="EdPaintText" Text="{paint}" VerticalAlignment="Center"/></StackPanel>
 </Button>
 <Button x:Name="EdSave" {subtle} {save_tip}>{save_i}</Button>
 <Button x:Name="EdCopy" {subtle} {copy_tip}>{copy_i}</Button>
 <Button x:Name="EdShare" {subtle} {share_tip}>{share_i}</Button>
-<Rectangle Width="1" Height="24" Margin="4,0,4,0" VerticalAlignment="Center" Fill="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
-<Button x:Name="EdMore" Width="36" Height="36" Margin="2,0,10,0" Padding="0" Background="Transparent" BorderThickness="0" {more_tip}>{more_i}
+<Rectangle Width="1" Height="24" Margin="7,0,7,0" VerticalAlignment="Center" Fill="{{ThemeResource DividerStrokeColorDefaultBrush}}"/>
+<Button x:Name="EdMore" Width="36" Height="36" Margin="2,0,8,0" Padding="0" Background="Transparent" BorderThickness="0" {more_tip}>{more_i}
   <Button.Flyout><MenuFlyout Placement="BottomEdgeAlignedRight">
     <MenuFlyoutSubItem Text="{zoom}"><MenuFlyoutSubItem.Icon>{zoom_i}</MenuFlyoutSubItem.Icon>
       {z100}{zin}{zout}{zfit}
@@ -539,11 +539,11 @@ pub fn body() -> String {
     format!(
         r#"<Grid {NS} x:Name="EdBody">
 <Grid.Resources><ResourceDictionary><ResourceDictionary.ThemeDictionaries>
-  <ResourceDictionary x:Key="Dark"><SolidColorBrush x:Key="EdCanvasBg" Color="&#x23;4C3A3A3A"/><SolidColorBrush x:Key="EdSepStroke" Color="&#x23;14FFFFFF"/></ResourceDictionary>
-  <ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="EdCanvasBg" Color="&#x23;80FFFFFF"/><SolidColorBrush x:Key="EdSepStroke" Color="&#x23;14000000"/></ResourceDictionary>
+  <ResourceDictionary x:Key="Dark"><SolidColorBrush x:Key="EdCanvasBg" Color="&#x23;4C3A3A3A"/><SolidColorBrush x:Key="EdCanvasBg2" Color="&#x23;4C3A3A3A"/><SolidColorBrush x:Key="EdSepStroke" Color="&#x23;14FFFFFF"/></ResourceDictionary>
+  <ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="EdCanvasBg" Color="&#x23;80FFFFFF"/><SolidColorBrush x:Key="EdCanvasBg2" Color="Transparent"/><SolidColorBrush x:Key="EdSepStroke" Color="&#x23;14000000"/></ResourceDictionary>
 </ResourceDictionary.ThemeDictionaries></ResourceDictionary></Grid.Resources>
 <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-<Border Background="{{ThemeResource EdCanvasBg}}"/>
+<Border Background="{{ThemeResource EdCanvasBg2}}"/>
 <Border Background="{{ThemeResource EdCanvasBg}}" BorderThickness="0,1,0,0" BorderBrush="{{ThemeResource EdSepStroke}}"/>
 <SwapChainPanel x:Name="EdPanel"/>
 <Grid x:Name="EdInput" Background="Transparent">
@@ -639,5 +639,121 @@ mod tests {
         balanced(&body());
         balanced(&qr_button(0, "Open link", "Copy link"));
         balanced(&text_box(0xE81224));
+    }
+
+    /// Every element the code looks up by name exists in the markup.
+    #[test]
+    fn named_elements_exist() {
+        let all = format!("{}{}{}", ink_bar(), command_bar(), body());
+        for n in [
+            "EdActionsBar",
+            "EdAlignCenter",
+            "EdAlignIcon",
+            "EdAlignLeft",
+            "EdAlignRight",
+            "EdBold",
+            "EdCanvasMenu",
+            "EdCompact",
+            "EdCopy",
+            "EdCopyText",
+            "EdCrop",
+            "EdCropApply",
+            "EdCropBar",
+            "EdCropCancel",
+            "EdEmojiFlyout",
+            "EdEraseAll",
+            "EdEraser",
+            "EdEraserChev",
+            "EdFillBar",
+            "EdFillC",
+            "EdFillOpacity",
+            "EdFolder",
+            "EdFontName",
+            "EdFontSize",
+            "EdHScroll",
+            "EdHl",
+            "EdHlC",
+            "EdHlChev",
+            "EdHlFill",
+            "EdHlSize",
+            "EdInput",
+            "EdItalic",
+            "EdMenuCopy",
+            "EdMenuDelete",
+            "EdMenuRot180",
+            "EdMenuRotL",
+            "EdMenuRotR",
+            "EdMenuSave",
+            "EdMenuShare",
+            "EdMenuVisual",
+            "EdOpen",
+            "EdOutlineBar",
+            "EdOutlineC",
+            "EdOutlineOpacity",
+            "EdOutlineWidth",
+            "EdOverlay",
+            "EdPaint",
+            "EdPaintText",
+            "EdPanel",
+            "EdPen",
+            "EdPenC",
+            "EdPenChev",
+            "EdPenFill",
+            "EdPenSize",
+            "EdPrint",
+            "EdProtractor",
+            "EdQrBar",
+            "EdRedact",
+            "EdRedactEmails",
+            "EdRedactPhones",
+            "EdRedactRemove",
+            "EdRedo",
+            "EdRuler",
+            "EdSave",
+            "EdScan",
+            "EdSettings",
+            "EdShapeArrow",
+            "EdShapeLine",
+            "EdShapeMenu",
+            "EdShapeOval",
+            "EdShapeRect",
+            "EdShapes",
+            "EdShapesBar",
+            "EdShare",
+            "EdText",
+            "EdTextBar",
+            "EdTextColorBar",
+            "EdTextColorC",
+            "EdTextHlBar",
+            "EdTextHlC",
+            "EdToast",
+            "EdToastText",
+            "EdUnderline",
+            "EdUndo",
+            "EdVScroll",
+            "EdVisual",
+            "EdZoom100",
+            "EdZoomFit",
+            "EdZoomIn",
+            "EdZoomOut",
+        ] {
+            assert!(all.contains(&format!("x:Name=\"{n}")), "{n} missing");
+        }
+    }
+
+    /// The tool flyouts are attached inside their own buttons.
+    #[test]
+    fn tool_flyouts_attached() {
+        let bar = ink_bar();
+        for (button, fly) in [
+            ("EdPen", "EdPenFlyout"),
+            ("EdHl", "EdHlFlyout"),
+            ("EdEraser", "EdEraserFlyout"),
+        ] {
+            let start = bar.find(&format!("<Button x:Name=\"{button}\"")).unwrap();
+            let end = start + bar[start..].find("</Button>").unwrap();
+            let f = bar.find(&format!("x:Name=\"{fly}\"")).unwrap();
+            assert!(f > start && f < end, "{fly} not inside {button}");
+        }
     }
 }

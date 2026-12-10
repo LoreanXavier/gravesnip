@@ -257,7 +257,6 @@ strings! {
     EdOpenFailed => "Couldn't open this file", "Bu dosya açılamadı";
     EdPaintFailed => "Couldn't open image in Paint", "Görüntü Paint'te açılamadı";
     EdFolderFailed => "Couldn't open screenshots folder", "Ekran görüntüleri klasörü açılamadı";
-    EdShareTitle => "Snipping Tool", "Ekran Alıntısı Aracı";
     EdShareDesc => "Share this snip", "Bu ekran alıntısını paylaş";
     // Colour names (palette tooltips)
     ColBlack => "Black", "Siyah";

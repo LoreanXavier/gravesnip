@@ -92,6 +92,18 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 - **Breakpoints.** ≥1024: Edit in Paint with label; 832–1024: icon only;
   660–832: compact (ink toolbar moves to a 56 px bar under the canvas);
   <660: Edit in Paint hidden.
+- **Cursors.** The canvas does not change the mouse cursor per tool (the
+  original shows pen, crosshair and move cursors). Not done.
+- **Border.** Only the editor draws the "Add border" outline; neither this
+  branch nor main draws it in the capture or save path, so there is no
+  double border.
+- **Test hooks.** `SNIP_RS_EDITOR_SCRIPT` runs a script of editor ops after
+  the canvas has its size (used on the hidden desktop). While it is set,
+  the editor never writes the clipboard and never opens the browser;
+  `cmd theme light|dark` and `cmd window W H` exist only for these checks.
+- **Clipboard note.** The first three hidden-desktop script runs (before
+  that guard existed) had "Copy changes automatically" on, so they most
+  likely replaced the user's clipboard contents with test images and text.
 - **Process note.** During the first reference capture a `snip-rs.exe` that
   was not started by this agent was terminated with taskkill (before the
   coordinator asked us to stop using the visible desktop).
@@ -153,6 +165,14 @@ since the hidden desktop has no mouse.
 - Done on the hidden desktop: editor opens from a file argument; toolbar,
   command bar, crop bar, canvas through the swap chain (PrintWindow picks it
   up); pen, highlighter, rectangle, arrow, text, emoji in an export.
+- Also done there: ask-to-save dialog on WM_CLOSE after an edit; a second
+  launch with another file forwards to the running editor and asks to save
+  first; OCR word highlights, quick redact of e-mail and phone, QR code
+  button with the decoded link; text box typing in the annotation colour;
+  compact layout at 800 px (ink toolbar at the bottom, Edit in Paint as
+  an icon); crop bar; shapes bar in the light theme (forced on the page
+  only, so the window behind it stays dark and the canvas looks grey: a
+  full light check still needs the system in light mode).
 - Pending (need real input): flyouts opening on click, context menus,
   scroll bars dragging, text box typing/caret, share sheet, print dialog,
   save dialog, ask-to-save dialog, toast fade, per-monitor DPI > 100%.
@@ -166,13 +186,21 @@ Coordinates are client pixels.
 
 | Item | Original | Ours | Delta |
 |---|---|---|---|
-| Canvas background (dark) | #2C2C2C | #2C2C2C | 0 |
+| Canvas background (dark) | #2C2C2C | #2D2C2C | 1 level |
 | Image rectangle | 193,187 – 991,685 | 192,187 – 990,685 | 1 px x |
-| Top bar height | 48 | 48 | 0 |
-| Selected tool box | 36x36, y 37–72 | 36x36, y 37–72 | 0 |
-| Ink toolbar pitch | 40 | 40 | 0 |
-| Pen box x | 429 | 405 | −24 (our extra Text button, 40 px, centred) |
-| Command bar pitch | 40 | 40 | 0 |
+| Top bar bottom edge (canvas top) | y 80 | y 80 | 0 |
+| Selected tool box | 36x36 at y 37–72 | 36x36 at y 37–72 | 0 |
+| Ink toolbar icon pitch | 40 | 40 | 0 |
+| Gap across a separator (icon centres) | 54 | 54 | 0 |
+| Highlighter icon centre x | 486 | 458 | −28 |
+| Edit in Paint icon / text centre x | 902 / 977 | 902 / 977 | 0 |
+| Save, Copy, Share icon centre x | 1022, 1062, 1103 | 1022, 1062, 1103 | 0 |
+| More icon centre x | 1158 | 1158 | 0 |
+
+The −28 px shift of the ink toolbar: our extra Text button widens the
+centred toolbar by 40 px (−20); the other 8 px is how the original sits
+4 px right of the window centre while ours is centred exactly. Icon centres
+are measured as the middle of the bright pixel columns in y 44–66.
 
 The dark canvas colour comes from two stacked `#4C3A3A3A` layers over the
 window background (one layer alone gives #272727, 5 levels too dark).
