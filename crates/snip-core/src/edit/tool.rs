@@ -1032,6 +1032,8 @@ pub enum Op {
     Color(Rgba),
     Width(f32),
     Shift(bool),
+    /// Milliseconds to let the UI run before the next op.
+    Wait(u64),
 }
 
 pub fn parse_script(src: &str) -> Vec<Op> {
@@ -1084,6 +1086,7 @@ pub fn parse_script(src: &str) -> Vec<Op> {
             "color" => Rgba::parse(rest).map(Op::Color),
             "width" => nums.first().map(|w| Op::Width(*w)),
             "shift" => Some(Op::Shift(rest == "on")),
+            "wait" => rest.parse().ok().map(Op::Wait),
             _ => None,
         };
         out.extend(op);

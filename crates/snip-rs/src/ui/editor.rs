@@ -1643,8 +1643,22 @@ fn run_script(h: isize, path: &str) {
         return;
     };
     let ops = snip_core::edit::tool::parse_script(&src);
-    let mut shift = false;
-    for op in ops {
+    run_ops(h, ops, false);
+}
+
+/// Runs script ops; `wait` hands the rest to a timer so the UI thread can
+/// deliver results (OCR, layout) in between.
+fn run_ops(h: isize, ops: Vec<Op>, mut shift: bool) {
+    let mut ops = ops.into_iter();
+    while let Some(op) = ops.next() {
+        if let Op::Wait(ms) = op {
+            let rest: Vec<Op> = ops.collect();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                super::run(move || run_ops(h, rest, shift));
+            });
+            return;
+        }
         let free = with(h, |w| {
             let m = Mods { shift, ctrl: false };
             let v = |w: &Win, p: Pt| w.ed.view.to_view(p);
@@ -1704,6 +1718,7 @@ fn run_script(h: isize, path: &str) {
                     }
                 }
                 Op::Command(c) => return Some(c),
+                Op::Wait(_) => {}
                 Op::Capture(p) => {
                     // The canvas as shown, without the swap chain.
                     let (pw, ph) = (

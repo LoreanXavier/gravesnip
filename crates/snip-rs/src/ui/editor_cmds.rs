@@ -25,17 +25,29 @@ fn temp_dir() -> PathBuf {
     d
 }
 
+/// Test scripts run on a hidden desktop of the same session, whose
+/// clipboard is the user's: they never touch it.
+fn scripted() -> bool {
+    std::env::var_os("SNIP_RS_EDITOR_SCRIPT").is_some()
+}
+
+fn put_image(owner: HWND, f: Frame) -> bool {
+    scripted() || crate::clipboard::put_image(owner, f)
+}
+
+fn put_text(owner: HWND, t: &str) -> bool {
+    scripted() || crate::clipboard::put_text(owner, t)
+}
+
 /// Copies the edited image without telling the user (auto-copy).
 pub fn copy_quiet(w: &mut Win) {
     if let Some(f) = w.export() {
-        crate::clipboard::put_image(w.hwnd, f);
+        put_image(w.hwnd, f);
     }
 }
 
 pub fn copy(w: &mut Win) {
-    let ok = w
-        .export()
-        .is_some_and(|f| crate::clipboard::put_image(w.hwnd, f));
+    let ok = w.export().is_some_and(|f| put_image(w.hwnd, f));
     w.toast(tr(if ok { S::EdCopied } else { S::EdCopyFailed }));
 }
 
@@ -164,7 +176,9 @@ pub fn open_folder(w: &mut Win) {
 /// Nothing is uploaded by this app.
 pub fn visual_search(w: &mut Win) {
     copy_quiet(w);
-    shell_exec(w.hwnd, "https://www.bing.com/visualsearch", "");
+    if !scripted() {
+        shell_exec(w.hwnd, "https://www.bing.com/visualsearch", "");
+    }
     w.toast(tr(S::EdCopied));
 }
 
@@ -384,7 +398,7 @@ pub fn copy_all_text(w: &mut Win) {
         w.toast(tr(S::EdNoText));
         return;
     }
-    let ok = crate::clipboard::put_text(w.hwnd, &w.ocr_text);
+    let ok = put_text(w.hwnd, &w.ocr_text);
     w.toast(tr(if ok { S::EdTextCopied } else { S::EdCopyFailed }));
 }
 
@@ -528,7 +542,7 @@ fn show_qr(w: &mut Win, found: Vec<String>) {
                             shell_exec(w.hwnd, u, "");
                         }
                         None => {
-                            crate::clipboard::put_text(w.hwnd, &text);
+                            put_text(w.hwnd, &text);
                             w.toast(tr(S::EdCopied));
                         }
                     });
@@ -540,7 +554,7 @@ fn show_qr(w: &mut Win, found: Vec<String>) {
                 .Click(move |_, _| {
                     let text = text.clone();
                     with(h, move |w| {
-                        crate::clipboard::put_text(w.hwnd, &text);
+                        put_text(w.hwnd, &text);
                         w.toast(tr(S::EdCopied));
                     });
                 })
@@ -567,6 +581,18 @@ pub fn command(h: isize, c: &str) {
         "print" => print(h),
         "share" => share(h),
         "settings" => super::home::settings_from(hwnd(h)),
+        "window" => {
+            // Test hook: resize the window (breakpoint checks).
+            let mut it = arg.split(' ').filter_map(|v| v.parse::<i32>().ok());
+            if let (Some(cx), Some(cy)) = (it.next(), it.next()) {
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, SWP_NOMOVE, SWP_NOZORDER,
+                };
+                unsafe {
+                    let _ = SetWindowPos(hwnd(h), None, 0, 0, cx, cy, SWP_NOMOVE | SWP_NOZORDER);
+                }
+            }
+        }
         _ => {
             with(h, |w| {
                 let fx = match name {
