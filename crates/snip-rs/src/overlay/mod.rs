@@ -38,7 +38,7 @@ use crate::design::Overlay as D;
 use crate::glyphs;
 use crate::strings::{tr, S};
 use draw::{rf, Ctx, Look};
-use ink::{ShapeKind, Stroke, Tool as InkTool};
+use ink::{Align, ShapeKind, Stroke, TextStyle, Tool as InkTool};
 use layout::Id;
 use snip_core::geometry::{self, Grip, Point, Rect};
 use snip_core::uri::{Mode, ModeSet};
@@ -181,6 +181,9 @@ enum Act {
     Format(color::Format),
     AutoCopy,
     RemoveBreaks,
+    Family(&'static str),
+    Size(f32),
+    Align(Align),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -190,6 +193,9 @@ enum MenuKind {
     CaptureActions,
     Formats,
     TextOptions,
+    Families,
+    Sizes,
+    Aligns,
 }
 
 /// A tool that replaces the capture bar: colour picker or text extractor.
@@ -230,9 +236,44 @@ struct Menu {
     items: Vec<MenuItem>,
 }
 
-/// Colour and size flyout of the pen or highlighter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FlyoutKind {
+    Pen,
+    Highlighter,
+    TextColor,
+    TextBg,
+}
+
+impl FlyoutKind {
+    fn anchor(self) -> Id {
+        match self {
+            FlyoutKind::Pen => Id::Pen,
+            FlyoutKind::Highlighter => Id::Highlighter,
+            FlyoutKind::TextColor => Id::TextColor,
+            FlyoutKind::TextBg => Id::TextBg,
+        }
+    }
+    fn has_slider(self) -> bool {
+        matches!(self, FlyoutKind::Pen | FlyoutKind::Highlighter)
+    }
+}
+
+/// Text box being typed into (quick markup text tool).
+struct TextEdit {
+    /// Index in `ink.strokes` of the box being edited again, if any.
+    index: Option<usize>,
+    /// Top-left corner, virtual px.
+    at: (f32, f32),
+    text: String,
+    /// Caret: a byte index into `text`, on a char boundary.
+    caret: usize,
+    /// DPI of the monitor the box is on (font size is in DIP).
+    dpi: u32,
+}
+
+/// Colour flyout of the pen, highlighter (with a size slider) or text.
 struct Flyout {
-    highlighter: bool,
+    kind: FlyoutKind,
     win: usize,
     rect: Rect,
     swatches: Vec<(usize, Rect)>,
@@ -300,6 +341,8 @@ struct State {
     word_anchor: Option<usize>,
     /// The quick markup teaching tip is up.
     tip: bool,
+    /// Quick markup text box being typed into.
+    edit: Option<TextEdit>,
     blur: RefCell<Vec<(usize, Rect, Frame)>>,
     noise: Frame,
     shown_at: std::time::Instant,
@@ -474,6 +517,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         ocr_busy: false,
         word_anchor: None,
         tip: false,
+        edit: None,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
         shown_at: std::time::Instant::now(),
@@ -720,11 +764,7 @@ fn bars(st: &State) -> Vec<Bar> {
                 Point::new((sel.left + sel.right) / 2, (sel.top + sel.bottom) / 2),
             );
             let w = &st.wins[wi];
-            // The text action is not wired yet (see docs).
-            let items: Vec<layout::Item> = layout::markup_bar(st.capture_w)
-                .into_iter()
-                .filter(|i| i.id != Id::ScanText)
-                .collect();
+            let items = layout::markup_bar(st.capture_w);
             let l = layout::lay_out(&layout::MARKUP_BAR, &items, w.mon.dpi);
             let s = sel.intersect(&w.mon.rect);
             let (x, y) = layout::floating_origin(&s, &w.mon.rect, l.w, l.h, w.mon.dpi);
@@ -736,6 +776,26 @@ fn bars(st: &State) -> Vec<Bar> {
                 acrylic: false,
                 items: l.offset(x, y),
             });
+            if st.tool == InkTool::Text {
+                // Text edit bar: 8 DIP under the markup bar, centred on it;
+                // above it when there is no room below.
+                let mb = Rect::xywh(x, y, l.w, l.h);
+                let t = layout::lay_out(&layout::TEXT_EDIT_BAR, &layout::text_edit_bar(), w.mon.dpi);
+                let gap = geometry::to_px(8.0, w.mon.dpi);
+                let (mw, mh) = (w.mon.rect.width(), w.mon.rect.height());
+                let tx = (mb.left + mb.width() / 2 - t.w / 2).clamp(0, (mw - t.w).max(0));
+                let mut ty = mb.bottom + gap;
+                if ty + t.h > mh {
+                    ty = mb.top - gap - t.h;
+                }
+                v.push(Bar {
+                    win: wi,
+                    rect: Rect::xywh(tx, ty, t.w, t.h),
+                    radius: layout::TEXT_EDIT_BAR.radius,
+                    acrylic: false,
+                    items: t.offset(tx, ty),
+                });
+            }
         }
     }
     v
@@ -798,7 +858,7 @@ fn hot_at(st: &State, p: Point) -> Option<Hot> {
             f.slider.right + pad,
             f.slider.bottom + pad,
         );
-        if sr.contains(c) {
+        if f.kind.has_slider() && sr.contains(c) {
             return Some(Hot::Slider);
         }
     }
@@ -895,18 +955,48 @@ unsafe fn dim_around(
     }
 }
 
-/// Strokes to draw: the committed ink plus the one being drawn.
+/// Strokes to draw: the committed ink plus the one being drawn, without a
+/// text box that is being edited (drawn by `draw_ink_clipped`).
 fn strokes(st: &State) -> Vec<&Stroke> {
-    st.ink.strokes.iter().chain(st.live.as_ref()).collect()
+    let hidden = st.edit.as_ref().and_then(|e| e.index);
+    st.ink
+        .strokes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != hidden)
+        .map(|(_, s)| s)
+        .chain(st.live.as_ref())
+        .collect()
 }
 
-unsafe fn draw_ink_clipped(st: &State, rt: &ID2D1RenderTarget, sel: &Rect, origin: Point) {
-    if st.ink.is_empty() && st.live.is_none() {
+unsafe fn draw_ink_clipped(st: &State, cx: &Ctx, sel: &Rect, origin: Point) {
+    if st.ink.is_empty() && st.live.is_none() && st.edit.is_none() {
         return;
     }
+    let rt = cx.rt;
+    let o = (origin.x as f32, origin.y as f32);
     let clip = sel.offset(-origin.x, -origin.y);
     rt.PushAxisAlignedClip(&rf(&clip), D2D1_ANTIALIAS_MODE_ALIASED);
-    draw::ink(rt, &strokes(st), (origin.x as f32, origin.y as f32));
+    draw::ink(rt, &st.fonts.dw, &strokes(st), o);
+    if let Some(e) = &st.edit {
+        let s = edit_stroke(st, e);
+        if !e.text.is_empty() {
+            draw::ink(rt, &st.fonts.dw, &[&s], o);
+        }
+        if let Stroke::Text { at, style, ext, .. } = &s {
+            let caret = e.text[..e.caret].encode_utf16().count() as u32;
+            draw::text_edit(
+                cx,
+                windows_numerics::Vector2::new(at.0 - o.0, at.1 - o.1),
+                *ext,
+                &e.text,
+                style,
+                caret,
+                tr(S::OvTextPlaceholder),
+                true,
+            );
+        }
+    }
     rt.PopAxisAlignedClip();
 }
 
@@ -955,7 +1045,7 @@ fn render(
                 );
             }
             if let Area::Rect(r) = &a.area {
-                draw_ink_clipped(st, rt, r, origin);
+                draw_ink_clipped(st, &cx, r, origin);
             }
             draw_capture_anim(st, rt, bmp, a, f, &full, origin, dpi);
             // The capture bar slides up and fades; the markup bar goes at once.
@@ -1000,7 +1090,7 @@ fn render(
                 }
                 if !rc.is_empty() {
                     if st.phase == Phase::Markup {
-                        draw_ink_clipped(st, rt, r, origin);
+                        draw_ink_clipped(st, &cx, r, origin);
                     }
                     if st.mode == Mode::Window && st.drag == Drag::None && st.phase == Phase::Select
                     {
@@ -1186,7 +1276,12 @@ fn look(st: &State, id: Id) -> Look {
         Some(MenuKind::CaptureActions) => id == Id::CaptureMenu,
         Some(MenuKind::Formats) => id == Id::Format,
         Some(MenuKind::TextOptions) => id == Id::Options,
-        None => false,
+        Some(MenuKind::Families) => id == Id::FontFamily,
+        Some(MenuKind::Sizes) => id == Id::FontSize,
+        Some(MenuKind::Aligns) => id == Id::Align,
+        None => st.flyout.as_ref().is_some_and(|f| {
+            matches!(f.kind, FlyoutKind::TextColor | FlyoutKind::TextBg) && f.kind.anchor() == id
+        }),
     };
     if open {
         l.pressed = true;
@@ -1280,6 +1375,38 @@ unsafe fn draw_bar(st: &State, cx: &Ctx, bar: &Bar) {
                     None,
                 )
             }
+            Id::Text => draw::ink_button(
+                cx,
+                r,
+                glyphs::TEXT,
+                Look {
+                    checked: st.tool == InkTool::Text,
+                    ..l
+                },
+                None,
+            ),
+            Id::FontFamily => draw::dropdown(cx, r, "", st.prefs.text_family(), l),
+            Id::FontSize => draw::dropdown(cx, r, "", &size_label(st.prefs.text_size), l),
+            Id::Bold | Id::Italic | Id::Underline => {
+                let on = match id {
+                    Id::Bold => st.prefs.text_bold,
+                    Id::Italic => st.prefs.text_italic,
+                    _ => st.prefs.text_underline,
+                };
+                draw::toggle_button(
+                    cx,
+                    r,
+                    glyphs::for_id(*id),
+                    Look { checked: on, ..l },
+                )
+            }
+            Id::Align => draw::dropdown(cx, r, align_glyph(text_align(&st.prefs)), "", l),
+            Id::TextColor => {
+                draw::color_dropdown(cx, r, glyphs::FONT_COLOR, Some(st.prefs.text_rgb()), l)
+            }
+            Id::TextBg => {
+                draw::color_dropdown(cx, r, glyphs::TEXT_HIGHLIGHT, st.prefs.text_bg_rgb(), l)
+            }
             Id::Undo => draw::subtle_button(
                 cx,
                 r,
@@ -1301,6 +1428,244 @@ unsafe fn draw_bar(st: &State, cx: &Ctx, bar: &Bar) {
             _ => draw::subtle_button(cx, r, glyphs::for_id(*id), l),
         }
     }
+}
+
+fn size_label(v: f32) -> String {
+    format!("{}", v.round() as i32)
+}
+
+const SIZE_LABELS: [&str; 15] = [
+    "8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "36", "48", "60", "72",
+];
+
+fn text_align(p: &prefs::Prefs) -> Align {
+    match p.text_align {
+        1 => Align::Center,
+        2 => Align::Right,
+        _ => Align::Left,
+    }
+}
+
+fn align_glyph(a: Align) -> &'static str {
+    match a {
+        Align::Left => glyphs::ALIGN_LEFT,
+        Align::Center => glyphs::ALIGN_CENTER,
+        Align::Right => glyphs::ALIGN_RIGHT,
+    }
+}
+
+/// Text style from the text tool's settings, for a monitor at `dpi`.
+fn text_style(p: &prefs::Prefs, dpi: u32) -> TextStyle {
+    TextStyle {
+        family: p.text_family(),
+        size: p.text_size * dpi as f32 / 96.0,
+        color: 0xFF00_0000 | p.text_rgb(),
+        bg: p.text_bg_rgb().map(|c| 0xFF00_0000 | c).unwrap_or(0),
+        bold: p.text_bold,
+        italic: p.text_italic,
+        underline: p.text_underline,
+        align: text_align(p),
+    }
+}
+
+/// The text tool's settings from an existing box (to edit it again).
+fn load_text_style(p: &mut prefs::Prefs, s: &TextStyle, dpi: u32) {
+    p.text_family = s.family.into();
+    p.text_size = (s.size * 96.0 / dpi as f32).round();
+    let rgb = s.color & 0xFF_FFFF;
+    if let Some(i) = prefs::PEN_COLORS.iter().position(|c| *c == rgb) {
+        p.text_color = i;
+    }
+    p.text_bg = if s.bg == 0 {
+        None
+    } else {
+        prefs::HIGHLIGHTER_COLORS
+            .iter()
+            .position(|c| *c == s.bg & 0xFF_FFFF)
+    };
+    p.text_bold = s.bold;
+    p.text_italic = s.italic;
+    p.text_underline = s.underline;
+    p.text_align = match s.align {
+        Align::Left => 0,
+        Align::Center => 1,
+        Align::Right => 2,
+    };
+}
+
+/// The edited box as a stroke; an empty box is sized for its placeholder.
+fn edit_stroke(st: &State, e: &TextEdit) -> Stroke {
+    let style = text_style(&st.prefs, e.dpi);
+    let shown = if e.text.is_empty() {
+        tr(S::OvTextPlaceholder)
+    } else {
+        e.text.as_str()
+    };
+    let ext = draw::text_extent(&st.fonts.dw, shown, &style);
+    Stroke::Text {
+        at: e.at,
+        text: e.text.clone(),
+        style,
+        ext,
+    }
+}
+
+/// Ends typing: the box goes into the ink (or out of it, if emptied).
+fn finish_edit(st: &mut State) {
+    let Some(e) = st.edit.take() else { return };
+    let s = edit_stroke(st, &e);
+    let empty = e.text.trim().is_empty();
+    match (e.index, empty) {
+        (Some(i), true) => st.ink.remove(i),
+        (Some(i), false) => st.ink.replace(i, s),
+        (None, false) => st.ink.add(s),
+        (None, true) => {}
+    }
+}
+
+/// Text tool click at `p` inside the selection: move the caret in the box
+/// being edited, edit an existing box again, or start a new one.
+fn text_click(st: &mut State, p: Point) {
+    let q = (p.x as f32, p.y as f32);
+    if let Some(e) = &st.edit {
+        if let Stroke::Text { at, style, ext, .. } = edit_stroke(st, e) {
+            if q.0 >= at.0 && q.0 <= at.0 + ext.0 && q.1 >= at.1 && q.1 <= at.1 + ext.1 {
+                let u = draw::text_hit(&st.fonts.dw, &e.text, &style, (q.0 - at.0, q.1 - at.1));
+                let caret = byte_at_utf16(&e.text, u);
+                if let Some(e) = st.edit.as_mut() {
+                    e.caret = caret;
+                }
+                return;
+            }
+        }
+    }
+    finish_edit(st);
+    let dpi = st.wins[win_at(st, p)].mon.dpi;
+    let tol = geometry::to_px(4.0, dpi) as f32;
+    if let Some(i) = st.ink.text_at(q, tol) {
+        if let Stroke::Text {
+            at, text, style, ..
+        } = st.ink.strokes[i].clone()
+        {
+            let d = st.wins[win_at(st, Point::new(at.0 as i32, at.1 as i32))]
+                .mon
+                .dpi;
+            load_text_style(&mut st.prefs, &style, d);
+            prefs::save(&st.prefs);
+            let u = draw::text_hit(&st.fonts.dw, &text, &style, (q.0 - at.0, q.1 - at.1));
+            let caret = byte_at_utf16(&text, u);
+            st.edit = Some(TextEdit {
+                index: Some(i),
+                at,
+                text,
+                caret,
+                dpi: d,
+            });
+            return;
+        }
+    }
+    // A new box, with the caret's line centred on the click.
+    let style = text_style(&st.prefs, dpi);
+    let pad = draw::text_pad(&style);
+    let (_, h) = draw::text_extent(&st.fonts.dw, tr(S::OvTextPlaceholder), &style);
+    st.edit = Some(TextEdit {
+        index: None,
+        at: (q.0 - pad, q.1 - h / 2.0),
+        text: String::new(),
+        caret: 0,
+        dpi,
+    });
+}
+
+fn byte_at_utf16(s: &str, u: u32) -> usize {
+    let mut n = 0u32;
+    for (i, c) in s.char_indices() {
+        if n >= u {
+            return i;
+        }
+        n += c.len_utf16() as u32;
+    }
+    s.len()
+}
+
+/// Typing into the edited box (WM_CHAR).
+fn on_char(c: u32) {
+    STATE.with(|s| {
+        let mut b = s.borrow_mut();
+        let Some(st) = b.as_mut() else { return };
+        // Ctrl shortcuts arrive as control characters (or, posted, as
+        // letters): never text.
+        if st.ctrl {
+            return;
+        }
+        let Some(e) = st.edit.as_mut() else { return };
+        match c {
+            0x08 => {
+                if let Some((i, _)) = e.text[..e.caret].char_indices().last() {
+                    e.text.replace_range(i..e.caret, "");
+                    e.caret = i;
+                }
+            }
+            0x0D => {
+                e.text.insert(e.caret, '\n');
+                e.caret += 1;
+            }
+            c if c < 0x20 || c == 0x7F => {}
+            c => {
+                if let Some(ch) = char::from_u32(c) {
+                    e.text.insert(e.caret, ch);
+                    e.caret += ch.len_utf8();
+                }
+            }
+        }
+        invalidate_all(st);
+    });
+}
+
+/// Keys while typing into a box. Returns true if the key was used.
+fn edit_key(st: &mut State, vk: u16, ctrl: bool) -> bool {
+    if ctrl {
+        let flag = match vk {
+            0x42 => &mut st.prefs.text_bold,
+            0x49 => &mut st.prefs.text_italic,
+            0x55 => &mut st.prefs.text_underline,
+            _ => return false,
+        };
+        *flag = !*flag;
+        prefs::save(&st.prefs);
+        return true;
+    }
+    if vk == 0x1B {
+        finish_edit(st);
+        return true;
+    }
+    let Some(e) = st.edit.as_mut() else {
+        return false;
+    };
+    let prev = e.text[..e.caret].char_indices().last().map(|(i, _)| i);
+    let next = e.text[e.caret..]
+        .chars()
+        .next()
+        .map(|c| e.caret + c.len_utf8());
+    match vk {
+        0x25 => e.caret = prev.unwrap_or(0),
+        0x27 => e.caret = next.unwrap_or(e.caret),
+        0x24 => e.caret = e.text[..e.caret].rfind('\n').map(|i| i + 1).unwrap_or(0),
+        0x23 => {
+            e.caret = e.text[e.caret..]
+                .find('\n')
+                .map(|i| e.caret + i)
+                .unwrap_or(e.text.len())
+        }
+        0x2E => {
+            if let Some(n) = next {
+                e.text.replace_range(e.caret..n, "");
+            }
+        }
+        // Enter and Backspace come as WM_CHAR, like everything typed.
+        _ => {}
+    }
+    true
 }
 
 fn shape_glyph(k: ShapeKind) -> &'static str {
@@ -1348,21 +1713,40 @@ unsafe fn draw_menu(st: &State, cx: &Ctx, m: &Menu) {
 
 unsafe fn draw_flyout(st: &State, cx: &Ctx, f: &Flyout) {
     draw::flyout(cx, &f.rect);
-    let (colors, sel): (&[u32], usize) = if f.highlighter {
-        (&prefs::HIGHLIGHTER_COLORS, st.prefs.highlighter_color)
-    } else {
-        (&prefs::PEN_COLORS, st.prefs.pen_color)
+    let (colors, sel): (&[u32], usize) = match f.kind {
+        FlyoutKind::Pen => (&prefs::PEN_COLORS, st.prefs.pen_color),
+        FlyoutKind::Highlighter => (&prefs::HIGHLIGHTER_COLORS, st.prefs.highlighter_color),
+        FlyoutKind::TextColor => (&prefs::PEN_COLORS, st.prefs.text_color),
+        FlyoutKind::TextBg => (
+            &prefs::HIGHLIGHTER_COLORS,
+            st.prefs.text_bg.unwrap_or(prefs::HIGHLIGHTER_COLORS.len()),
+        ),
     };
     for (i, r) in &f.swatches {
-        draw::swatch(
-            cx,
-            r,
-            colors[*i],
-            *i == sel,
-            st.hover == Some(Hot::Swatch(*i)),
-        );
+        let hover = st.hover == Some(Hot::Swatch(*i));
+        match colors.get(*i) {
+            Some(c) => draw::swatch(cx, r, *c, *i == sel, hover),
+            None => {
+                // "No highlight": white with a red slash.
+                draw::swatch(cx, r, 0xFFFFFF, *i == sel, hover);
+                let k = cx.pxf(11.0);
+                if let Some(b) = draw::brush(cx.rt, 0xFFE8_1224) {
+                    cx.rt.DrawLine(
+                        windows_numerics::Vector2::new(r.right as f32 - k, r.top as f32 + k),
+                        windows_numerics::Vector2::new(r.left as f32 + k, r.bottom as f32 - k),
+                        &b,
+                        cx.pxf(2.0),
+                        None,
+                    );
+                }
+            }
+        }
     }
-    let t = slider_t(st, f.highlighter);
+    if !f.kind.has_slider() {
+        return;
+    }
+    let highlighter = f.kind == FlyoutKind::Highlighter;
+    let t = slider_t(st, highlighter);
     draw::slider(
         cx,
         &f.slider,
@@ -1370,7 +1754,7 @@ unsafe fn draw_flyout(st: &State, cx: &Ctx, f: &Flyout) {
         st.hover == Some(Hot::Slider) || st.drag == Drag::Slider,
     );
     // Size preview: a dot of the current size and colour at the right.
-    let (w, rgb) = if f.highlighter {
+    let (w, rgb) = if highlighter {
         (st.prefs.highlighter_width, st.prefs.highlighter_rgb())
     } else {
         (st.prefs.pen_width, st.prefs.pen_rgb())
@@ -1403,7 +1787,7 @@ fn set_slider(st: &mut State, p: Point) {
     let Some(f) = &st.flyout else { return };
     let c = client(st, f.win, p);
     let t = ((c.x - f.slider.left) as f32 / f.slider.width().max(1) as f32).clamp(0.0, 1.0);
-    if f.highlighter {
+    if f.kind == FlyoutKind::Highlighter {
         let (lo, hi) = prefs::HIGHLIGHTER_SIZES;
         st.prefs.highlighter_width = (lo + t * (hi - lo)).round();
     } else {
@@ -1608,7 +1992,8 @@ fn finish_image(st: &State, r: Rect, path: Option<&[Point]>) -> Option<Outcome> 
 }
 
 /// Quick markup: the selection with the ink drawn in, as an image outcome.
-fn commit_markup(st: &State, how: Post) -> Option<Outcome> {
+fn commit_markup(st: &mut State, how: Post) -> Option<Outcome> {
+    finish_edit(st);
     let sel = st.sel?;
     let mut o = finish_image(st, sel, None)?;
     if let Outcome::Image {
@@ -1660,7 +2045,12 @@ fn flatten(st: &State, frame: &mut Frame, origin: Point) {
             return;
         };
         rt.BeginDraw();
-        draw::ink(&rt, &strokes(st), (origin.x as f32, origin.y as f32));
+        draw::ink(
+            &rt,
+            &st.fonts.dw,
+            &strokes(st),
+            (origin.x as f32, origin.y as f32),
+        );
         if rt.EndDraw(None, None).is_err() {
             return;
         }
@@ -1974,6 +2364,9 @@ fn open_menu(st: &mut State, kind: MenuKind) {
         MenuKind::CaptureActions => Id::CaptureMenu,
         MenuKind::Formats => Id::Format,
         MenuKind::TextOptions => Id::Options,
+        MenuKind::Families => Id::FontFamily,
+        MenuKind::Sizes => Id::FontSize,
+        MenuKind::Aligns => Id::Align,
     };
     let Some((win, anchor)) = bars(st).iter().find_map(|b| {
         b.items
@@ -2046,6 +2439,29 @@ fn open_menu(st: &mut State, kind: MenuKind) {
                 true,
             ));
         }
+        MenuKind::Families => {
+            let cur = st.prefs.text_family();
+            for f in prefs::TEXT_FAMILIES {
+                if draw::family_installed(&st.fonts.dw, f) {
+                    items.push((Act::Family(f), "", f, f == cur, true));
+                }
+            }
+        }
+        MenuKind::Sizes => {
+            for (v, label) in prefs::TEXT_SIZES.into_iter().zip(SIZE_LABELS) {
+                items.push((Act::Size(v), "", label, st.prefs.text_size == v, true));
+            }
+        }
+        MenuKind::Aligns => {
+            let cur = text_align(&st.prefs);
+            for (a, s) in [
+                (Align::Left, S::OvAlignLeft),
+                (Align::Center, S::OvAlignCenter),
+                (Align::Right, S::OvAlignRight),
+            ] {
+                items.push((Act::Align(a), align_glyph(a), tr(s), a == cur, true));
+            }
+        }
     }
     let dpi = st.wins[win].mon.dpi;
     let px = |d: f64| geometry::to_px(d, dpi);
@@ -2068,6 +2484,8 @@ fn open_menu(st: &mut State, kind: MenuKind) {
     if y + h > full.bottom {
         y = anchor.top - px(4.0) - h;
     }
+    // A long list that fits neither below nor above stays on screen.
+    y = y.min(full.bottom - h).max(0);
     x = x.min(full.right - w).max(0);
     let rect = Rect::xywh(x, y, w, h);
     let items = items
@@ -2091,12 +2509,8 @@ fn open_menu(st: &mut State, kind: MenuKind) {
     });
 }
 
-fn open_flyout(st: &mut State, highlighter: bool) {
-    let id = if highlighter {
-        Id::Highlighter
-    } else {
-        Id::Pen
-    };
+fn open_flyout(st: &mut State, kind: FlyoutKind) {
+    let id = kind.anchor();
     let Some((win, anchor)) = bars(st)
         .iter()
         .find_map(|b| b.items.iter().find(|x| x.0 == id).map(|x| (b.win, x.1)))
@@ -2105,17 +2519,24 @@ fn open_flyout(st: &mut State, highlighter: bool) {
     };
     let dpi = st.wins[win].mon.dpi;
     let px = |d: f64| geometry::to_px(d, dpi);
-    let n = if highlighter {
-        prefs::HIGHLIGHTER_COLORS.len()
-    } else {
-        prefs::PEN_COLORS.len()
+    let n = match kind {
+        FlyoutKind::Highlighter => prefs::HIGHLIGHTER_COLORS.len(),
+        // The last swatch is "no highlight".
+        FlyoutKind::TextBg => prefs::HIGHLIGHTER_COLORS.len() + 1,
+        FlyoutKind::Pen | FlyoutKind::TextColor => prefs::PEN_COLORS.len(),
     };
     let per_row = 5usize;
     let sw = px(36.0);
     let pad = px(12.0);
     let rows = n.div_ceil(per_row) as i32;
-    let w = pad * 2 + sw * per_row as i32 + px(40.0);
-    let h = pad * 3 + sw * rows + px(24.0);
+    let (w, h) = if kind.has_slider() {
+        (
+            pad * 2 + sw * per_row as i32 + px(40.0),
+            pad * 3 + sw * rows + px(24.0),
+        )
+    } else {
+        (pad * 2 + sw * per_row as i32, pad * 2 + sw * rows)
+    };
     let full = Rect::xywh(
         0,
         0,
@@ -2144,15 +2565,19 @@ fn open_flyout(st: &mut State, highlighter: bool) {
         })
         .collect();
     let sy = y + pad * 2 + sw * rows;
-    let slider = Rect::xywh(
-        x + pad + px(4.0),
-        sy,
-        sw * per_row as i32 - px(8.0),
-        px(24.0),
-    );
+    let slider = if kind.has_slider() {
+        Rect::xywh(
+            x + pad + px(4.0),
+            sy,
+            sw * per_row as i32 - px(8.0),
+            px(24.0),
+        )
+    } else {
+        Rect::default()
+    };
     st.menu = None;
     st.flyout = Some(Flyout {
-        highlighter,
+        kind,
         win,
         rect,
         swatches,
@@ -2179,6 +2604,7 @@ fn enter_markup(st: &mut State, r: Rect) {
     st.sel = Some(r);
     st.ink.clear();
     st.live = None;
+    st.edit = None;
 }
 
 /// Picks a snipping mode from the dropdown.
@@ -2197,6 +2623,9 @@ fn set_mode(st: &mut State, m: Mode) -> Option<Outcome> {
 }
 
 fn select_tool(st: &mut State, t: InkTool) {
+    if t != InkTool::Text {
+        finish_edit(st);
+    }
     st.tool = t;
     st.menu = None;
     st.flyout = None;
@@ -2247,17 +2676,59 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
                 } else {
                     (InkTool::Highlighter, true)
                 };
+                let k = if hl {
+                    FlyoutKind::Highlighter
+                } else {
+                    FlyoutKind::Pen
+                };
                 if st.tool == t {
-                    if st.flyout.as_ref().is_some_and(|f| f.highlighter == hl) {
+                    if st.flyout.as_ref().is_some_and(|f| f.kind == k) {
                         st.flyout = None;
                     } else {
-                        open_flyout(st, hl);
+                        open_flyout(st, k);
                     }
                 } else {
                     select_tool(st, t);
                 }
             }
             Id::Eraser => select_tool(st, InkTool::Eraser),
+            Id::Text => select_tool(st, InkTool::Text),
+            Id::Bold => {
+                st.prefs.text_bold = !st.prefs.text_bold;
+                prefs::save(&st.prefs);
+            }
+            Id::Italic => {
+                st.prefs.text_italic = !st.prefs.text_italic;
+                prefs::save(&st.prefs);
+            }
+            Id::Underline => {
+                st.prefs.text_underline = !st.prefs.text_underline;
+                prefs::save(&st.prefs);
+            }
+            Id::FontFamily | Id::FontSize | Id::Align => {
+                let k = match id {
+                    Id::FontFamily => MenuKind::Families,
+                    Id::FontSize => MenuKind::Sizes,
+                    _ => MenuKind::Aligns,
+                };
+                if st.menu.as_ref().is_some_and(|m| m.kind == k) {
+                    st.menu = None;
+                } else {
+                    open_menu(st, k);
+                }
+            }
+            Id::TextColor | Id::TextBg => {
+                let k = if id == Id::TextColor {
+                    FlyoutKind::TextColor
+                } else {
+                    FlyoutKind::TextBg
+                };
+                if st.flyout.as_ref().is_some_and(|f| f.kind == k) {
+                    st.flyout = None;
+                } else {
+                    open_flyout(st, k);
+                }
+            }
             Id::Shapes => {
                 if st.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Shapes) {
                     st.menu = None;
@@ -2303,9 +2774,11 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
             }
             Id::CopyAll => copy_text(st),
             Id::Undo => {
+                finish_edit(st);
                 st.ink.undo();
             }
             Id::Redo => {
+                finish_edit(st);
                 st.ink.redo();
             }
             _ => {}
@@ -2335,15 +2808,34 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
                     st.prefs.remove_line_breaks = !st.prefs.remove_line_breaks;
                     prefs::save(&st.prefs);
                 }
+                Some(Act::Family(f)) => {
+                    st.prefs.text_family = f.into();
+                    prefs::save(&st.prefs);
+                }
+                Some(Act::Size(v)) => {
+                    st.prefs.text_size = v;
+                    prefs::save(&st.prefs);
+                }
+                Some(Act::Align(a)) => {
+                    st.prefs.text_align = match a {
+                        Align::Left => 0,
+                        Align::Center => 1,
+                        Align::Right => 2,
+                    };
+                    prefs::save(&st.prefs);
+                }
                 _ => {}
             }
         }
         Hot::Swatch(i) => {
             if let Some(f) = &st.flyout {
-                if f.highlighter {
-                    st.prefs.highlighter_color = i;
-                } else {
-                    st.prefs.pen_color = i;
+                match f.kind {
+                    FlyoutKind::Pen => st.prefs.pen_color = i,
+                    FlyoutKind::Highlighter => st.prefs.highlighter_color = i,
+                    FlyoutKind::TextColor => st.prefs.text_color = i,
+                    FlyoutKind::TextBg => {
+                        st.prefs.text_bg = (i < prefs::HIGHLIGHTER_COLORS.len()).then_some(i)
+                    }
                 }
                 prefs::save(&st.prefs);
             }
@@ -2381,7 +2873,7 @@ fn new_stroke(st: &State, p: Point) -> Option<Stroke> {
             color: 0xFF00_0000 | st.prefs.pen_rgb(),
             width: st.prefs.pen_width.max(2.0) * dpi,
         }),
-        InkTool::Eraser => None,
+        InkTool::Eraser | InkTool::Text => None,
     }
 }
 
@@ -2424,7 +2916,17 @@ fn on_down(hwnd: HWND, p: Point) -> Option<(HWND, Outcome)> {
             let sel = st.sel?;
             let tol = geometry::to_px(D::GRIP_TOLERANCE + 4.0, st.wins[win_at(st, p)].mon.dpi);
             let g = geometry::hit_grip(&sel, p, tol);
-            if !matches!(g, Grip::None | Grip::Move) {
+            let grip = !matches!(g, Grip::None | Grip::Move);
+            if st.tool == InkTool::Text && !grip && sel.contains(p) {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                text_click(st, p);
+                invalidate_all(st);
+                return None;
+            }
+            finish_edit(st);
+            if grip {
                 st.drag = Drag::Grip(g);
             } else if sel.contains(p) {
                 if st.tool == InkTool::Eraser {
@@ -2526,7 +3028,7 @@ fn on_move(p: Point) {
                         }
                     }
                     Some(Stroke::Shape { b, .. }) => *b = q,
-                    None => {}
+                    Some(Stroke::Text { .. }) | None => {}
                 }
             }
             Drag::Erase => {
@@ -2676,6 +3178,11 @@ fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
         }
         let ctrl = st.ctrl || unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         let mut out = None;
+        let menus = st.menu.is_some() || st.flyout.is_some();
+        if st.edit.is_some() && !(menus && vk == VK_ESCAPE.0) && edit_key(st, vk, ctrl) {
+            invalidate_all(st);
+            return None;
+        }
         if vk == VK_ESCAPE.0 {
             if st.menu.is_some() || st.flyout.is_some() {
                 st.menu = None;
@@ -2692,9 +3199,11 @@ fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
                 (true, 0x48) => select_tool(st, InkTool::Highlighter),
                 (true, 0x45) => select_tool(st, InkTool::Eraser),
                 (true, 0x5A) => {
+                    finish_edit(st);
                     st.ink.undo();
                 }
                 (true, 0x59) => {
+                    finish_edit(st);
                     st.ink.redo();
                 }
                 _ => {}
@@ -2772,10 +3281,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             return grip_cursor(g);
                         }
                         if sel.contains(p) {
-                            return Some(if st.tool == InkTool::Eraser {
-                                IDC_HAND
-                            } else {
-                                IDC_CROSS
+                            return Some(match st.tool {
+                                InkTool::Eraser => IDC_HAND,
+                                InkTool::Text => IDC_IBEAM,
+                                _ => IDC_CROSS,
                             });
                         }
                     }
@@ -2800,6 +3309,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // The closing animation ignores input; a new activation replaces it.
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_KEYDOWN | WM_KEYUP
+        | WM_CHAR
             if is_animating() =>
         {
             LRESULT(0)
@@ -2880,6 +3390,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if let Some((n, o)) = on_key(wp.0 as u16, msg == WM_KEYDOWN) {
                 done(n, o);
             }
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            on_char(wp.0 as u32);
             LRESULT(0)
         }
         WM_ACTIVATEAPP => LRESULT(0),

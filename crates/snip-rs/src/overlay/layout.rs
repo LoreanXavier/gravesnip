@@ -27,7 +27,17 @@ pub enum Id {
     Capture,
     CaptureMenu,
     Share,
-    ScanText,
+    /// Quick markup text tool ("Add text").
+    Text,
+    // Text edit bar.
+    FontFamily,
+    FontSize,
+    Bold,
+    Italic,
+    Underline,
+    Align,
+    TextColor,
+    TextBg,
     Pen,
     Highlighter,
     Eraser,
@@ -161,6 +171,34 @@ pub fn text_bar(copy_w: f64) -> Vec<Item> {
 }
 
 /// Width of the split button's chevron part.
+/// Text edit bar under the quick markup bar while the text tool is on
+/// (the original's TextEditToolbar: 48 high, font 170 wide, size 68).
+pub const TEXT_EDIT_BAR: BarStyle = BarStyle {
+    border: 1.0,
+    pad_x: 4.0,
+    pad_y: 0.0,
+    min_h: 48.0,
+    min_w: 0.0,
+    spacing: 0.0,
+    radius: 8.0,
+};
+
+pub fn text_edit_bar() -> Vec<Item> {
+    let b = |id| item(id, 32.0, 32.0, 2.0, 2.0);
+    vec![
+        item(Id::FontFamily, 170.0, 32.0, 4.0, 4.0),
+        item(Id::FontSize, 68.0, 32.0, 8.0, 8.0),
+        sep(0.0, 4.0),
+        b(Id::Bold),
+        b(Id::Italic),
+        b(Id::Underline),
+        sep(4.0, 4.0),
+        item(Id::Align, 52.0, 32.0, 2.0, 2.0),
+        item(Id::TextColor, 52.0, 32.0, 2.0, 2.0),
+        item(Id::TextBg, 52.0, 32.0, 2.0, 4.0),
+    ]
+}
+
 pub const SPLIT_CHEVRON_W: f64 = 32.0;
 
 /// Quick markup floating bar. `capture_w` is the measured main part of the
@@ -171,12 +209,12 @@ pub fn markup_bar(capture_w: f64) -> Vec<Item> {
         item(Id::Capture, capture_w, 32.0, 8.0, 0.0),
         item(Id::CaptureMenu, SPLIT_CHEVRON_W, 32.0, 0.0, 4.0),
         b(Id::Share),
-        b(Id::ScanText),
         sep(4.0, 4.0),
         b(Id::Pen),
         b(Id::Highlighter),
         b(Id::Eraser),
         b(Id::Shapes),
+        b(Id::Text),
         sep(4.0, 4.0),
         b(Id::Undo),
         b(Id::Redo),
