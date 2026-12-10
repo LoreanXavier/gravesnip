@@ -4,7 +4,7 @@
 - Test: the test that proves the row, as area::name; names containing ::tests:: are snip-core unit tests and bugs::* are the scripts in tests/bugs, everything else is planned.
 - Passing: y only when that test exists today and passes on our build.
 
-Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e445d67. Reference build: Snipping Tool 11.2610.23.0 (see docs/environment.md).
+Summary: 215 rows, 56 implemented, 8 external, 21 passing. Code state: commit e445d67. Reference build: Snipping Tool 11.2610.23.0 (see docs/environment.md).
 
 ## Activation and shortcuts
 
@@ -274,11 +274,11 @@ Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e4
 | IN-01 | Handler registration without admin | Default apps, screen clip and editor protocols | Per-user keys make us a handler for both protocols, list us in Default apps and give our notifications their own name and icon. | y | `install::register_keys` | n |
 | IN-02 | First-run handler prompt | Ours, first run | A small dialog opens Default apps at our entry so the user can pick us; we never write the protected user choice. | n | `install::first_run_handler_prompt` | n |
 | IN-03 | Default handler check | Ours | Reports whether we are the current default for the screen clip protocol. | y | `install::default_handler_query` | n |
-| IN-04 | Start at login | Ours, sign-in | A Run entry starts the resident process in the background at sign-in, on by default. The code to write the entry exists, but nothing calls it, so the entry is never created. | n | `install::start_at_login` | n |
-| IN-05 | Clean uninstall | Ours | Unregistering stops the running copy and removes every key, so Windows goes back to the original handler. | y | `install::uninstall_hands_back` | n |
+| IN-04 | Start at login | Ours, sign-in | A Run entry starts the resident process in the background at sign-in, on by default. The resident and the installer both write it from the setting; uninstall removes it. | y | `install::tests::install_then_uninstall_keeps_settings` | y |
+| IN-05 | Clean uninstall | Ours | `--uninstall` stops the running copy and removes every key, the Start menu entry, the Uninstall entry and the program folder; settings stay unless `--purge`. Windows then falls back to another handler; that fallback is not verified on the real default (see docs/decisions/packaging.md). | y | `install::tests::install_then_uninstall_keeps_settings` | y |
 | IN-06 | Coexistence with the original | Installed Snipping Tool | We never touch the original package, and our handler choice should survive its re-registration or a store update. Untested. | y | `coexist::survives_original_reregister` | n |
-| IN-07 | Installer and Start entry | Ours | A per-user installer that needs no admin rights, with a Start menu entry and our own icon, plus a portable zip. The icon exists; the installer does not. | n | `install::per_user_installer` | n |
-| IN-08 | Releases and winget | Ours | Builds published as GitHub Releases by Actions, plus a winget manifest. | n | `release::artifacts` | n |
+| IN-07 | Installer and Start entry | Ours | `snip-rs.exe --install` (or the release's `-setup.exe` run without arguments) installs per user without admin rights into %LOCALAPPDATA%\Programs\snip-rs, with a Start menu entry, our own icon and an Installed apps entry; a portable zip keeps its data next to the exe. | y | `tests/install.rs::install_then_self_uninstall_in_temp_root` | y |
+| IN-08 | Releases and winget | Ours | Builds published as GitHub Releases by Actions (ci.yml, release.yml), plus a winget manifest in packaging/winget. The workflows have not run yet. | y | `release::artifacts` | n |
 | IN-09 | No telemetry | Ours | No network traffic except the update check; timing numbers stay in a local file. | y | `privacy::no_network` | n |
 | IN-10 | Toast service for Windows components | Background service of the original | Only allow-listed Windows components can ask the original to show its toast, and it needs package identity. We show our own toast instead. | external | `coexist::toast_service` | n |
 
@@ -304,7 +304,7 @@ Summary: 215 rows, 52 implemented, 8 external, 17 passing. Code state: commit e4
 | AD-07 | Recording defaults | Recording settings group, value handling | Native resolution, 60 fps, High quality, H.264 and the pointer shown, and older settings files fill in missing fields. Logic only, like AD-02. | y | `recording::tests::settings_json_defaults_fill_missing_fields` | y |
 | AD-08 | Custom global shortcut | Settings page, Shortcuts section (ours) | A key combination of the user's choice as an alternative to Win+Shift+S, through a system hotkey. Only the settings field exists. | n | `hotkey::custom_registers` | n |
 | AD-09 | Diagnose switch | Command line | Prints version, Windows build, handler status, start at login, monitors with DPI and recent timings, to the console or a text file. | y | `diag::diagnose_output` | n |
-| AD-10 | Update check | Settings page (ours) | Checks the GitHub releases API, with a toggle that is on by default. Only the settings field exists. | n | `update::check_releases` | n |
+| AD-10 | Update check | Settings page (ours) | Once a day, if the toggle is on, asks the GitHub releases API for the latest release and shows a notification that opens the release page when it is newer. | y | `update::tests::compare` | y |
 
 ## Gaps still to investigate at runtime
 
