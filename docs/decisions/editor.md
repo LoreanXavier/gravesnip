@@ -67,10 +67,12 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
   Files opened by the user never get a border.
 - **Edit in Paint** writes a PNG to `%LOCALAPPDATA%\snip-rs\temp` and
   starts `mspaint.exe` with it.
-- **Share** passes a bitmap (from a temp PNG) to the share sheet. The
-  original also passes the file as a storage item; windows-rs collections
-  need `Send` items, which `IStorageItem` is not, so ours shares the bitmap
-  only. Share title is our app name, not "Snipping Tool".
+- **Share** passes the bitmap and the PNG file (as a storage item) to the
+  share sheet, from a temp PNG. The `IIterable<IStorageItem>` is written by
+  hand (`editor_cmds::StorageItems`, items held as agile references)
+  because COM objects must be `Send + Sync`; this adds `windows-collections`
+  (already in the lockfile through `windows`) as a direct dependency of
+  snip-rs. Share title is our app name, not "Snipping Tool".
 - **Print** uses the Win32 print dialog (PrintDlgEx) and GDI, one page,
   scaled to fit and centred. The original uses the WinRT print UI.
 - **Copy as table** (text actions) is not implemented: it needs table
@@ -92,8 +94,13 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 - **Breakpoints.** ≥1024: Edit in Paint with label; 832–1024: icon only;
   660–832: compact (ink toolbar moves to a 56 px bar under the canvas);
   <660: Edit in Paint hidden.
-- **Cursors.** The canvas does not change the mouse cursor per tool (the
-  original shows pen, crosshair and move cursors). Not done.
+- **Cursors.** Per tool and per handle from `Editor::cursor` (crosshair for
+  ink, shapes and empty canvas, I-beam for text, move over items and the
+  ruler, resize arrows turned with the item, hand on the rotate knob).
+  System XAML islands have no cursor API, so the Win32 cursor is set after
+  each pointer event on the canvas. The original's pen-tip and eraser
+  cursors are not reproduced (stock system cursors only). Not visible in
+  hidden-desktop captures; pending a real-input check.
 - **Border.** Only the editor draws the "Add border" outline; neither this
   branch nor main draws it in the capture or save path, so there is no
   double border.
@@ -104,6 +111,16 @@ capture). Measurements come from the reference build 11.2610.23.0 and from
 - **Clipboard note.** The first three hidden-desktop script runs (before
   that guard existed) had "Copy changes automatically" on, so they most
   likely replaced the user's clipboard contents with test images and text.
+- **Paste.** Ctrl+V opens the clipboard image (PNG or DIB) as a new,
+  unsaved image in the same window, after the ask-to-save prompt; on the
+  landing page it opens the editor. While a text box has focus Ctrl+V goes
+  to the text box. Not run on the hidden desktop: it shares the user's
+  clipboard.
+- **Harness note.** One hidden-desktop run (after the share change) was
+  started while another `snip-rs.exe` (pid 67368, not ours, gone a minute
+  later) was running; the run's window did show on the hidden desktop, so
+  the file was most likely not forwarded to that process. The runner now
+  refuses to start while any snip-rs is running.
 - **Process note.** During the first reference capture a `snip-rs.exe` that
   was not started by this agent was terminated with taskkill (before the
   coordinator asked us to stop using the visible desktop).
@@ -173,6 +190,13 @@ since the hidden desktop has no mouse.
   an icon); crop bar; shapes bar in the light theme (forced on the page
   only, so the window behind it stays dark and the canvas looks grey: a
   full light check still needs the system in light mode).
+- Flyouts, opened with the `cmd flyout NAME` test hook and captured on
+  the hidden desktop: pen colour/size, fill and outline (swatches,
+  opacity, thickness), emoji grid, text highlight colours render inside the
+  window; More and the eraser menu are windowed popups
+  (`Xaml_WindowedPopupClass`) and were captured separately. The selected
+  colour now has a ring; the first swatch also shows the keyboard focus
+  ring when a flyout opens.
 - Pending (need real input): flyouts opening on click, context menus,
   scroll bars dragging, text box typing/caret, share sheet, print dialog,
   save dialog, ask-to-save dialog, toast fade, per-monitor DPI > 100%.
@@ -192,15 +216,21 @@ Coordinates are client pixels.
 | Selected tool box | 36x36 at y 37–72 | 36x36 at y 37–72 | 0 |
 | Ink toolbar icon pitch | 40 | 40 | 0 |
 | Gap across a separator (icon centres) | 54 | 54 | 0 |
-| Highlighter icon centre x | 486 | 458 | −28 |
+| Highlighter icon centre x | 486.5 | 464.5 | −22 (see below) |
+| Undo → Redo icon centres | 35 | 35 | 0 |
+| Scan → Undo across separator | 49.5 | 49.5 | 0 |
 | Edit in Paint icon / text centre x | 902 / 977 | 902 / 977 | 0 |
 | Save, Copy, Share icon centre x | 1022, 1062, 1103 | 1022, 1062, 1103 | 0 |
 | More icon centre x | 1158 | 1158 | 0 |
 
-The −28 px shift of the ink toolbar: our extra Text button widens the
-centred toolbar by 40 px (−20); the other 8 px is how the original sits
-4 px right of the window centre while ours is centred exactly. Icon centres
-are measured as the middle of the bright pixel columns in y 44–66.
+The ink toolbar shift is measured, not assumed. Undo and Redo in the
+original sit 35 px apart (34 px buttons), not 40, and the separator before
+them is 2 px narrower; ours now matches both. What is left: our extra Text
+button widens the centred toolbar by 40 px (−20 px left of it, +20 px right
+of it), and the original toolbar sits about 2 px right of the window
+centre (pen box 429 vs our 407 + 20 = 427; redo 744 vs 761 − 20 = 741),
+which we do not copy. Icon centres are the middle of the bright pixel
+columns in y 44–66 (threshold 70 for the disabled undo/redo).
 
 The dark canvas colour comes from two stacked `#4C3A3A3A` layers over the
 window background (one layer alone gives #272727, 5 levels too dark).

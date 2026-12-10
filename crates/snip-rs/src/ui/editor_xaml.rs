@@ -112,6 +112,13 @@ fn hex(c: u32) -> String {
     format!("#FF{c:06X}")
 }
 
+/// The ring around the selected swatch, named `name` (hidden at first).
+fn ring(name: &str) -> String {
+    format!(
+        r#"<Border x:Name="{name}" Visibility="Collapsed" Width="36" Height="36" CornerRadius="18" BorderThickness="2" BorderBrush="{{ThemeResource TextFillColorPrimaryBrush}}"/>"#
+    )
+}
+
 /// A grid of colour swatches named `{prefix}{i}`, six per row.
 fn swatches(prefix: &str, colors: &[(S, u32)], transparent: bool) -> String {
     let mut out = String::from(r#"<Grid ColumnSpacing="4" RowSpacing="4">"#);
@@ -128,7 +135,8 @@ fn swatches(prefix: &str, colors: &[(S, u32)], transparent: bool) -> String {
     let mut i = 0;
     if transparent {
         out += &format!(
-            r#"<Button x:Name="{prefix}T" Width="40" Height="40" Padding="0" CornerRadius="4" {t}><Grid Width="28" Height="28"><Border CornerRadius="14" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrongStrokeColorDefaultBrush}}"/><Line X1="6" Y1="22" X2="22" Y2="6" StrokeThickness="1.5" Stroke="&#x23;FFE81224"/></Grid></Button>"#,
+            r#"<Button x:Name="{prefix}T" Width="40" Height="40" Padding="0" CornerRadius="20" Background="Transparent" BorderThickness="0" {t}><Grid Width="36" Height="36">{ring}<Grid Width="28" Height="28"><Border CornerRadius="14" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrongStrokeColorDefaultBrush}}"/><Line X1="6" Y1="22" X2="22" Y2="6" StrokeThickness="1.5" Stroke="&#x23;FFE81224"/></Grid></Grid></Button>"#,
+            ring = ring(&format!("{prefix}TR")),
             t = tip(tr(S::EdTransparent))
         );
         i = 1;
@@ -136,7 +144,8 @@ fn swatches(prefix: &str, colors: &[(S, u32)], transparent: bool) -> String {
     for (k, (name, c)) in colors.iter().enumerate() {
         let (r, col) = (i / 6, i % 6);
         out += &format!(
-            r#"<Button x:Name="{prefix}{k}" Grid.Row="{r}" Grid.Column="{col}" Width="40" Height="40" Padding="0" CornerRadius="4" {t}><Border Width="28" Height="28" CornerRadius="14" Background="{bg}" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrokeColorDefaultBrush}}"/></Button>"#,
+            r#"<Button x:Name="{prefix}{k}" Grid.Row="{r}" Grid.Column="{col}" Width="40" Height="40" Padding="0" CornerRadius="20" Background="Transparent" BorderThickness="0" {t}><Grid Width="36" Height="36">{ring}<Border Width="28" Height="28" CornerRadius="14" Background="{bg}" BorderThickness="1" BorderBrush="{{ThemeResource ControlStrokeColorDefaultBrush}}"/></Grid></Button>"#,
+            ring = ring(&format!("{prefix}{k}R")),
             t = tip(tr(*name)),
             bg = hex(*c)
         );
@@ -235,8 +244,8 @@ pub fn ink_bar() -> String {
         r#"<StackPanel {NS} x:Name="EdInkBar" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="0">
 <StackPanel.Resources><SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/><SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/></StackPanel.Resources>
 {pen}{hl}{eraser}{shapes}{text}{sep1}{crop}{scan}{sep2}
-<Button x:Name="EdUndo" Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {undo}>{undo_i}</Button>
-<Button x:Name="EdRedo" Width="36" Height="36" Margin="2,0,2,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {redo}>{redo_i}</Button>
+<Button x:Name="EdUndo" Width="34" Height="36" Margin="1,0,0,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {undo}>{undo_i}</Button>
+<Button x:Name="EdRedo" Width="34" Height="36" Margin="1,0,0,0" Padding="0" Background="Transparent" BorderThickness="0" IsEnabled="False" {redo}>{redo_i}</Button>
 </StackPanel>"#,
         pen = with_fly(tool("EdPen", tr(S::EdPen), &pen, true), &pen_fly),
         hl = with_fly(tool("EdHl", tr(S::EdHighlighter), &hl, true), &hl_fly),
@@ -246,7 +255,7 @@ pub fn ink_bar() -> String {
         sep1 = sep(),
         crop = tool("EdCrop", tr(S::EdCrop), &crop, false),
         scan = tool("EdScan", tr(S::EdScanText), &scan, false),
-        sep2 = sep(),
+        sep2 = sep().replace("6,0,6,0", "5,0,5,0"),
         undo = tip(tr(S::EdUndo)),
         redo = tip(tr(S::EdRedo)),
         undo_i = icon(0xE7A7, 16),

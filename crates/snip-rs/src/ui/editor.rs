@@ -50,6 +50,9 @@ const WIDE: f64 = 1024.0;
 const COMPACT: f64 = 832.0;
 const TINY: f64 = 660.0;
 
+/// A named colour palette (see `editor_xaml`).
+type Palette = [(S, u32)];
+
 pub(super) struct Win {
     pub hwnd: HWND,
     pub ed: Editor,
@@ -286,6 +289,26 @@ impl Win {
     }
 
     /// Reflects editor state in the toolbars.
+    /// Rings the swatch of each palette that matches the current colour.
+    pub fn sync_swatches(&self) {
+        let b = &self.ed.brushes;
+        let sets: [(&str, &Palette, Rgba); 6] = [
+            ("EdPenC", &ex::PALETTE, b.pen),
+            ("EdHlC", &ex::HIGHLIGHTS, b.highlighter),
+            ("EdFillC", &ex::PALETTE, b.fill),
+            ("EdOutlineC", &ex::PALETTE, b.outline),
+            ("EdTextColorC", &ex::PALETTE, b.text.color),
+            ("EdTextHlC", &ex::HIGHLIGHTS, b.text.highlight),
+        ];
+        for (prefix, colors, cur) in sets {
+            for (i, (_, c)) in colors.iter().enumerate() {
+                let on = Rgba::rgb(*c) == Rgba { a: 255, ..cur };
+                self.vis(&format!("{prefix}{i}R"), on && cur.a > 0);
+            }
+            self.vis(&format!("{prefix}TR"), cur.a == 0);
+        }
+    }
+
     pub fn sync_tools(&self) {
         let t = &self.ed.tool;
         let sel = |n: &str, on: bool| self.vis(&format!("{n}Sel"), on);
@@ -317,6 +340,7 @@ impl Win {
         self.vis("EdTextBar", *t == Tool::Text);
         self.vis("EdCropBar", *t == Tool::Crop);
         self.vis("EdActionsBar", self.scanning);
+        self.sync_swatches();
         self.enable("EdUndo", self.ed.history.can_undo());
         self.enable("EdRedo", self.ed.history.can_redo());
         let b = &self.ed.brushes;
@@ -632,6 +656,33 @@ impl Win {
     }
 }
 
+/// Shows the tool's cursor over the canvas. XAML islands have no cursor
+/// API for system XAML, so the Win32 cursor is set after each pointer
+/// event; XAML resets it on the next WM_SETCURSOR, before the next move.
+fn set_cursor(c: snip_core::edit::tool::Cursor) {
+    use snip_core::edit::tool::Cursor as C;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        LoadCursorW, SetCursor, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL,
+        IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    };
+    let id = match c {
+        C::Arrow => IDC_ARROW,
+        C::Cross => IDC_CROSS,
+        C::Move => IDC_SIZEALL,
+        C::SizeNS => IDC_SIZENS,
+        C::SizeWE => IDC_SIZEWE,
+        C::SizeNWSE => IDC_SIZENWSE,
+        C::SizeNESW => IDC_SIZENESW,
+        C::IBeam => IDC_IBEAM,
+        C::Hand => IDC_HAND,
+    };
+    unsafe {
+        if let Ok(h) = LoadCursorW(None, id) {
+            SetCursor(Some(h));
+        }
+    }
+}
+
 fn panel_point(
     sender: &windows_core::Ref<windows_core::IInspectable>,
     a: &x::PointerRoutedEventArgs,
@@ -703,7 +754,10 @@ fn swatch_clicks(
         let c = Rgba::rgb(*c);
         if let Some(b) = find::<x::ButtonBase>(root, &format!("{prefix}{i}")) {
             if let Ok(r) = b.Click(move |_, _| {
-                with(h, |w| f(w, c));
+                with(h, |w| {
+                    f(w, c);
+                    w.sync_swatches();
+                });
             }) {
                 r.forget();
             }
@@ -711,7 +765,10 @@ fn swatch_clicks(
     }
     if let Some(b) = find::<x::ButtonBase>(root, &format!("{prefix}T")) {
         if let Ok(r) = b.Click(move |_, _| {
-            with(h, |w| f(w, Rgba::TRANSPARENT));
+            with(h, |w| {
+                f(w, Rgba::TRANSPARENT);
+                w.sync_swatches();
+            });
         }) {
             r.forget();
         }
@@ -1049,6 +1106,7 @@ fn wire(w: &Win) {
                 w.pressed = b != Button::Right;
                 let fx = w.ed.pointer_down(p, m, b);
                 w.apply(fx, Some(p));
+                set_cursor(w.ed.cursor(p));
             });
             let _ = a.SetHandled(true);
         })
@@ -1067,6 +1125,7 @@ fn wire(w: &Win) {
                     w.ed.hover(p)
                 };
                 w.apply(fx, None);
+                set_cursor(w.ed.cursor(p));
             });
         })
         .map(|r| r.forget());
@@ -1088,6 +1147,7 @@ fn wire(w: &Win) {
                 w.pressed = false;
                 let fx = w.ed.pointer_up(p, m);
                 w.apply(fx, Some(p));
+                set_cursor(w.ed.cursor(p));
             }
         });
     };
@@ -1280,6 +1340,7 @@ impl Win {
 /// Keyboard shortcuts. Returns true when handled.
 fn on_key(h: isize, k: i32) -> bool {
     let m = Win::mods();
+    let typing = with(h, |w| w.ed.editing.is_some()).unwrap_or(false);
     with(h, |w| {
         let editing = w.ed.editing.is_some();
         // While typing, the text box gets everything except these.
@@ -1376,8 +1437,20 @@ fn on_key(h: isize, k: i32) -> bool {
                 super::editor_cmds::print(h);
                 true
             }
+            (true, 86) if !typing => paste(HWND(h as _)),
             _ => false,
         }
+}
+
+/// Ctrl+V: opens the image on the clipboard in this window (as a new,
+/// unsaved image, asking to save the current one first). False when the
+/// clipboard holds no image.
+pub fn paste(hwnd: HWND) -> bool {
+    let Some(f) = crate::clipboard::get_image(hwnd) else {
+        return false;
+    };
+    load_into(hwnd, f, None);
+    true
 }
 
 fn ensure_rendering() {

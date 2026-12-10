@@ -263,7 +263,6 @@ pub fn put_text(owner: HWND, text: &str) -> bool {
     }
 }
 
-#[allow(dead_code)] // editor paste (Ctrl+V), in progress on feat/editor
 /// Reads an image from the clipboard (for "paste into editor").
 pub fn get_image(owner: HWND) -> Option<Frame> {
     if !open(owner) {

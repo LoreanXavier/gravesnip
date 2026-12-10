@@ -228,6 +228,8 @@ pub fn share(h: isize) {
             props.SetDescription(&HSTRING::from(tr(S::EdShareDesc)))?;
             let file = StorageFile::GetFileFromPathAsync(&file_path)?.join()?;
             data.SetBitmap(&RandomAccessStreamReference::CreateFromFile(&file)?)?;
+            // The file as well, for targets that take files (mail, Teams).
+            data.SetStorageItemsReadOnly(&StorageItems::of(file.cast()?)?)?;
             Ok(())
         }))?;
         with(h, |w| w.share_token = Some(token));
@@ -235,6 +237,71 @@ pub fn share(h: isize) {
     })();
     if let Err(e) = ok {
         crate::metrics::note("editor_share_failed", &format!("{e:?}"));
+    }
+}
+
+type Item = windows::Storage::IStorageItem;
+type Agile = windows_core::AgileReference<Item>;
+
+/// A small `IIterable<IStorageItem>` for the share sheet. COM objects
+/// must be `Send + Sync` and `IStorageItem` is neither, so the items are
+/// held as agile references (storage items are agile objects).
+#[windows_core::implement(windows_collections::IIterable<windows::Storage::IStorageItem>)]
+struct StorageItems(Vec<Agile>);
+
+impl StorageItems {
+    fn of(item: Item) -> windows_core::Result<windows_collections::IIterable<Item>> {
+        Ok(StorageItems(vec![windows_core::AgileReference::new(&item)?]).into())
+    }
+}
+
+impl windows_collections::IIterable_Impl<windows::Storage::IStorageItem> for StorageItems_Impl {
+    fn First(
+        &self,
+    ) -> windows_core::Result<windows_collections::IIterator<windows::Storage::IStorageItem>> {
+        Ok(StorageIter {
+            items: self.0.clone(),
+            pos: std::sync::atomic::AtomicUsize::new(0),
+        }
+        .into())
+    }
+}
+
+#[windows_core::implement(windows_collections::IIterator<windows::Storage::IStorageItem>)]
+struct StorageIter {
+    items: Vec<Agile>,
+    pos: std::sync::atomic::AtomicUsize,
+}
+
+impl windows_collections::IIterator_Impl<windows::Storage::IStorageItem> for StorageIter_Impl {
+    fn Current(&self) -> windows_core::Result<windows::Storage::IStorageItem> {
+        let i = self.pos.load(std::sync::atomic::Ordering::Relaxed);
+        match self.items.get(i) {
+            Some(a) => a.resolve(),
+            None => Err(windows::Win32::Foundation::E_BOUNDS.into()),
+        }
+    }
+    fn HasCurrent(&self) -> windows_core::Result<bool> {
+        Ok(self.pos.load(std::sync::atomic::Ordering::Relaxed) < self.items.len())
+    }
+    fn MoveNext(&self) -> windows_core::Result<bool> {
+        let i = self.pos.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        Ok(i < self.items.len())
+    }
+    fn GetMany(
+        &self,
+        out: &mut [Option<windows::Storage::IStorageItem>],
+    ) -> windows_core::Result<u32> {
+        let start = self
+            .pos
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .min(self.items.len());
+        let n = out.len().min(self.items.len() - start);
+        for (o, it) in out.iter_mut().zip(&self.items[start..start + n]) {
+            *o = Some(it.resolve()?);
+        }
+        self.pos.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+        Ok(n as u32)
     }
 }
 
@@ -583,6 +650,26 @@ pub fn command(h: isize, c: &str) {
         "print" => print(h),
         "share" => share(h),
         "settings" => super::home::settings_from(hwnd(h)),
+        "flyout" => {
+            // Test hook: open a button's flyout (layout checks).
+            with(h, |w| {
+                let Some(el) = w.el::<x::FrameworkElement>(arg) else {
+                    return;
+                };
+                let fly = el
+                    .cast::<x::IButtonWithFlyout>()
+                    .ok()
+                    .and_then(|b| b.Flyout().ok());
+                match fly {
+                    Some(f) => {
+                        let _ = f.ShowAt(&el);
+                    }
+                    None => {
+                        let _ = x::FlyoutBase::ShowAttachedFlyout(&el);
+                    }
+                }
+            });
+        }
         "theme" => {
             // Test hook: force the page theme (light/dark checks).
             if let Some(root) = super::home::page(hwnd(h)) {
@@ -644,5 +731,32 @@ pub fn command(h: isize, c: &str) {
                 w.dirty = true;
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_items_iterate() {
+        use windows::Storage::StorageFile;
+        let p = std::env::temp_dir().join("snip-rs-share-test.txt");
+        std::fs::write(&p, b"x").unwrap();
+        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(p.as_os_str()))
+            .unwrap()
+            .join()
+            .unwrap();
+        let items = StorageItems::of(file.cast().unwrap()).unwrap();
+        let it = items.First().unwrap();
+        assert!(it.HasCurrent().unwrap());
+        let name = it.Current().unwrap().Name().unwrap();
+        assert_eq!(name, HSTRING::from("snip-rs-share-test.txt"));
+        assert!(!it.MoveNext().unwrap());
+        assert!(!it.HasCurrent().unwrap());
+        let mut out = [None, None];
+        assert_eq!(items.First().unwrap().GetMany(&mut out).unwrap(), 1);
+        assert!(out[0].is_some() && out[1].is_none());
+        let _ = std::fs::remove_file(p);
     }
 }
