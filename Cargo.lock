@@ -194,7 +194,6 @@ dependencies = [
 name = "snip-xaml"
 version = "1.0.0"
 dependencies = [
- "windows",
  "windows-bindgen",
  "windows-collections",
  "windows-core",

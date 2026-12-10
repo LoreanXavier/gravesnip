@@ -68,8 +68,8 @@ fn main() {
         .input_default()
         .input(&winmd)
         .filter_file("filters.txt")
-        .full()
-        .modules()
+        .implement("Windows.UI.Xaml.Markup.IXamlMetadataProvider")
+        .compose("Windows.UI.Xaml.Application")
         .output(&out)
         .write();
 }
