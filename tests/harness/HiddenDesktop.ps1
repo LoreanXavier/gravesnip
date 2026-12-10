@@ -47,6 +47,10 @@ public static class HD {
     var t = new Thread(() => { IntPtr d = Open(desk); SetThreadDesktop(d); r = f(d); });
     t.Start(); t.Join(); return r;
   }
+  [DllImport("user32.dll", SetLastError=true, EntryPoint="PostMessageW")] static extern bool PostW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  // Posts and reports the result: "ok" or "failed <GetLastError>".
+  public static string PostChecked(IntPtr h, uint m) { return PostW(h, m, IntPtr.Zero, IntPtr.Zero) ? "ok" : "failed " + Marshal.GetLastWin32Error(); }
+  public static int[] WinRect(IntPtr h) { RECT r; GetWindowRect(h, out r); return new int[] { r.L, r.T, r.R, r.B }; }
   public static string[] List(string desk) {
     return OnDesktop(desk, d => {
       var l = new List<string>();

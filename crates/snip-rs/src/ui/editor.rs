@@ -1740,6 +1740,7 @@ pub fn open_path(p: &Path) {
     });
 }
 
+#[allow(dead_code)]
 pub fn open_frame(f: Frame, path: Option<PathBuf>) {
     let f = with_border(f);
     super::run(move || open(f, path));

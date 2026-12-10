@@ -20,7 +20,6 @@ mod color;
 mod draw;
 #[allow(dead_code)]
 mod ink;
-#[allow(dead_code)]
 mod keys;
 #[allow(dead_code)]
 pub mod layout;
@@ -100,6 +99,9 @@ pub struct Request {
     pub kind: Kind,
     /// Show the snip/record switch on the toolbar.
     pub allow_kind_switch: bool,
+    /// Open straight in the text extractor (the home window's Text
+    /// extractor button, like the original's).
+    pub text_extractor: bool,
 }
 
 /// Follow-up of an image snip.
@@ -117,6 +119,12 @@ pub enum Post {
 
 pub enum Outcome {
     Cancelled,
+    /// A monitor was added, removed or rescaled while the overlay was open.
+    /// The frozen frames and window rects no longer fit, so the overlay
+    /// closed; `req` lets the caller open it again on a fresh capture.
+    DisplayChanged {
+        req: Request,
+    },
     /// Image snip: the cropped frame (freeform outside area is white, like
     /// the original) and its rectangle in virtual desktop pixels.
     Image {
@@ -131,12 +139,6 @@ pub enum Outcome {
     RecordRegion {
         rect: Rect,
         monitor: Monitor,
-    },
-    /// Toolbar asked for another tool on the frozen image.
-    #[allow(dead_code)]
-    TextExtract {
-        frame: Frame,
-        rect: Rect,
     },
 }
 
@@ -347,6 +349,12 @@ struct State {
     edit: Option<TextEdit>,
     /// Button whose tooltip is showing.
     hint: Option<Id>,
+    /// Bar button with keyboard focus (Tab); None is the canvas.
+    focus: Option<Id>,
+    /// The keyboard moved the pointer (arrow keys): draw our own crosshair.
+    kbd: bool,
+    /// Shift held, from key messages (posted test input has no key state).
+    shift: bool,
     blur: RefCell<Vec<(usize, Rect, Frame)>>,
     noise: Frame,
     shown_at: std::time::Instant,
@@ -523,6 +531,9 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         tip: false,
         edit: None,
         hint: None,
+        focus: None,
+        kbd: false,
+        shift: false,
         blur: RefCell::new(Vec::new()),
         noise: acrylic::noise_tile(),
         shown_at: std::time::Instant::now(),
@@ -536,6 +547,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
     st.tip = !st.prefs.markup_tip_done
         && st.kind == Kind::Snip
         && std::env::var_os("SNIP_RS_NO_TIPS").is_none();
+    start_aux(&mut st);
     STATE.with(|s| *s.borrow_mut() = Some(st));
     for h in &hwnds {
         unsafe {
@@ -561,6 +573,7 @@ pub fn restart(req: Request) {
             st.kind = req.kind;
             st.req = req;
             reset_selection(st);
+            start_aux(st);
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -585,6 +598,18 @@ pub fn restart(req: Request) {
             }
         }
     });
+}
+
+/// The tool the request starts in: the text extractor (with its hint), or
+/// the capture bar.
+fn start_aux(st: &mut State) {
+    if st.req.text_extractor && st.kind == Kind::Snip {
+        st.aux = Aux::TextExtractor;
+        show_toast(st, tr(S::OvDrawRegion), ToastKind::Info);
+    } else {
+        st.aux = Aux::None;
+        st.toast = None;
+    }
 }
 
 fn reset_selection(st: &mut State) {
@@ -1148,6 +1173,12 @@ fn render(
                 );
             }
         }
+        if st.kbd && st.phase == Phase::Select && st.aux != Aux::ColorPicker {
+            let c = Point::new(st.cur.x - origin.x, st.cur.y - origin.y);
+            if full.contains(c) {
+                draw::crosshair(&cx, (c.x as f32, c.y as f32));
+            }
+        }
         for bar in all_bars.iter().filter(|b| b.win == idx) {
             draw_bar(st, &cx, bar);
         }
@@ -1285,7 +1316,7 @@ fn look(st: &State, id: Id) -> Look {
         Some(Hot::Bar(h)) => Some(h),
         _ => None,
     };
-    let mut l = draw::look(id, hover, pressed, None);
+    let mut l = draw::look(id, hover, pressed, st.focus);
     // A button whose menu or flyout is open looks pressed.
     let open = match st.menu.as_ref().map(|m| m.kind) {
         Some(MenuKind::Modes) => id == Id::ModeDrop,
@@ -2959,6 +2990,8 @@ fn on_down(hwnd: HWND, p: Point) -> Option<(HWND, Outcome)> {
         let mut b = s.borrow_mut();
         let st = b.as_mut()?;
         st.cur = p;
+        st.focus = None;
+        st.kbd = false;
         if let Some(h) = hot_at(st, p) {
             st.pressed = Some(h);
             st.hint = None;
@@ -3075,6 +3108,9 @@ fn on_move(p: Point) {
             hint_hover(st);
         }
         let moved = p != st.cur;
+        if moved {
+            st.kbd = false;
+        }
         st.cur = p;
         match st.drag {
             Drag::Freeform => {
@@ -3134,105 +3170,283 @@ fn on_up(p: Point, t_up: std::time::Instant) -> Option<(HWND, Outcome)> {
     STATE.with(|s| {
         let mut b = s.borrow_mut();
         let st = b.as_mut()?;
-        st.cur = p;
-        let drag = std::mem::replace(&mut st.drag, Drag::None);
-        if let Some(h) = st.pressed.take() {
-            let out = if hot_at(st, p) == Some(h) || h == Hot::Slider { activate(st, h) } else { None };
-            invalidate_all(st);
-            return out.map(|o| (st.notify, stamp(o, t_up)));
-        }
-        if st.phase == Phase::Markup {
-            match drag {
-                Drag::Ink => {
-                    if let Some(s) = st.live.take() {
-                        let empty = matches!(&s, Stroke::Shape { a, b, .. } if (a.0 - b.0).abs() < 2.0 && (a.1 - b.1).abs() < 2.0);
-                        if !empty {
-                            st.ink.add(s);
-                        }
+        release(st, p, t_up)
+    })
+}
+
+/// Ends a press or a drag at `p` (mouse up, or Enter when selecting with
+/// the keyboard).
+fn release(st: &mut State, p: Point, t_up: std::time::Instant) -> Option<(HWND, Outcome)> {
+    st.cur = p;
+    let drag = std::mem::replace(&mut st.drag, Drag::None);
+    if let Some(h) = st.pressed.take() {
+        let out = if hot_at(st, p) == Some(h) || h == Hot::Slider {
+            activate(st, h)
+        } else {
+            None
+        };
+        invalidate_all(st);
+        return out.map(|o| (st.notify, stamp(o, t_up)));
+    }
+    if st.phase == Phase::Markup {
+        match drag {
+            Drag::Ink => {
+                if let Some(s) = st.live.take() {
+                    let empty = matches!(&s, Stroke::Shape { a, b, .. } if (a.0 - b.0).abs() < 2.0 && (a.1 - b.1).abs() < 2.0);
+                    if !empty {
+                        st.ink.add(s);
                     }
                 }
-                Drag::New => {
-                    let r = Rect::from_drag(st.start, p).intersect(&st.vrect);
-                    if r.width() >= 2 && r.height() >= 2 {
-                        st.sel = Some(r);
-                    }
-                }
-                _ => {}
             }
-            invalidate_all(st);
-            return None;
-        }
-        if st.aux == Aux::TextExtractor {
-            if drag == Drag::New {
+            Drag::New => {
                 let r = Rect::from_drag(st.start, p).intersect(&st.vrect);
                 if r.width() >= 2 && r.height() >= 2 {
-                    start_ocr(st, r);
+                    st.sel = Some(r);
                 }
             }
-            invalidate_all(st);
-            return None;
+            _ => {}
         }
-        if st.aux == Aux::ColorPicker {
-            return None;
-        }
-        let markup = st.prefs.quick_markup && st.kind == Kind::Snip;
-        let out = match (st.mode, drag) {
-            (Mode::Freeform, Drag::Freeform) => {
-                let path = st.path.clone();
-                let bb = geometry::bounds_of(&path);
-                if bb.width() > 2 && bb.height() > 2 {
-                    finish_image(st, bb, Some(&path))
-                } else {
-                    None
-                }
+        invalidate_all(st);
+        return None;
+    }
+    if st.aux == Aux::TextExtractor {
+        if drag == Drag::New {
+            let r = Rect::from_drag(st.start, p).intersect(&st.vrect);
+            if r.width() >= 2 && r.height() >= 2 {
+                start_ocr(st, r);
             }
-            (Mode::Window, _) => match window_at(st, p) {
+        }
+        invalidate_all(st);
+        return None;
+    }
+    if st.aux == Aux::ColorPicker {
+        return None;
+    }
+    let markup = st.prefs.quick_markup && st.kind == Kind::Snip;
+    let out = match (st.mode, drag) {
+        (Mode::Freeform, Drag::Freeform) => {
+            let path = st.path.clone();
+            let bb = geometry::bounds_of(&path);
+            if bb.width() > 2 && bb.height() > 2 {
+                finish_image(st, bb, Some(&path))
+            } else {
+                None
+            }
+        }
+        (Mode::Window, _) => match window_at(st, p) {
+            Some(r) if markup => {
+                enter_markup(st, r);
+                None
+            }
+            Some(r) => finish_image(st, r, None),
+            None => None,
+        },
+        (Mode::Fullscreen, _) => {
+            let r = st
+                .wins
+                .iter()
+                .find(|w| w.mon.rect.contains(p))
+                .map(|w| w.mon.rect);
+            match r {
                 Some(r) if markup => {
                     enter_markup(st, r);
                     None
                 }
                 Some(r) => finish_image(st, r, None),
                 None => None,
-            },
-            (Mode::Fullscreen, _) => {
-                let r = st.wins.iter().find(|w| w.mon.rect.contains(p)).map(|w| w.mon.rect);
-                match r {
-                    Some(r) if markup => {
-                        enter_markup(st, r);
-                        None
-                    }
-                    Some(r) => finish_image(st, r, None),
-                    None => None,
-                }
             }
-            (_, Drag::New) => {
-                let r = Rect::from_drag(st.start, p).intersect(&st.vrect);
-                if r.width() < 2 || r.height() < 2 {
-                    None
-                } else if st.kind == Kind::Record {
-                    st.sel = Some(r);
-                    let m = st.wins.iter().find(|w| w.mon.rect.contains(Point::new(r.left, r.top))).map(|w| w.mon.clone());
-                    m.map(|monitor| Outcome::RecordRegion { rect: r, monitor })
-                } else if markup {
-                    enter_markup(st, r);
-                    None
-                } else {
-                    finish_image(st, r, None)
-                }
+        }
+        (_, Drag::New) => {
+            let r = Rect::from_drag(st.start, p).intersect(&st.vrect);
+            if r.width() < 2 || r.height() < 2 {
+                None
+            } else if st.kind == Kind::Record {
+                st.sel = Some(r);
+                let m = st
+                    .wins
+                    .iter()
+                    .find(|w| w.mon.rect.contains(Point::new(r.left, r.top)))
+                    .map(|w| w.mon.clone());
+                m.map(|monitor| Outcome::RecordRegion { rect: r, monitor })
+            } else if markup {
+                enter_markup(st, r);
+                None
+            } else {
+                finish_image(st, r, None)
             }
+        }
+        _ => None,
+    };
+    if out.is_none() && st.mode == Mode::Freeform {
+        st.path.clear();
+    }
+    match out {
+        Some(o) => Some((st.notify, stamp(o, t_up))),
+        None => {
+            invalidate_all(st);
+            None
+        }
+    }
+}
+
+/// Buttons Tab visits, in bar order: enabled, not separators.
+fn focus_items(st: &State) -> Vec<Id> {
+    bars(st)
+        .iter()
+        .flat_map(|b| layout::focusable(&b.items))
+        .filter(|id| match id {
+            Id::Undo => st.ink.can_undo(),
+            Id::Redo => st.ink.can_redo(),
+            Id::CopyAll => !st.words.is_empty(),
+            _ => true,
+        })
+        .collect()
+}
+
+/// Modes where the keyboard can draw a selection (the original's
+/// keyboard snipping: rectangle, and the text extractor) or pick a colour.
+fn keyboard_mode(st: &State) -> bool {
+    st.aux == Aux::ColorPicker || matches!(sel_mode(st), Mode::Rectangle | Mode::RectangleRecord)
+}
+
+/// Keyboard navigation: menus, Tab focus, the focused button, and the
+/// canvas (arrow keys, Enter, Space). Some(outcome) if the key was used.
+fn nav_key(st: &mut State, vk: u16, ctrl: bool, shift: bool) -> Option<Option<Outcome>> {
+    const TAB: u16 = 0x09;
+    const ENTER: u16 = 0x0D;
+    const SPACE: u16 = 0x20;
+    // An open menu: Up/Down move the highlight, Enter/Space pick, Tab
+    // closes it and moves on.
+    if let Some(m) = &st.menu {
+        let enabled: Vec<usize> = m
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.enabled)
+            .map(|(i, _)| i)
+            .collect();
+        let cur = match st.hover {
+            Some(Hot::Menu(i)) => enabled.iter().position(|x| *x == i),
             _ => None,
         };
-        if out.is_none() && st.mode == Mode::Freeform {
-            st.path.clear();
+        match vk {
+            keys::VK_UP | keys::VK_DOWN => {
+                let n = enabled.len();
+                if n > 0 {
+                    let j = match (cur, vk == keys::VK_DOWN) {
+                        (None, true) => 0,
+                        (None, false) => n - 1,
+                        (Some(c), true) => (c + 1) % n,
+                        (Some(c), false) => (c + n - 1) % n,
+                    };
+                    st.hover = Some(Hot::Menu(enabled[j]));
+                }
+                return Some(None);
+            }
+            ENTER | SPACE => {
+                if let Some(Hot::Menu(i)) = st.hover {
+                    return Some(activate(st, Hot::Menu(i)));
+                }
+                return Some(None);
+            }
+            TAB => st.menu = None,
+            _ => return None,
         }
-        match out {
-            Some(o) => Some((st.notify, stamp(o, t_up))),
-            None => {
-                invalidate_all(st);
-                None
+    }
+    if vk == TAB && !ctrl {
+        // Tab cancels a keyboard selection in progress.
+        if st.drag == Drag::New && st.kbd {
+            st.drag = Drag::None;
+        }
+        let items = focus_items(st);
+        // Stops: the canvas, then each button; Shift+Tab goes back.
+        let n = items.len() + 1;
+        let cur = st
+            .focus
+            .and_then(|f| items.iter().position(|x| *x == f))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let next = keys::tab(Some(cur), n, shift).unwrap_or(0);
+        st.focus = (next > 0).then(|| items[next - 1]);
+        st.flyout = None;
+        st.hint = None;
+        return Some(None);
+    }
+    if let Some(id) = st.focus {
+        let items = focus_items(st);
+        if let Some(i) = items.iter().position(|x| *x == id) {
+            match vk {
+                ENTER | SPACE => {
+                    let o = activate(st, Hot::Bar(id));
+                    // A menu opened from the keyboard highlights its
+                    // current (or first) entry.
+                    if let Some(m) = &st.menu {
+                        let pick = m
+                            .items
+                            .iter()
+                            .position(|it| it.enabled && it.checked)
+                            .or_else(|| m.items.iter().position(|it| it.enabled));
+                        st.hover = pick.map(Hot::Menu);
+                    }
+                    if !focus_items(st).contains(&id) {
+                        st.focus = focus_items(st).first().copied();
+                    }
+                    return Some(o);
+                }
+                keys::VK_LEFT | keys::VK_RIGHT => {
+                    let n = items.len();
+                    let j = if vk == keys::VK_RIGHT {
+                        (i + 1) % n
+                    } else {
+                        (i + n - 1) % n
+                    };
+                    st.focus = Some(items[j]);
+                    return Some(None);
+                }
+                _ => return None,
             }
         }
-    })
+        st.focus = None;
+    }
+    // The canvas.
+    let has_sel = st.sel.is_some()
+        && st.drag == Drag::None
+        && st.edit.is_none()
+        && (st.phase == Phase::Markup || st.kind == Kind::Record);
+    if let Some(d) = keys::arrow(vk, ctrl) {
+        if has_sel {
+            // Arrows move the selection; Shift+arrows resize it.
+            let sel = st.sel?;
+            st.sel = Some(keys::nudge(&sel, d, shift, &st.vrect, 2));
+            return Some(None);
+        }
+        if st.phase == Phase::Select && keyboard_mode(st) {
+            st.kbd = true;
+            st.cur = keys::move_point(st.cur, d, &st.vrect);
+            return Some(None);
+        }
+        return None;
+    }
+    if (vk == ENTER || vk == SPACE) && st.phase == Phase::Select && keyboard_mode(st) {
+        if st.aux == Aux::ColorPicker {
+            copy_color(st, st.cur);
+            return Some(None);
+        }
+        if st.drag == Drag::New && st.kbd {
+            if vk == SPACE {
+                // Space starts again at the pointer.
+                st.start = st.cur;
+                return Some(None);
+            }
+            let p = st.cur;
+            return Some(release(st, p, std::time::Instant::now()).map(|(_, o)| o));
+        }
+        st.kbd = true;
+        st.drag = Drag::New;
+        st.start = st.cur;
+        return Some(None);
+    }
+    None
 }
 
 fn stamp(mut o: Outcome, t_up: std::time::Instant) -> Outcome {
@@ -3250,6 +3464,10 @@ fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
             st.ctrl = down;
             return None;
         }
+        if vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0 {
+            st.shift = down;
+            return None;
+        }
         if !down {
             return None;
         }
@@ -3259,6 +3477,11 @@ fn on_key(vk: u16, down: bool) -> Option<(HWND, Outcome)> {
         if st.edit.is_some() && !(menus && vk == VK_ESCAPE.0) && edit_key(st, vk, ctrl) {
             invalidate_all(st);
             return None;
+        }
+        let shift = st.shift || unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        if let Some(o) = nav_key(st, vk, ctrl, shift) {
+            invalidate_all(st);
+            return o.map(|o| (st.notify, o));
         }
         if vk == VK_ESCAPE.0 {
             if st.menu.is_some() || st.flyout.is_some() {
@@ -3315,6 +3538,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // Monitors added, removed or rescaled: the frames and window rects
+        // are stale. Close (once: every overlay window gets these) and let
+        // the resident decide whether to reopen. Not while the capture
+        // animation runs; its outcome has already been delivered.
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            let open = STATE.with(|s| {
+                let b = s.try_borrow().ok()?;
+                let st = b.as_ref()?;
+                st.anim.is_none().then(|| (st.notify, st.req.clone()))
+            });
+            if let Some((notify, req)) = open {
+                done(notify, Outcome::DisplayChanged { req });
+            }
+            LRESULT(0)
+        }
         WM_APP_TEST_DUMP => {
             if let Some(dir) = dump_dir() {
                 STATE.with(|s| {

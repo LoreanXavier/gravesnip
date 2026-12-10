@@ -76,6 +76,9 @@ pub struct Capturer {
 }
 
 pub fn monitors() -> Vec<Monitor> {
+    if let Some(v) = test_monitors() {
+        return v;
+    }
     unsafe extern "system" fn cb(h: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
         let v = &mut *(lp.0 as *mut Vec<Monitor>);
         let mut mi = MONITORINFOEXW::default();
@@ -106,6 +109,38 @@ pub fn monitors() -> Vec<Monitor> {
         let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut v as *mut _ as isize));
     }
     v
+}
+
+/// Test hook: `SNIP_RS_TEST_MONITORS="x,y,w,h,dpi;..."` replaces the
+/// monitor list (physical px; the first is primary), so hidden-desktop
+/// tests can try layouts and scale factors this machine does not have.
+/// Only meant together with `SNIP_RS_TEST_FRAME` (nothing real to capture).
+fn test_monitors() -> Option<Vec<Monitor>> {
+    let s = std::env::var("SNIP_RS_TEST_MONITORS").ok()?;
+    let v: Vec<Monitor> = s
+        .split(';')
+        .filter(|p| !p.trim().is_empty())
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let n: Vec<i32> = p
+                .split(',')
+                .map(|x| x.trim().parse().ok())
+                .collect::<Option<_>>()?;
+            if n.len() != 5 || n[2] <= 0 || n[3] <= 0 || n[4] <= 0 {
+                return None;
+            }
+            let r = Rect::xywh(n[0], n[1], n[2], n[3]);
+            Some(Monitor {
+                handle: 0,
+                rect: r,
+                work: r,
+                dpi: n[4] as u32,
+                primary: i == 0,
+                name: format!(r"\\.\TEST{}", i + 1),
+            })
+        })
+        .collect();
+    (!v.is_empty()).then_some(v)
 }
 
 pub fn virtual_rect(ms: &[Monitor]) -> Rect {

@@ -38,6 +38,8 @@ pub fn open_video(p: &Path) {
     crate::ui::player::open(p.to_path_buf());
 }
 
+// No caller since the overlay's TextExtract outcome went away; kept for the editor.
+#[allow(dead_code)]
 pub fn open_frame(f: Frame, p: Option<&Path>) {
     crate::ui::editor::open_frame(f, p.map(Path::to_path_buf));
 }

@@ -248,6 +248,7 @@ fn dispatch(m: Forwarded) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Snip,
                 allow_kind_switch: true,
+                text_extractor: false,
             };
             start_capture(req, delay, m.t0);
         }
@@ -257,6 +258,7 @@ fn dispatch(m: Forwarded) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Snip,
                 allow_kind_switch: false,
+                text_extractor: true,
             };
             start_capture(req, 0, m.t0);
         }
@@ -266,6 +268,7 @@ fn dispatch(m: Forwarded) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Record,
                 allow_kind_switch: true,
+                text_extractor: false,
             };
             start_capture(req, 0, m.t0);
         }
@@ -360,6 +363,7 @@ fn handle_uri(u: &str, t0: u64) {
                 kind: if video { Kind::Record } else { Kind::Snip },
                 allow_kind_switch: enabled.contains(Mode::RectangleRecord)
                     && enabled.union(ModeSet::RECORD_ALL) != ModeSet::RECORD_ALL,
+                text_extractor: false,
             };
             start_capture(req, 0, t0);
         }
@@ -379,6 +383,7 @@ fn handle_uri(u: &str, t0: u64) {
                 enabled: ModeSet::ALL,
                 kind: Kind::Snip,
                 allow_kind_switch: true,
+                text_extractor: false,
             };
             start_capture(req, delay_seconds.unwrap_or(0), t0);
         }
@@ -467,6 +472,22 @@ fn on_overlay_done() {
                 respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
             }
         }
+        // Monitors changed under the overlay. An API caller gets Cancelled
+        // (it can ask again); a hotkey or home-window snip opens again on a
+        // fresh capture once the display has had a moment to settle.
+        Outcome::DisplayChanged { req } => {
+            metrics::event("overlay_display_changed", &[]);
+            if let Some(c) = api {
+                respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
+            } else {
+                with_app(|a| {
+                    a.pending = Some((req, 0));
+                    unsafe {
+                        let _ = SetTimer(Some(a.hwnd), TIMER_DELAY, 500, None);
+                    }
+                });
+            }
+        }
         Outcome::Image {
             frame,
             mode,
@@ -485,8 +506,20 @@ fn on_overlay_done() {
                 || matches!(post, Post::SaveTo | Post::Share)
                 || clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
-            // In quiet test runs nothing was copied: no number to report.
-            if !quiet {
+            // In quiet test runs nothing was copied: no number to report,
+            // only the moment the clipboard would have been set, which
+            // hidden-desktop tests compare with the time they posted the
+            // mouse-up (tests/bugs/hidden-bugs.ps1).
+            if quiet {
+                metrics::event(
+                    "test_clipboard_point",
+                    &[
+                        ("qpc_ms", metrics::qpc_ms_since(0)),
+                        ("w", frame.width as f64),
+                        ("h", frame.height as f64),
+                    ],
+                );
+            } else {
                 metrics::event(
                     "clipboard_set",
                     &[
@@ -545,9 +578,6 @@ fn on_overlay_done() {
         }
         Outcome::RecordRegion { rect, monitor } => {
             crate::recorder::start(rect, monitor, api.map(|c| (c.redirect, c.correlation)));
-        }
-        Outcome::TextExtract { frame, .. } => {
-            crate::editor::open_frame(frame, None);
         }
     }
 }
