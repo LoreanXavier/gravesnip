@@ -5,7 +5,7 @@
 # usage: hidden-snip.ps1 -Exe <snip-rs.exe> -Frame <png> -Out <dir>
 #        [-Uri ms-screenclip:///?source=HotKey] [-Script "down,400,300;move,800,600;dump,1;up,800,600"]
 # -Tips keeps first-use teaching tips (off by default).
-# Steps: down/move/hover/up,x,y (client px) | vdown/vmove/vhover/vup,x,y (virtual px) | key,vk | keyup,vk | type,text (WM_CHAR) | dump,n (offscreen render
+# Steps: down/move/hover/up,x,y (client px) | vdown/vmove/vhover/vup,x,y (virtual px) | key,vk | keyup,vk | type,text (WM_CHAR) | msg,id (posts message id, wParam/lParam 0) | refind (new overlay window after a reopen) | dump,n (offscreen render
 # of the overlay to state-n-<monitor>.png) | grab,name (PrintWindow) | wait,ms
 param([string]$Exe, [string]$Frame, [string]$Out, [string]$Uri = 'ms-screenclip:///?source=HotKey',
       [string]$Script = 'grab,idle;down,400,300;move,600,450;move,800,600;grab,drag;up,800,600;wait,600', [switch]$Tips)
@@ -46,6 +46,9 @@ foreach ($s in $Script.Split(';')) {
     'keyup' { [void][HD]::PostMessage($h, 0x101, [IntPtr][int]$a[1], [IntPtr]0); Start-Sleep -Milliseconds 50 }
     'type'  { foreach ($ch in $a[1].ToCharArray()) { [void][HD]::PostMessage($h, 0x102, [IntPtr][int]$ch, [IntPtr]0); Start-Sleep -Milliseconds 20 } }
     'dump'  { [void][HD]::PostMessage($h, 0x804D, [IntPtr][int]$a[1], [IntPtr]0); Start-Sleep -Milliseconds 1500 }
+    'msg'   { [void][HD]::PostMessage($h, [uint32][int]$a[1], [IntPtr]0, [IntPtr]0); Start-Sleep -Milliseconds 50 }
+    # After the overlay closed and opened again: wait for the new window.
+    'refind' { $old = $h; $h = [IntPtr]::Zero; for ($i = 0; $i -lt 100 -and ($h -eq [IntPtr]::Zero -or $h -eq $old); $i++) { Start-Sleep -Milliseconds 50; $h = Get-Overlay }; "refind $old -> $h" }
     'wait'  { Start-Sleep -Milliseconds ([int]$a[1]) }
     'grab'  { Start-Sleep -Milliseconds 150; [HD]::Capture($desk, 'snip-rs.overlay', 0, 0, (Join-Path (Resolve-Path $Out).Path "$($a[1]).png")) }
   }

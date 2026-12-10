@@ -119,6 +119,12 @@ pub enum Post {
 
 pub enum Outcome {
     Cancelled,
+    /// A monitor was added, removed or rescaled while the overlay was open.
+    /// The frozen frames and window rects no longer fit, so the overlay
+    /// closed; `req` lets the caller open it again on a fresh capture.
+    DisplayChanged {
+        req: Request,
+    },
     /// Image snip: the cropped frame (freeform outside area is white, like
     /// the original) and its rectangle in virtual desktop pixels.
     Image {
@@ -3532,6 +3538,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // Monitors added, removed or rescaled: the frames and window rects
+        // are stale. Close (once: every overlay window gets these) and let
+        // the resident decide whether to reopen. Not while the capture
+        // animation runs; its outcome has already been delivered.
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            let open = STATE.with(|s| {
+                let b = s.try_borrow().ok()?;
+                let st = b.as_ref()?;
+                st.anim.is_none().then(|| (st.notify, st.req.clone()))
+            });
+            if let Some((notify, req)) = open {
+                done(notify, Outcome::DisplayChanged { req });
+            }
+            LRESULT(0)
+        }
         WM_APP_TEST_DUMP => {
             if let Some(dir) = dump_dir() {
                 STATE.with(|s| {

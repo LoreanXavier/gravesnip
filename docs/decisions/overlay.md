@@ -64,7 +64,7 @@ Newest at the bottom of each section.
   - A drag across the seam is one selection and one image (1000x300 from 96 % into 150 %, both halves' pixels right). Each window draws its part of the border at its own scale, so the dashed line is 2 px on one side of the seam and 3 px on the other, edges aligned; the original runs one XAML window per monitor too, so we expect the same, not measured.
   - Snips on the negative-x monitor come out right (800x600).
   - Full screen takes the whole virtual desktop (5760x1440); places no monitor covers are white, like outside a freeform snip. Whether the original fills them white or black was not measured.
-  - Not handled: a monitor added, removed or rescaled while the overlay is open (no WM_DISPLAYCHANGE/WM_DPICHANGED handling; the windows keep their rects and DPI until the overlay closes).
+- **Display changes while the overlay is open.** WM_DISPLAYCHANGE or WM_DPICHANGED on any overlay window (a monitor added, removed, moved or rescaled) closes the overlay with `Outcome::DisplayChanged`, since the frozen frames and window rects no longer match the screen; selection, ink and text in progress are dropped. An API caller gets Cancelled. Any other snip (hotkey, home window, shell URI) opens again 500 ms later on a fresh capture with the same request (mode, kind, text extractor). During the capture animation the message is ignored: the outcome is already delivered. The original: SnippingTool.exe carries a "DisplayChanged" string next to its overlay's "Canceled" and activation strings, which suggests it also dismisses the overlay as cancelled; whether it reopens could not be determined without the visible desktop. Checked on the hidden desktop by posting WM_DISPLAYCHANGE mid-drag: the overlay closed, a new one opened (two `overlay_shown`, one `overlay_display_changed` metric), and the next snip came out 400x300. WM_DPICHANGED carries a pointer, so Windows will not post it across processes; it shares the same code path.
 
 ## Test hooks (outside the overlay's own files)
 
@@ -86,6 +86,7 @@ All are environment variables and do nothing unless set.
 - `SNIP_RS_TEST_SHARE=<file>`: "Share" does everything except `ShowShareUIForWindow` (shell UI that could show on the interactive desktop) and writes the shared PNG's path to `<file>`. Works with `SNIP_RS_TEST_QUIET`.
 - With `SNIP_RS_TEST_QUIET`, text the colour picker or text extractor would copy goes to `copied.txt` in the dump folder instead of the clipboard.
 - `SNIP_RS_TEST_MONITORS=x,y,w,h,dpi;...` (capture.rs): replaces the monitor list (physical px, first one primary) so layouts and scale factors this machine lacks can be tested. Only with `SNIP_RS_TEST_FRAME`. hidden-snip.ps1 steps `vdown/vmove/vhover/vup,x,y` take virtual-desktop coordinates (posted to the first overlay window, which maps client px through its window rect). `tests/overlay/multimon.ps1` runs the multi-monitor checks.
+- hidden-snip.ps1 steps `msg,id` (post a message with wParam/lParam 0) and `refind` (pick up the new overlay window after a reopen).
 - hidden-snip.ps1 has a `keyup,vk` step; Ctrl shortcuts are sent as `key,17;key,69;keyup,17`.
 
 ## Pending visual checks (need the visible desktop, which is off-limits while the user works)

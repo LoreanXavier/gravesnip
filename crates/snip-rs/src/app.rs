@@ -472,6 +472,22 @@ fn on_overlay_done() {
                 respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
             }
         }
+        // Monitors changed under the overlay. An API caller gets Cancelled
+        // (it can ask again); a hotkey or home-window snip opens again on a
+        // fresh capture once the display has had a moment to settle.
+        Outcome::DisplayChanged { req } => {
+            metrics::event("overlay_display_changed", &[]);
+            if let Some(c) = api {
+                respond(&c.redirect, Status::Cancelled, &c.correlation, None, None);
+            } else {
+                with_app(|a| {
+                    a.pending = Some((req, 0));
+                    unsafe {
+                        let _ = SetTimer(Some(a.hwnd), TIMER_DELAY, 500, None);
+                    }
+                });
+            }
+        }
         Outcome::Image {
             frame,
             mode,
