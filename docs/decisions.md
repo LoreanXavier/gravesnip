@@ -28,3 +28,32 @@ One line per decision, newest at the bottom.
   - a "Recording quality" expander under Screen recording;
   - a "Startup and updates" group;
   - a default-handler status card under Shortcuts.
+
+## 2026-12-10: rename to gravesnip
+
+- **Names.** snip-rs / snip_rs became gravesnip, snip-core / snip_core became gravesnip-core / gravesnip_core, and snip-xaml / snip_xaml became gravesnip-xaml / gravesnip_xaml. The `SNIP_RS_*` environment variables are now `GRAVESNIP_*`. The rename covers the exe (gravesnip.exe), the crate folders, window classes (`gravesnip.*`), the mutex and pipe, ProgIDs, Capabilities, the toast AUMID (`LoreanXavier.gravesnip`), the data folder, the install folder, the update-check repository, the winget identifier and the packaging. It is a clean cutover: the old variable names are not read as fallbacks.
+- **Left as they were.** Strings that quote the original Snipping Tool keep its wording. re/ is not ours. docs/benchmarks.json kept every measured value; only its name labels changed, and docs/benchmark.svg was regenerated from it with tools/bench_chart.py. The icon artwork is unchanged; only references to it were renamed.
+- **Only leftovers.** The old name now appears only in the migration code (`crates/gravesnip-core/src/legacy.rs`, `crates/gravesnip/src/legacy.rs`, the migration test in `crates/gravesnip/tests/install.rs`) and in this section. "snip-core" is a substring of "gravesnip-core", so the check is `git grep -i -P '(?<!grave)snip[-_](rs|core|xaml)'`.
+- **Data migration.**
+  - At resident startup, before the settings are read: if the data folder is named gravesnip, does not exist yet, and its sibling snip-rs does, the old folder moves over whole (settings.json, overlay.json, metrics, temp, share, everything).
+  - Move method: a rename first. If that fails, it copies to `gravesnip.migrating` and renames that, so the new folder only ever appears complete, then deletes the old folder as far as it can. The old folder is never changed before the copy is in place.
+  - While the old resident is running (its mutex exists), the folder is copied and the old one is kept, so the running copy does not lose its files.
+  - The result goes to `migration.log` in the new folder.
+  - Because of the sibling rule, a `GRAVESNIP_DATA_DIR` override migrates from its own sibling, never from the real profile. A test resident (`GRAVESNIP_INSTANCE`) without an override skips the data migration entirely.
+  - The portable data folder (`data\` next to the exe) has the same name under both builds, so nothing moves.
+- **Registration migration.**
+  - `registration_is_dangling` is also true while the old registration is present, so the existing startup repair runs. The repair then:
+    - removes the old ProgIDs (`snip-rs.screenclip`, `snip-rs.screensketch`, `snip-rs.image`);
+    - removes `Software\LoreanXavier\snip-rs`, the `RegisteredApplications` value, the old AUMID key, the `snip-rs.image` values under OpenWithProgids and the `Run\snip-rs` entry;
+    - registers gravesnip if our own registration is missing or dangling.
+  - Each key or value is removed only if it carries a marker the old app wrote itself: the AUMID `LoreanXavier.snip-rs` or an exe named snip-rs.exe in the ProgID, `ApplicationName` snip-rs in Capabilities, the Capabilities path in RegisteredApplications, or snip-rs.exe in the Run command. Every removed name contains the old name. Nothing of the Snipping Tool package is touched: not its `AppX…` ProgIDs and not `Software\Classes\ms-screenclip` / `ms-screensketch`.
+  - The old registration migrates even when the old exe still exists. The rule against taking over a live copy still applies, but only to another gravesnip.
+  - Test residents (`GRAVESNIP_INSTANCE`) skip it, as they always skipped the repair. `--install` does the same under its registry root (`GRAVESNIP_REG_ROOT` in tests).
+- **UserChoice.** It is read and never written. If the user's Default apps choice for ms-screenclip or ms-screensketch named an old ProgID, that choice now points at a removed ProgID. In that case `handler_prompt_done` is reset, so the first-run prompt opens Default apps once and the user can pick gravesnip. Windows does not let an app make that choice itself.
+- **Old installation.** `--install` also removes an old per-user installation:
+  - It removes the `Uninstall\snip-rs` entry, but only if its Publisher is LoreanXavier.
+  - It removes the Start menu `snip-rs.lnk`.
+  - It deletes `Programs\snip-rs`, but only if the folder holds snip-rs.exe and the running exe is not inside it.
+  - It does none of this while the old app is running.
+  - The startup repair does not delete program files. It leaves the old Uninstall entry working, and the old uninstaller cannot remove anything of gravesnip's: its `RegDeleteKey` on `Software\LoreanXavier` fails while gravesnip's key is under it.
+- **Not automated.** gravesnip does not quit a running old resident: the user stops it, or the data is copied rather than moved. If an old copy is started again, it registers its keys again, and the next gravesnip start migrates them again.
