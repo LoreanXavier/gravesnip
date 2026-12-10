@@ -136,8 +136,8 @@ pub(crate) struct Shared {
     /// Frames delivered by Windows.Graphics.Capture.
     pub captured: AtomicU64,
     pub sources: Mutex<Vec<Arc<audio::Source>>>,
-    /// Sources replaced during the recording (mic switched), kept for the
-    /// report.
+    /// Ended sources the mixer has emptied (a mic switched away from, or
+    /// one that failed), kept for the report.
     pub retired: Mutex<Vec<Arc<audio::Source>>>,
 }
 
@@ -273,6 +273,11 @@ impl Recording {
         if v.iter().any(|s| s.is_mic() == is_mic && s.alive()) {
             return;
         }
+        // Ended sources the mixer has emptied leave the mix; they stay for
+        // the report.
+        let (done, keep): (Vec<_>, Vec<_>) = v.drain(..).partition(|s| s.drained());
+        *v = keep;
+        self.shared.retired.lock().unwrap().extend(done);
         v.push(audio::Source::spawn(kind, self.shared.clone()));
     }
 
@@ -307,24 +312,44 @@ impl Recording {
     }
     /// Records from another mic from now on ("" = default device). The old
     /// device is closed; while the mic is muted the new one opens on unmute.
+    /// The same device again reopens it if it is on but not running (it
+    /// failed, or was unplugged and is back).
     pub fn set_mic_device(&mut self, id: String) {
-        if self.mic == id {
-            return;
-        }
-        self.mic = id;
-        let old: Vec<Arc<audio::Source>> = {
-            let mut v = self.shared.sources.lock().unwrap();
-            let (mic, rest): (Vec<_>, Vec<_>) = v.drain(..).partition(|s| s.is_mic());
-            *v = rest;
-            mic
-        };
-        for s in old {
-            s.stop();
-            self.shared.retired.lock().unwrap().push(s);
+        if self.mic != id {
+            self.mic = id;
+            // The old device stops capturing but its source stays in the
+            // mix: the mixer runs LAG_HNS behind and still has to take the
+            // last audio it captured.
+            let old: Vec<Arc<audio::Source>> = self
+                .shared
+                .sources
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| s.is_mic() && s.alive())
+                .cloned()
+                .collect();
+            // Outside the lock: stop joins the capture thread, and the
+            // mixer takes the lock every video frame.
+            for s in old {
+                s.stop();
+            }
         }
         if self.mic_on() {
             self.ensure_source(SourceKind::Mic(self.mic.clone()));
         }
+    }
+    /// Mute state and device together, as the bar shows them (applied once
+    /// the recording has started, for choices made while it was starting).
+    /// Mute first, so a muted pick does not open the new device and an
+    /// unmute does not open the old one.
+    pub fn set_mic_state(&mut self, on: bool, id: String) {
+        self.shared.mic_on.store(on, Ordering::Relaxed);
+        self.set_mic_device(id);
+    }
+    /// The mic endpoint id in use ("" = default device).
+    pub fn mic_device(&self) -> &str {
+        &self.mic
     }
     /// The mic is on but no mic source is running: its device could not be
     /// opened or stopped working. A later retry that works clears it.

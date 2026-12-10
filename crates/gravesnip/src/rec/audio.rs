@@ -42,6 +42,9 @@ pub(crate) struct Timeline {
     front: u64,
     /// Interleaved stereo.
     data: VecDeque<f32>,
+    /// Frame spans `[a, b)` of `data` that are padding for a gap between
+    /// packets, not captured audio.
+    filled: VecDeque<(u64, u64)>,
 }
 
 impl Timeline {
@@ -51,10 +54,18 @@ impl Timeline {
 
     fn push_at(&mut self, pos: u64, frames: &[f32]) {
         let mut frames = frames;
+        // The first packet of a source that starts late (unmuted, switched
+        // or retried mid-recording) begins the timeline where it lands:
+        // padding from frame 0 would allocate the whole recording so far.
+        // Once the mixer has taken from the timeline, `front` is past 0.
+        if self.front == 0 && self.data.is_empty() {
+            self.front = pos;
+        }
         let end = self.end();
         if pos > end + TOLERANCE {
             let gap = (pos - end) as usize;
             self.data.extend(std::iter::repeat_n(0.0, gap * 2));
+            self.filled.push_back((end, pos));
         } else if pos + TOLERANCE < end {
             let skip = (end - pos) as usize;
             if skip * 2 >= frames.len() {
@@ -66,7 +77,8 @@ impl Timeline {
     }
 
     /// Adds frames `[start, start + n)` into `out` and forgets them.
-    /// Returns how many of them the timeline had.
+    /// Returns how many of them were captured audio (gap padding does not
+    /// count).
     fn take_into(&mut self, start: u64, n: usize, out: &mut [f32], gain: f32) -> usize {
         let end = self.end();
         let mut had = 0;
@@ -80,6 +92,16 @@ impl Timeline {
             }
         }
         let upto = start + n as u64;
+        let (lo, hi) = (start.max(self.front), upto.min(end));
+        for &(a, b) in &self.filled {
+            let (a, b) = (a.max(lo), b.min(hi));
+            if b > a {
+                had -= (b - a) as usize;
+            }
+        }
+        while self.filled.front().is_some_and(|f| f.1 <= upto) {
+            self.filled.pop_front();
+        }
         if upto > self.front {
             let k = ((upto - self.front) as usize).min(self.data.len() / 2);
             self.data.drain(..k * 2);
@@ -189,6 +211,10 @@ impl Source {
     }
     pub(crate) fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+    /// Ended, and the mixer has taken everything it captured.
+    pub(crate) fn drained(&self) -> bool {
+        !self.alive() && self.tl.lock().unwrap().data.is_empty()
     }
     pub(crate) fn stop(&self) {
         self.quit.store(true, Ordering::SeqCst);
@@ -469,50 +495,24 @@ unsafe fn capture_loop(src: &Source, shared: &Shared) -> Result<()> {
     }
     // The device's own shared-mode format; to_stereo and the resampler
     // take any channel count, rate and 8/16/24/32-bit or float sample.
-    let mut last = r.err().unwrap_or_else(|| super::engine::err("audio init"));
+    // There is no third step: in shared mode IsFormatSupported's closest
+    // match is the mix format (measured: 1ch 48 kHz float on a USB
+    // headset), so it would retry what just failed.
     let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
     let mix = client.GetMixFormat()?;
     let f = parse_format(mix);
     let r = client.Initialize(AUDCLNT_SHAREMODE_SHARED, base, buffer, 0, mix, None);
-    if let Err(e) = &r {
-        src.attempt_failed(format!("{} mix format", f.describe()), e);
-    }
-    // Last: whatever shared format the driver offers closest to ours.
-    let mut closest: *mut WAVEFORMATEX = std::ptr::null_mut();
-    let fallback = if r.is_err() {
-        let hr = client.IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, mix, Some(&mut closest));
-        if hr.is_ok() && !closest.is_null() {
-            Some(closest)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
     CoTaskMemFree(Some(mix as _));
-    if r.is_ok() {
-        src.started(&name, format!("{} (mix format)", f.describe()));
-        return run_client(src, shared, client, f);
-    }
-    if let Some(c) = fallback {
-        let f = parse_format(c);
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-        let r = client.Initialize(AUDCLNT_SHAREMODE_SHARED, base, buffer, 0, c, None);
-        CoTaskMemFree(Some(c as _));
-        match r {
-            Ok(()) => {
-                src.started(&name, format!("{} (closest match)", f.describe()));
-                return run_client(src, shared, client, f);
-            }
-            Err(e) => {
-                src.attempt_failed(format!("{} closest match", f.describe()), &e);
-                last = e;
-            }
+    match r {
+        Ok(()) => {
+            src.started(&name, format!("{} (mix format)", f.describe()));
+            run_client(src, shared, client, f)
         }
-    } else if let Err(e) = r {
-        last = e;
+        Err(e) => {
+            src.attempt_failed(format!("{} mix format", f.describe()), &e);
+            Err(e)
+        }
     }
-    Err(last)
 }
 
 unsafe fn run_client(
@@ -735,13 +735,100 @@ pub struct Mic {
     pub default: bool,
 }
 
+/// Bumped by the endpoint watcher whenever a device is added, removed,
+/// enabled or disabled, or the default capture device changes.
+static MIC_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[windows_core::implement(IMMNotificationClient)]
+struct DeviceWatch;
+
+impl IMMNotificationClient_Impl for DeviceWatch_Impl {
+    fn OnDeviceStateChanged(
+        &self,
+        _id: &windows_core::PCWSTR,
+        _state: DEVICE_STATE,
+    ) -> windows_core::Result<()> {
+        MIC_GEN.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn OnDeviceAdded(&self, _id: &windows_core::PCWSTR) -> windows_core::Result<()> {
+        MIC_GEN.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn OnDeviceRemoved(&self, _id: &windows_core::PCWSTR) -> windows_core::Result<()> {
+        MIC_GEN.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn OnDefaultDeviceChanged(
+        &self,
+        flow: EDataFlow,
+        role: ERole,
+        _id: &windows_core::PCWSTR,
+    ) -> windows_core::Result<()> {
+        if flow == eCapture && role == eConsole {
+            MIC_GEN.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+    fn OnPropertyValueChanged(
+        &self,
+        _id: &windows_core::PCWSTR,
+        _key: &windows::Win32::Foundation::PROPERTYKEY,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+}
+
+/// A number that changes when the capture devices may have changed, like
+/// the original's device watchers: callers re-list when it moves. The
+/// watcher is registered on first use, on its own MTA thread that lives
+/// as long as the process.
+///
+/// Test hook: with `GRAVESNIP_TEST_MICS_FILE` it is the file's content.
+pub fn mic_generation() -> u64 {
+    if let Some(v) = test_mics_file() {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        v.hash(&mut h);
+        return h.finish();
+    }
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("mic-watch".into())
+            .spawn(|| unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let Ok(en) = enumerator() else { return };
+                let client: IMMNotificationClient = DeviceWatch.into();
+                if en.RegisterEndpointNotificationCallback(&client).is_err() {
+                    return;
+                }
+                // Registered for the life of the process; this thread keeps
+                // the apartment the enumerator lives in.
+                loop {
+                    std::thread::park();
+                }
+            });
+    });
+    MIC_GEN.load(Ordering::SeqCst)
+}
+
+/// `GRAVESNIP_TEST_MICS_FILE=<path>`: the fake device list, re-read on
+/// every call so a test can plug and unplug devices mid-run.
+fn test_mics_file() -> Option<String> {
+    let p = std::env::var_os("GRAVESNIP_TEST_MICS_FILE")?;
+    Some(std::fs::read_to_string(p).unwrap_or_default())
+}
+
 /// Active capture endpoints, the default device first, then in the order
 /// Windows lists them.
 ///
-/// Test hook: `GRAVESNIP_TEST_MICS=<id>=<name>;<id>=<name>...` replaces the
+/// Test hooks: `GRAVESNIP_TEST_MICS=<id>=<name>;<id>=<name>...` replaces the
 /// list (the first entry is the default); an empty value means no mic.
+/// `GRAVESNIP_TEST_MICS_FILE` holds the same in a file.
 pub fn list_mics() -> Vec<Mic> {
-    if let Ok(v) = std::env::var("GRAVESNIP_TEST_MICS") {
+    if let Some(v) = test_mics_file().or_else(|| std::env::var("GRAVESNIP_TEST_MICS").ok()) {
+        let v = v.trim();
         return v
             .split(';')
             .filter(|e| !e.is_empty())
@@ -800,8 +887,12 @@ pub fn resolve_mic<'a>(saved: Option<&str>, mics: &'a [Mic]) -> Option<&'a Mic> 
 /// The `SourceKind::Mic` id for a saved choice: the endpoint's own id
 /// spelling while it is present, "" (the default device) otherwise.
 pub fn mic_source_id(saved: Option<&str>) -> String {
-    let mics = list_mics();
-    match resolve_mic(saved, &mics) {
+    mic_source_id_in(saved, &list_mics())
+}
+
+/// `mic_source_id` against a list already read.
+pub fn mic_source_id_in(saved: Option<&str>, mics: &[Mic]) -> String {
+    match resolve_mic(saved, mics) {
         Some(m) if !m.default => m.id.clone(),
         _ => String::new(),
     }
@@ -927,10 +1018,41 @@ mod tests {
         assert_eq!(t.end(), 7000);
         let mut out = vec![0.0; 7000 * 2];
         let had = t.take_into(0, 7000, &mut out, 1.0);
-        assert_eq!(had, 7000);
         assert_eq!(out[0], 1.0);
         assert_eq!(out[2000 * 2], 0.0);
         assert_eq!(out[5760 * 2], 0.5);
         assert_eq!(out[6500 * 2], 0.25);
+        // The 100 ms of padding is not captured audio.
+        assert_eq!(had, 7000 - (5760 - 960));
+    }
+
+    #[test]
+    fn timeline_padding_is_not_counted_across_takes() {
+        let mut t = Timeline::default();
+        t.push_at(0, &[1.0; 960 * 2]);
+        t.push_at(4800, &[1.0; 960 * 2]);
+        let mut out = vec![0.0; 2880 * 2];
+        // [0, 2880): 960 captured, the rest padding.
+        assert_eq!(t.take_into(0, 2880, &mut out, 1.0), 960);
+        // [2880, 5760): padding to 4800, then 960 captured.
+        assert_eq!(t.take_into(2880, 2880, &mut out, 1.0), 960);
+        assert!(t.filled.is_empty());
+    }
+
+    #[test]
+    fn late_first_packet_does_not_pad_from_zero() {
+        // A mic opened 30 minutes into a recording.
+        let at = 48000 * 60 * 30;
+        let mut t = Timeline::default();
+        t.push_at(at, &[0.5; 480 * 2]);
+        assert_eq!(t.data.len(), 480 * 2);
+        assert_eq!(t.end(), at + 480);
+        let mut out = vec![0.0; 960 * 2];
+        assert_eq!(t.take_into(at - 480, 960, &mut out, 1.0), 480);
+        assert_eq!(out[0], 0.0);
+        assert_eq!(out[480 * 2], 0.5);
+        // Once the mixer has used it, a later gap is padded as before.
+        t.push_at(at + 960 + 4800, &[0.5; 480 * 2]);
+        assert_eq!(t.end(), at + 960 + 4800 + 480);
     }
 }

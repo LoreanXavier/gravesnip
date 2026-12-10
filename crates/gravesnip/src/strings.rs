@@ -428,7 +428,7 @@ strings! {
     OvRecStartTip => "Start recording", "Kaydı başlat";
     OvMicMute => "Mute microphone", "Mikrofonu kapat";
     OvMicUnmute => "Unmute microphone", "Mikrofonu aç";
-    OvMute => "Mute", "Sessize al";
+    OvMute => "Mute", "Sesi kapat";
     OvSysMute => "Mute system audio", "Sistem sesini kapat";
     OvSysUnmute => "Unmute system audio", "Sistem sesini aç";
     OvRecCancelTip => "Cancel recording (Esc)", "Kaydı iptal et (Esc)";

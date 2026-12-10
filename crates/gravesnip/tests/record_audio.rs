@@ -94,7 +94,9 @@ fn check_sine(format: &str) {
     assert!(f(&m["frames"]) > 48000.0 * 2.0, "{format}: {j}");
     assert!(f(&m["mixed_frames"]) > 48000.0 * 2.0, "{format}: {j}");
     for c in 0..2 {
-        let peak = f(&j["peak"][c]);
+        // Settled: the sine starts as a step a few ms into the file (at
+        // its packet's time), and AAC rings at the step.
+        let peak = f(&j["peak_settled"][c]);
         let rms = f(&j["rms_settled"][c]);
         assert!(
             (0.47..0.53).contains(&peak),
@@ -114,6 +116,8 @@ fn check_sine(format: &str) {
     assert!(f(&m["mixed_frames"]) > written - 1500.0, "{format}: {j}");
     let tail = f(&j["tail_silence_ms"]);
     assert!(tail < 30.0, "{format} tail {tail} ms: {j}");
+    let gap = f(&j["longest_quiet_ms"]);
+    assert!(gap < 5.0, "{format} gap {gap} ms: {j}");
 }
 
 #[test]
@@ -160,10 +164,21 @@ fn mic_switch_mid_recording() {
         // Each ran for about half of the 3 s.
         assert!(f(&m["mixed_frames"]) > 48000.0, "{j}");
     }
+    // The old device's audio up to the switch is all in the file: the
+    // mixer runs LAG_HNS behind, so dropping its timeline at the switch
+    // would lose the last 150 ms it captured.
+    let old = mics[0];
+    assert!(
+        f(&old["mixed_frames"]) > f(&old["frames"]) - 960.0,
+        "old mic fully mixed: {j}"
+    );
+    // mixed_frames counts captured frames only, not gap padding.
     let written = f(&j["audio_frames_written"]);
     let mixed: f64 = mics.iter().map(|m| f(&m["mixed_frames"])).sum();
-    // At most about 50 ms of the track between the two devices is lost.
-    assert!(mixed > written - 1500.0 - 2400.0, "{j}");
+    assert!(mixed > written - 1500.0 - 1440.0, "{j}");
+    // No hole where the devices meet (the sine has no quiet stretch).
+    let gap = f(&j["longest_quiet_ms"]);
+    assert!(gap < 30.0, "gap {gap} ms at the switch: {j}");
     // The new device's sine starts at another phase; AAC rings a little
     // at that step, so the peak may overshoot 0.5 slightly. No overlap:
     // two sines summed would reach about 1.0.

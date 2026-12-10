@@ -13,7 +13,7 @@ mod testpat;
 #[path = "rec/ui.rs"]
 mod ui;
 
-pub use audio::{list_mics, resolve_mic, Mic};
+pub use audio::{list_mics, mic_generation, resolve_mic, Mic};
 #[allow(unused_imports)]
 pub use engine::{encoder_report, encoders_available, EncoderInfo, Recording, StartInfo, Stats};
 pub use gif::export_gif;

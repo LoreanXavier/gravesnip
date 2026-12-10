@@ -38,6 +38,7 @@ const GLYPH_MIC: &str = "\u{E720}";
 const GLYPH_VOLUME: &str = "\u{E767}";
 const GLYPH_CHEVRON_SMALL: &str = "\u{E96E}";
 const GLYPH_CHECK: &str = "\u{E73E}";
+const GLYPH_RADIO_BULLET: &str = "\u{E915}";
 /// Light dismiss poll on the mic menu window.
 const MENU_TIMER: usize = 7;
 
@@ -106,8 +107,10 @@ struct Session {
     /// Saved mic choice (endpoint id; None is the default device).
     mic_device: Option<String>,
     /// Capture devices, the default first; more than one shows the
-    /// dropdown.
+    /// dropdown. Re-read when `mic_generation` moves and when the menu
+    /// opens.
     mics: Vec<super::audio::Mic>,
+    mic_gen: u64,
     /// The open mic menu window, and the row under the pointer.
     menu: HWND,
     menu_hover: Option<usize>,
@@ -221,6 +224,7 @@ pub fn begin(
                 .as_ref()
                 .map_or(settings.system_audio_on_by_default, |a| a.system),
             mic_device: audio.map_or(settings.recording.mic_device.clone(), |a| a.mic_device),
+            mic_gen: super::audio::mic_generation(),
             mics: super::audio::list_mics(),
             menu: HWND::default(),
             menu_hover: None,
@@ -589,15 +593,32 @@ fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
                 radiusX: p(4.0),
                 radiusY: p(4.0),
             };
-            let fill = if v.pressed == Some(*btn) {
-                Some(press)
-            } else if v.hover == Some(*btn) {
-                Some(hover)
+            // The dropdown is a default-style Button in the original
+            // (MultiMicrophoneToggleButton, corner radius 3): hover is
+            // ControlFillColorSecondary, pressed ControlFillColorTertiary
+            // with TextFillColorSecondary text.
+            let dropdown = *btn == Btn::Mic && v.multi_mic;
+            let is_pressed = v.pressed == Some(*btn);
+            let fill = match (dropdown, is_pressed, v.hover == Some(*btn)) {
+                (true, true, _) if dark => Some(color(0xFFFFFF, 0.031)),
+                (true, true, _) => Some(color(0xF9F9F9, 0.302)),
+                (true, false, true) if dark => Some(color(0xFFFFFF, 0.082)),
+                (true, false, true) => Some(color(0xF9F9F9, 0.502)),
+                (false, true, _) => Some(color(press, 1.0)),
+                (false, false, true) => Some(color(hover, 1.0)),
+                _ => None,
+            };
+            let rr = if dropdown {
+                D2D1_ROUNDED_RECT {
+                    radiusX: p(3.0),
+                    radiusY: p(3.0),
+                    ..rr
+                }
             } else {
-                None
+                rr
             };
             if let Some(f) = fill {
-                if let Ok(b) = rt.CreateSolidColorBrush(&color(f, 1.0), None) {
+                if let Ok(b) = rt.CreateSolidColorBrush(&f, None) {
                     rt.FillRoundedRectangle(&rr, &b);
                 }
             }
@@ -610,6 +631,12 @@ fn paint_bar(rt: &ID2D1RenderTarget, v: &BarView, dpi: u32) {
             };
             let c = if v.starting {
                 color(fg, 0.4)
+            } else if dropdown && is_pressed {
+                if dark {
+                    color(0xFFFFFF, 0.773)
+                } else {
+                    color(0x000000, 0.62)
+                }
             } else if *btn == Btn::Stop {
                 color(0xE81123, 1.0)
             } else {
@@ -838,6 +865,14 @@ fn on_started(r: windows::core::Result<Recording>) {
                 rec.discard();
                 return true;
             }
+            // The bar was clickable while the recording started: apply
+            // what was picked or toggled meanwhile.
+            let mut rec = rec;
+            rec.set_mic_state(
+                s.mic_on,
+                super::audio::mic_source_id_in(s.mic_device.as_deref(), &s.mics),
+            );
+            rec.set_system_audio(s.sys_on);
             s.rec = Some(rec);
             s.phase = Phase::Recording;
             false
@@ -1037,6 +1072,28 @@ fn post_click(h: HWND, x: i32, y: i32) {
 pub(super) fn test_menu_open() -> bool {
     with(|s| !s.menu.is_invalid() && unsafe { IsWindow(Some(s.menu)) }.as_bool()).unwrap_or(false)
 }
+pub(super) fn test_starting() -> bool {
+    with(|s| s.phase == Phase::Starting).unwrap_or(false)
+}
+/// Picks device row `i` as a click in the menu would, without the menu.
+pub(super) fn test_pick(i: usize) {
+    pick_row(MenuRow::Mic(i));
+}
+/// The endpoint id the running recording uses for its mic.
+pub(super) fn test_rec_mic_id() -> Option<String> {
+    with(|s| s.rec.as_ref().map(|r| r.mic_device().to_string())).flatten()
+}
+/// Whether the bar shows the dropdown, and the bar window's width.
+pub(super) fn test_bar_shape() -> (bool, i32) {
+    with(|s| {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(s.bar, &mut r);
+        }
+        (multi_mic(s), r.right - r.left)
+    })
+    .unwrap_or((false, 0))
+}
 pub(super) fn test_mic_state() -> (bool, Option<String>) {
     with(|s| (s.mic_on, s.mic_device.clone())).unwrap_or((false, None))
 }
@@ -1089,11 +1146,65 @@ fn click(b: Btn) {
 
 fn toggle_mic() {
     with(|s| {
-        s.mic_on = !s.mic_on;
+        // A mic that failed shows as off: turning it "on" retries it.
+        if s.rec.as_ref().is_some_and(|r| r.mic_failed()) {
+            s.mic_on = true;
+        } else {
+            s.mic_on = !s.mic_on;
+        }
         if let Some(r) = &s.rec {
             r.set_mic(s.mic_on);
         }
     });
+}
+
+/// Re-reads the capture devices when they may have changed (`force`: in
+/// any case). The open menu closes if the list changed, since its rows
+/// index the old one; the bar is re-centred if the mic button changed
+/// width. A running recording follows: a device that is back is reopened,
+/// and the saved choice is recorded while present, else the default.
+fn refresh_mics(force: bool) {
+    let gen = super::audio::mic_generation();
+    let changed = with(|s| {
+        if !force && gen == s.mic_gen {
+            return None;
+        }
+        s.mic_gen = gen;
+        let mics = super::audio::list_mics();
+        let was_multi = multi_mic(s);
+        let changed = mics != s.mics;
+        s.mics = mics;
+        if let Some(rec) = &mut s.rec {
+            rec.set_mic_device(super::audio::mic_source_id_in(
+                s.mic_device.as_deref(),
+                &s.mics,
+            ));
+        }
+        if was_multi != multi_mic(s) && !s.bar.is_invalid() {
+            let dpi = s.monitor.dpi;
+            let (old_w, _, _) = bar_layout(dpi, was_multi);
+            let (new_w, _, _) = bar_layout(dpi, multi_mic(s));
+            let mut r = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(s.bar, &mut r);
+                let _ = SetWindowPos(
+                    s.bar,
+                    None,
+                    r.left + (old_w - new_w) / 2,
+                    r.top,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+        Some(changed)
+    })
+    .flatten();
+    if changed == Some(true) {
+        close_menu();
+        repaint_bar();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1173,8 +1284,10 @@ fn picked(s: &Session) -> Option<usize> {
 }
 
 fn open_menu() {
+    // Listed afresh each time, like the original's flyout Opening handler.
+    refresh_mics(true);
     let made = with(|s| {
-        if s.bar.is_invalid() || !s.menu.is_invalid() {
+        if s.bar.is_invalid() || !s.menu.is_invalid() || !multi_mic(s) {
             return false;
         }
         let dpi = s.monitor.dpi;
@@ -1236,17 +1349,17 @@ fn pick_row(r: MenuRow) {
             let picked = with(|s| {
                 let m = s.mics.get(i)?.clone();
                 s.mic_device = Some(m.id.clone());
+                // Picking a device means recording from it. The same
+                // device again reopens it if it had failed.
+                s.mic_on = true;
                 let live = s.rec.is_some();
+                let id = super::audio::mic_source_id_in(Some(&m.id), &s.mics);
                 if let Some(rec) = &mut s.rec {
-                    rec.set_mic_device(super::audio::mic_source_id(Some(&m.id)));
+                    rec.set_mic_state(true, id);
                 }
                 Some((m.id, live))
             })
             .flatten();
-            // Picking a device means recording from it.
-            if with(|s| !s.mic_on).unwrap_or(false) {
-                toggle_mic();
-            }
             if let Some((id, live)) = picked {
                 // Remembered for the next recording too.
                 crate::app::update_settings(|s| s.recording.mic_device = Some(id));
@@ -1268,7 +1381,8 @@ fn repaint_menu() {
         let dpi = s.monitor.dpi;
         let (w, h, rows) = menu_layout(s);
         let names: Vec<String> = s.mics.iter().map(|m| m.name.clone()).collect();
-        let mic_on = s.mic_on;
+        // A mic that failed shows as off on the bar, so Mute shows checked.
+        let mic_on = s.mic_on && !s.rec.as_ref().is_some_and(|r| r.mic_failed());
         let pick = picked(s);
         let hover = s.menu_hover;
         let dw = s.dwrite.clone();
@@ -1376,55 +1490,51 @@ fn paint_menu(
                     );
                 }
             }
+            // WinUI 2.8 templates, inside the item's 11 px padding: the
+            // ToggleMenuFlyoutItem's check is E73E at 12 px with 12 after
+            // it; the RadioMenuFlyoutItem's bullet is E915 at 12 px with 16
+            // after it, TextFillColorSecondary (primary on hover).
+            let glyph = |g: &str, c: D2D1_COLOR_F| {
+                text(
+                    rt,
+                    dw,
+                    g,
+                    Font {
+                        family: crate::glyphs::font_family(),
+                        size: p(12.0),
+                        weight: DWRITE_FONT_WEIGHT_NORMAL,
+                    },
+                    D2D_RECT_F {
+                        left: fr.left + p(11.0),
+                        right: fr.left + p(23.0),
+                        ..fr
+                    },
+                    c,
+                );
+            };
             match row {
                 MenuRow::Mute => {
                     if !mic_on {
-                        text(
-                            rt,
-                            dw,
-                            GLYPH_CHECK,
-                            Font {
-                                family: crate::glyphs::font_family(),
-                                size: p(16.0),
-                                weight: DWRITE_FONT_WEIGHT_NORMAL,
-                            },
-                            D2D_RECT_F {
-                                left: fr.left + p(12.0),
-                                right: fr.left + p(28.0),
-                                ..fr
-                            },
-                            color(fg, 1.0),
-                        );
+                        glyph(GLYPH_CHECK, color(fg, 1.0));
                     }
                     left_text(
                         r,
                         crate::strings::tr(crate::strings::S::OvMute),
-                        fr.left + p(40.0),
+                        fr.left + p(35.0),
                     );
                 }
                 MenuRow::Mic(k) => {
                     if pick == Some(*k) {
-                        // The chosen device: an accent pill, as the
-                        // overlay's menus mark their current entry.
-                        if let Ok(b) =
-                            rt.CreateSolidColorBrush(&color(crate::theme::accent(), 1.0), None)
-                        {
-                            rt.FillRoundedRectangle(
-                                &D2D1_ROUNDED_RECT {
-                                    rect: D2D_RECT_F {
-                                        left: fr.left,
-                                        top: fr.top + p(10.0),
-                                        right: fr.left + p(3.0),
-                                        bottom: fr.bottom - p(10.0),
-                                    },
-                                    radiusX: p(1.5),
-                                    radiusY: p(1.5),
-                                },
-                                &b,
-                            );
-                        }
+                        let c = if hover == Some(i) {
+                            color(fg, 1.0)
+                        } else if dark {
+                            color(0xFFFFFF, 0.773)
+                        } else {
+                            color(0x000000, 0.62)
+                        };
+                        glyph(GLYPH_RADIO_BULLET, c);
                     }
-                    left_text(r, &names[*k], fr.left + p(40.0));
+                    left_text(r, &names[*k], fr.left + p(39.0));
                 }
                 MenuRow::Sep => {}
             }
@@ -1524,6 +1634,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if wp.0 == TIMER_COUNT {
                 countdown_tick();
             } else if wp.0 == TIMER_TICK {
+                refresh_mics(false);
                 repaint_bar();
             }
             LRESULT(0)
@@ -1659,8 +1770,24 @@ mod tests {
         present(HWND::default(), "test-bar", &d2d, bw, bh, |rt| {
             paint_bar(rt, &view, 96)
         });
+        let hover = BarView {
+            hover: Some(Btn::Mic),
+            ..view
+        };
+        present(HWND::default(), "test-bar-hover", &d2d, bw, bh, |rt| {
+            paint_bar(rt, &hover, 96)
+        });
+        // Muted (Mute checked), hovering the chosen device.
+        present(HWND::default(), "test-mic-menu-hover", &d2d, w, h, |rt| {
+            paint_menu(rt, &dw, 96, w, h, &rows, &names, false, Some(1), Some(3))
+        });
         test_snapshots(None);
-        for n in ["test-mic-menu.png", "test-bar.png"] {
+        for n in [
+            "test-mic-menu.png",
+            "test-bar.png",
+            "test-bar-hover.png",
+            "test-mic-menu-hover.png",
+        ] {
             assert!(dir.join(n).exists(), "{n}");
         }
         if std::env::var_os("GRAVESNIP_TEST_BAR_PNG").is_none() {

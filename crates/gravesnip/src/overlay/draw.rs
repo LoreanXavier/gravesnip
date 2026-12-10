@@ -621,15 +621,17 @@ pub unsafe fn hline(cx: &Ctx, x0: i32, x1: i32, y: i32) {
 
 /// The original's MultiMicrophoneToggleButton: 56x32, corner radius 3, no
 /// border or fill at rest, the mic glyph and an 8 px ChevronDownSmall 8 px
-/// apart, centred.
+/// apart, centred. It has no Style, so the default Button's states apply:
+/// ControlFillColorSecondary on hover, ControlFillColorTertiary with
+/// TextFillColorSecondary text when pressed.
 pub unsafe fn mic_dropdown(cx: &Ctx, r: &Rect, glyph: &str, l: Look) {
     let fr = rf(r);
     let (bg, fg) = if l.disabled {
         (0, disabled_text(cx.pal))
     } else if l.pressed {
-        (cx.pal.subtle_pressed(), cx.pal.subtle_pressed_text())
+        (cx.pal.control_fill_tertiary(), cx.pal.text_secondary())
     } else if l.hover {
-        (cx.pal.subtle_hover(), cx.pal.subtle_hover_text())
+        (cx.pal.control_fill_secondary(), cx.pal.text())
     } else {
         (0, cx.pal.text())
     };
@@ -769,6 +771,57 @@ pub unsafe fn menu_item(cx: &Ctx, r: &Rect, glyph: &str, label: &str, checked: b
         left: x,
         top: fr.top,
         right: fr.right - cx.pxf(12.0),
+        bottom: fr.bottom,
+    };
+    cx.fonts.draw(
+        cx.rt,
+        Face::Text,
+        cx.pxf(14.0),
+        label,
+        t,
+        cx.pal.text(),
+        false,
+    );
+    focus(cx, r, l, 4.0);
+}
+
+/// A row of the mic menu (MultiMicrophoneFlyout), in WinUI 2.8's own item
+/// templates rather than the app's list style: inside the 11 px padding a
+/// 12 px mark, then the text. `radio`: a RadioMenuFlyoutItem (RadioBullet
+/// E915, 16 px after it, TextFillColorSecondary until hovered); else a
+/// ToggleMenuFlyoutItem (Checkmark E73E, 12 px after it). `marked`: checked.
+pub unsafe fn mic_menu_item(cx: &Ctx, r: &Rect, radio: bool, marked: bool, label: &str, l: Look) {
+    let fr = rf(r);
+    let bg = if l.pressed {
+        cx.pal.subtle_pressed()
+    } else if l.hover {
+        cx.pal.subtle_hover()
+    } else {
+        0
+    };
+    fill(cx.rt, fr, cx.pxf(4.0), bg);
+    let x = fr.left + cx.pxf(11.0);
+    if marked {
+        let g = D2D_RECT_F {
+            left: x,
+            top: fr.top,
+            right: x + cx.pxf(12.0),
+            bottom: fr.bottom,
+        };
+        let (glyph, c) = if !radio {
+            (crate::glyphs::CHECK, cx.pal.text())
+        } else if l.hover && !l.pressed {
+            (crate::glyphs::RADIO_BULLET, cx.pal.text())
+        } else {
+            (crate::glyphs::RADIO_BULLET, cx.pal.text_secondary())
+        };
+        cx.fonts
+            .draw(cx.rt, Face::Icon, cx.pxf(12.0), glyph, g, c, true);
+    }
+    let t = D2D_RECT_F {
+        left: x + cx.pxf(if radio { 28.0 } else { 24.0 }),
+        top: fr.top,
+        right: fr.right - cx.pxf(11.0),
         bottom: fr.bottom,
     };
     cx.fonts.draw(

@@ -72,6 +72,8 @@ pub const SYSTEM_AUDIO_ON: &str = "\u{E7F3}";
 pub const SYSTEM_AUDIO_OFF: &str = "\u{E74F}";
 pub const SAVE: &str = "\u{E74E}";
 pub const CHECK: &str = "\u{E73E}";
+/// RadioMenuFlyoutItem's checked mark (WinUI 2.8 RadioBullet).
+pub const RADIO_BULLET: &str = "\u{E915}";
 pub const INFO: &str = "\u{E946}";
 pub const ERROR: &str = "\u{E783}";
 
@@ -122,7 +124,7 @@ pub fn for_id(id: Id) -> &'static str {
 }
 
 #[cfg(test)]
-const ALL: [&str; 45] = [
+const ALL: [&str; 46] = [
     RECORD,
     MIC_ON,
     MIC_OFF,
@@ -166,6 +168,7 @@ const ALL: [&str; 45] = [
     DELETE,
     SAVE,
     CHECK,
+    RADIO_BULLET,
     INFO,
     ERROR,
 ];

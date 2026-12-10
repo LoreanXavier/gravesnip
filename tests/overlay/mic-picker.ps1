@@ -5,7 +5,8 @@
 # (state-n.txt), settings.json (recording.mic_device) and the
 # test_record_region event in metrics.jsonl (the Outcome the app got).
 # Also: a remembered device that is not plugged in shows the default
-# checked and records from the default (mic_device null).
+# checked and records from the default (mic_device null); and a mic
+# plugged in or unplugged while the bar shows updates it.
 # usage: mic-picker.ps1 -Exe <gravesnip.exe> -Out <dir> [-Frame <png>]
 param([string]$Exe, [string]$Out, [string]$Frame)
 $ErrorActionPreference = 'Stop'
@@ -142,5 +143,36 @@ Check 'one mic: 32 px toggle' ($m1 -and ($m1[2] - $m1[0]) -eq 32) "$($m1 -join '
 $d = Run-Snip 'single-click' "$select;$(Click (Center $m1));dump,13" $null
 $s13 = Get-State $d 13
 Check 'one mic: click toggles, no menu' ($s13.menu -eq 'None' -and $s13.rec_mic -ne $s12.rec_mic) "$($s13.menu) $($s13.rec_mic)"
+
+# 7. Plugging and unplugging while the bar shows (GRAVESNIP_TEST_MICS_FILE
+# is re-read when it changes): one mic is the toggle; a second plugged in
+# makes it the dropdown; unplugging it with the menu open closes the menu
+# (its rows indexed the old list) and brings the toggle back. A background
+# job rewrites the file once each dump has been written.
+Remove-Item Env:GRAVESNIP_TEST_MICS
+$micsFile = Join-Path $Out 'mics.txt'
+$one = '{0.0.1.00000000}.{fake-default}=Microphone (Default Fake)'
+$both = "$one;$second=Headset Microphone (Fake H2)"
+[IO.File]::WriteAllText($micsFile, $one)
+$env:GRAVESNIP_TEST_MICS_FILE = $micsFile
+$plugDir = Join-Path $Out 'plug'
+$job = Start-Job -ArgumentList $plugDir, $micsFile, $both, $one -ScriptBlock {
+  param($dir, $file, $both, $one)
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  while (-not (Test-Path (Join-Path $dir 'state-14.txt')) -and $t.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 100 }
+  [IO.File]::WriteAllText($file, $both)
+  while (-not (Test-Path (Join-Path $dir 'state-16.txt')) -and $t.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 100 }
+  [IO.File]::WriteAllText($file, $one)
+}
+# The dropdown sits where the toggle was (same left edge).
+$d = Run-Snip 'plug' "$select;dump,14;wait,1500;dump,15;$(Click (Center $mic));dump,16;wait,1500;dump,17" $null
+Wait-Job $job -Timeout 10 | Out-Null; Remove-Job $job -Force
+Remove-Item Env:GRAVESNIP_TEST_MICS_FILE
+$s14 = Get-State $d 14; $s15 = Get-State $d 15; $s16 = Get-State $d 16; $s17 = Get-State $d 17
+$w = { param($s) if ($s -and $s.items.RecMic) { $s.items.RecMic[2] - $s.items.RecMic[0] } else { -1 } }
+Check 'plug: one mic, 32 px toggle' ((& $w $s14) -eq 32) "$(& $w $s14) $($s14.mics)"
+Check 'plug: second mic makes it the dropdown' ((& $w $s15) -eq 56 -and $s15.mics -like '*fake-second*') "$(& $w $s15) $($s15.mics)"
+Check 'plug: dropdown opens with both' ($s16.menu -eq 'Some(Mics)' -and $s16.mic_menu -like '*Headset Microphone (Fake H2)') "$($s16.menu) $($s16.mic_menu)"
+Check 'unplug: menu closes, toggle again' ($s17.menu -eq 'None' -and (& $w $s17) -eq 32) "$($s17.menu) $(& $w $s17)"
 
 if ($fails) { "$fails failed"; exit 1 } else { 'all passed' }

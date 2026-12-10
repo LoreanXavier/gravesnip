@@ -58,6 +58,8 @@ const TIMER_ANIM: usize = 7;
 const TIMER_TOAST: usize = 8;
 /// Hover delay before a button's tooltip shows.
 const TIMER_HINT: usize = 9;
+/// While the recording bar shows: re-list mics when the devices changed.
+const TIMER_MICS: usize = 10;
 /// Text extractor: the OCR worker finished scan `wparam`.
 const WM_APP_OCR: u32 = WM_APP + 78;
 /// Test hook: renders every overlay window offscreen into
@@ -390,6 +392,8 @@ struct State {
     mic_ok: Option<bool>,
     /// Active capture devices, the default first (with `mic_ok`).
     mics: Vec<crate::recorder::Mic>,
+    /// `recorder::mic_generation` when `mics` was read.
+    mic_gen: u64,
     /// The saved mic choice (`recording.mic_device`); a device that is not
     /// plugged in shows and records as the default.
     mic_choice: Option<String>,
@@ -594,6 +598,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         rec_sys: crate::app::settings().system_audio_on_by_default,
         mic_ok: None,
         mics: Vec::new(),
+        mic_gen: 0,
         mic_choice: crate::app::settings().recording.mic_device,
         shift: false,
         blur: RefCell::new(Vec::new()),
@@ -714,9 +719,29 @@ fn multi_mic(st: &State) -> bool {
 
 fn load_mics(st: &mut State) {
     if st.mic_ok.is_none() {
-        st.mics = crate::recorder::list_mics();
-        st.mic_ok = Some(!st.mics.is_empty());
+        reload_mics(st);
+        // Plugging or unplugging a mic while the bar shows updates it, as
+        // the original's device watchers do.
+        if let Some(w) = st.wins.get(toolbar_win(st)) {
+            unsafe {
+                SetTimer(Some(w.hwnd), TIMER_MICS, 500, None);
+            }
+        }
     }
+}
+
+/// Reads the capture devices. Returns whether the list changed; an open
+/// mic menu then closes, since its rows index the old list.
+fn reload_mics(st: &mut State) -> bool {
+    st.mic_gen = crate::recorder::mic_generation();
+    let mics = crate::recorder::list_mics();
+    let changed = mics != st.mics;
+    st.mics = mics;
+    st.mic_ok = Some(!st.mics.is_empty());
+    if changed && st.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Mics) {
+        st.menu = None;
+    }
+    changed
 }
 
 fn timer_label() -> &'static str {
@@ -1982,7 +2007,10 @@ unsafe fn draw_menu(st: &State, cx: &Ctx, m: &Menu) {
             disabled: !it.enabled,
             ..Default::default()
         };
-        if it.enabled {
+        if m.kind == MenuKind::Mics {
+            let radio = matches!(it.act, Act::Mic(_));
+            draw::mic_menu_item(cx, &it.rect, radio, it.checked, &it.label, l);
+        } else if it.enabled {
             draw::menu_item(cx, &it.rect, it.glyph, &it.label, it.checked, l);
         } else {
             let dim = Ctx {
@@ -2738,6 +2766,14 @@ fn ocr_done(st: &mut State) {
 }
 
 fn open_menu(st: &mut State, kind: MenuKind) {
+    if kind == MenuKind::Mics {
+        // Listed afresh each time, like the original's flyout Opening
+        // handler; down to one mic, the button is the plain toggle again.
+        reload_mics(st);
+        if !multi_mic(st) {
+            return;
+        }
+    }
     let anchor_id = kind.anchor();
     let Some((win, anchor)) = bars(st).iter().find_map(|b| {
         b.items
@@ -2837,24 +2873,16 @@ fn open_menu(st: &mut State, kind: MenuKind) {
         }
         MenuKind::Mics => {
             // The original's MultiMicrophoneFlyout: a Mute toggle, a
-            // separator, then the capture devices with the chosen one
-            // checked.
-            let muted = !st.rec_mic;
-            owned.push((
-                Act::MicMute,
-                if muted { glyphs::CHECK } else { " " },
-                tr(S::OvMute).into(),
-                false,
-                true,
-            ));
+            // separator, then the capture devices as radio items with the
+            // chosen one bulleted (drawn by draw::mic_menu_item; `checked`
+            // is the mark).
+            owned.push((Act::MicMute, "", tr(S::OvMute).into(), !st.rec_mic, true));
             owned.push((Act::Separator, "", String::new(), false, false));
             let pick = picked_mic(st).map(|m| m.id.clone());
             for (i, m) in st.mics.iter().enumerate() {
-                // " ": text lines up with Mute's after its check column,
-                // as a MenuFlyout with a toggle item does.
                 owned.push((
                     Act::Mic(i),
-                    " ",
+                    "",
                     m.name.clone(),
                     pick.as_deref() == Some(m.id.as_str()),
                     true,
@@ -3846,7 +3874,7 @@ fn nav_key(st: &mut State, vk: u16, ctrl: bool, shift: bool) -> Option<Option<Ou
                         let pick = m
                             .items
                             .iter()
-                            .position(|it| it.enabled && it.checked)
+                            .position(|it| it.enabled && it.checked && it.act != Act::MicMute)
                             .or_else(|| m.items.iter().position(|it| it.enabled));
                         st.hover = pick.map(Hot::Menu);
                     }
@@ -4187,6 +4215,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             st.hint = Some(id);
                             invalidate_all(st);
                         }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_MICS => {
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    if st.mic_ok.is_some()
+                        && crate::recorder::mic_generation() != st.mic_gen
+                        && reload_mics(st)
+                    {
+                        invalidate_all(st);
                     }
                 }
             });

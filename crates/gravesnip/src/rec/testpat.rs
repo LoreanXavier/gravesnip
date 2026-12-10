@@ -23,6 +23,10 @@
 //! on the menu's 2nd device halfway, stops through the bar and reports what
 //! the bar and the saved file show. Run it on the hidden desktop (the bar
 //! is a window); `tests/overlay/bar-mic-menu.ps1` does.
+//! With `SNIP_TEST_BAR_EARLY=1` it also picks the 2nd device while the
+//! recording is still starting. With `SNIP_TEST_BAR_PLUG=<list>` and
+//! `GRAVESNIP_TEST_MICS_FILE`, it writes that device list to the file
+//! halfway (a mic plugged in) before clicking the dropdown.
 
 use super::engine::{Recording, Stats};
 use gravesnip_core::geometry::Rect;
@@ -525,11 +529,16 @@ pub(crate) struct Levels {
     /// From 1 s in, when every source has started, to 0.3 s before the
     /// end.
     pub rms_settled: [f32; 2],
+    /// Peak over the same span: no start or end transient.
+    pub peak_settled: [f32; 2],
     /// Frequency over the same span, from the left channel's upward
     /// crossings.
     pub hz: f32,
     /// Quiet frames at the very end (both channels under -40 dBFS).
     pub tail_silence_ms: f32,
+    /// The longest quiet run (same threshold) inside the settled span: a
+    /// gap in a source that should be continuous, like a sine.
+    pub longest_quiet_ms: f32,
 }
 
 /// Decodes the first audio stream of `mp4` to 16-bit stereo PCM.
@@ -585,6 +594,7 @@ pub(crate) fn audio_levels(mp4: &std::path::Path) -> windows::core::Result<Level
             sum[c] += (x * x) as f64;
             if span.contains(&i) {
                 sum2[c] += (x * x) as f64;
+                l.peak_settled[c] = l.peak_settled[c].max(x.abs());
             }
         }
     }
@@ -610,6 +620,16 @@ pub(crate) fn audio_levels(mp4: &std::path::Path) -> windows::core::Result<Level
         .take_while(|f| f[0].unsigned_abs() < 328 && f[1].unsigned_abs() < 328)
         .count();
     l.tail_silence_ms = quiet as f32 * 1000.0 / rate as f32;
+    let (mut run, mut longest) = (0usize, 0usize);
+    for f in &pcm[span] {
+        if f[0].unsigned_abs() < 328 && f[1].unsigned_abs() < 328 {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    l.longest_quiet_ms = longest as f32 * 1000.0 / rate as f32;
     Ok(l)
 }
 
@@ -708,8 +728,10 @@ fn audio_run(seconds: f64, out: &std::path::Path, codec: Codec) -> i32 {
             "peak": l.peak,
             "rms": l.rms,
             "rms_settled": l.rms_settled,
+            "peak_settled": l.peak_settled,
             "hz": l.hz,
             "tail_silence_ms": l.tail_silence_ms,
+            "longest_quiet_ms": l.longest_quiet_ms,
         }),
         Err(e) => serde_json::json!({
             "ok": false,
@@ -866,11 +888,28 @@ fn bar_mic_run(seconds: f64, out: &std::path::Path) -> i32 {
         }),
     );
     let t0 = Instant::now();
+    let early = std::env::var_os("SNIP_TEST_BAR_EARLY").is_some();
+    let mut picked_while_starting = false;
     while !super::ui::test_recording() && t0.elapsed() < Duration::from_secs(10) {
-        pump(Duration::from_millis(20));
+        if early && !picked_while_starting && super::ui::test_starting() {
+            super::ui::test_pick(1);
+            picked_while_starting = true;
+        }
+        pump(Duration::from_millis(5));
     }
     let recording = super::ui::test_recording();
+    let rec_mic_at_start = super::ui::test_rec_mic_id();
     pump(Duration::from_secs_f64(seconds / 2.0));
+    let shape_before = super::ui::test_bar_shape();
+    if let (Ok(list), Some(file)) = (
+        std::env::var("SNIP_TEST_BAR_PLUG"),
+        std::env::var_os("GRAVESNIP_TEST_MICS_FILE"),
+    ) {
+        let _ = std::fs::write(file, list);
+        // The bar's 250 ms tick notices.
+        pump(Duration::from_millis(700));
+    }
+    let shape_after = super::ui::test_bar_shape();
     super::ui::test_post_click("mic");
     pump(Duration::from_millis(300));
     let opened = super::ui::test_menu_open();
@@ -896,6 +935,12 @@ fn bar_mic_run(seconds: f64, out: &std::path::Path) -> i32 {
         "mic_on": mic_on,
         "mic_device": mic_device,
         "saved": saved.is_some(),
+        "picked_while_starting": picked_while_starting,
+        "rec_mic_at_start": rec_mic_at_start,
+        "multi_before": shape_before.0,
+        "bar_w_before": shape_before.1,
+        "multi_after": shape_after.0,
+        "bar_w_after": shape_after.1,
     });
     let ok = match &lv {
         Some(Ok(l)) => {
@@ -903,6 +948,7 @@ fn bar_mic_run(seconds: f64, out: &std::path::Path) -> i32 {
             j["peak"] = serde_json::json!(l.peak);
             j["rms_settled"] = serde_json::json!(l.rms_settled);
             j["tail_silence_ms"] = l.tail_silence_ms.into();
+            j["longest_quiet_ms"] = l.longest_quiet_ms.into();
             true
         }
         Some(Err(e)) => {

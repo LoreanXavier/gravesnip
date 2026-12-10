@@ -90,6 +90,14 @@ impl Palette {
     pub fn subtle_hover_text(&self) -> u32 {
         argb(if self.dark { 1.0 } else { 0.8956 }, self.base_high())
     }
+    /// ControlFillColorSecondary: a default-style Button under the pointer.
+    pub fn control_fill_secondary(&self) -> u32 {
+        self.pick(0x15FF_FFFF, 0x80F9_F9F9)
+    }
+    /// ControlFillColorTertiary: a default-style Button pressed.
+    pub fn control_fill_tertiary(&self) -> u32 {
+        self.pick(0x08FF_FFFF, 0x4DF9_F9F9)
+    }
     /// SeparatorColorBrush: BaseHigh at 8.37 % (dark) / 8.03 % (light).
     pub fn separator(&self) -> u32 {
         argb(if self.dark { 0.0837 } else { 0.0803 }, self.base_high())
