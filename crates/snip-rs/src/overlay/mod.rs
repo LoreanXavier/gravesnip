@@ -236,6 +236,22 @@ struct MenuItem {
 }
 
 /// An open drop-down menu, in client pixels of window `win`.
+impl MenuKind {
+    /// The bar button the menu drops from.
+    fn anchor(self) -> Id {
+        match self {
+            MenuKind::Modes => Id::ModeDrop,
+            MenuKind::Shapes => Id::Shapes,
+            MenuKind::CaptureActions => Id::CaptureMenu,
+            MenuKind::Formats => Id::Format,
+            MenuKind::TextOptions => Id::Options,
+            MenuKind::Families => Id::FontFamily,
+            MenuKind::Sizes => Id::FontSize,
+            MenuKind::Aligns => Id::Align,
+        }
+    }
+}
+
 struct Menu {
     kind: MenuKind,
     win: usize,
@@ -2663,16 +2679,7 @@ fn ocr_done(st: &mut State) {
 }
 
 fn open_menu(st: &mut State, kind: MenuKind) {
-    let anchor_id = match kind {
-        MenuKind::Modes => Id::ModeDrop,
-        MenuKind::Shapes => Id::Shapes,
-        MenuKind::CaptureActions => Id::CaptureMenu,
-        MenuKind::Formats => Id::Format,
-        MenuKind::TextOptions => Id::Options,
-        MenuKind::Families => Id::FontFamily,
-        MenuKind::Sizes => Id::FontSize,
-        MenuKind::Aligns => Id::Align,
-    };
+    let anchor_id = kind.anchor();
     let Some((win, anchor)) = bars(st).iter().find_map(|b| {
         b.items
             .iter()
@@ -2940,6 +2947,16 @@ fn select_tool(st: &mut State, t: InkTool) {
 /// A click on something that reacts. Returns an outcome if it ends the
 /// overlay.
 fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
+    // Another bar button closes an open menu or flyout and acts in the
+    // same click; its own button toggles it below.
+    if let Hot::Bar(id) = h {
+        if st.flyout.as_ref().is_some_and(|f| f.kind.anchor() != id) {
+            st.flyout = None;
+        }
+        if st.menu.as_ref().is_some_and(|m| m.kind.anchor() != id) {
+            st.menu = None;
+        }
+    }
     match h {
         Hot::Bar(id) => match id {
             Id::Close | Id::Delete | Id::Cancel | Id::RecCancel => return Some(Outcome::Cancelled),
@@ -3165,6 +3182,42 @@ fn activate(st: &mut State, h: Hot) -> Option<Outcome> {
     None
 }
 
+/// Test dump (SNIP_RS_TEST_DUMP): the state a check can assert on, one
+/// `key value` per line, one `stroke` line per committed stroke.
+fn dump_text(st: &State) -> String {
+    let mut o = format!(
+        "phase {:?}\ntool {:?}\nflyout {:?}\nmenu {:?}\npen_color {}\npen_width {}\nhighlighter_color {}\nstrokes {}\n",
+        st.phase,
+        st.tool,
+        st.flyout.as_ref().map(|f| f.kind),
+        st.menu.as_ref().map(|m| m.kind),
+        st.prefs.pen_color,
+        st.prefs.pen_width,
+        st.prefs.highlighter_color,
+        st.ink.strokes.len(),
+    );
+    for s in &st.ink.strokes {
+        o += &match s {
+            Stroke::Free {
+                pts,
+                color,
+                width,
+                highlighter,
+            } => format!(
+                "stroke free color {color:08X} width {width} highlighter {highlighter} points {}\n",
+                pts.len()
+            ),
+            Stroke::Shape {
+                kind, color, width, ..
+            } => {
+                format!("stroke shape {kind:?} color {color:08X} width {width}\n")
+            }
+            Stroke::Text { text, .. } => format!("stroke text {text:?}\n"),
+        };
+    }
+    o
+}
+
 fn new_stroke(st: &State, p: Point) -> Option<Stroke> {
     let dpi = st.wins[win_at(st, p)].mon.dpi as f32 / 96.0;
     let q = (p.x as f32, p.y as f32);
@@ -3220,12 +3273,22 @@ fn on_down(hwnd: HWND, p: Point) -> Option<(HWND, Outcome)> {
         if on_chrome(st, p) {
             return None;
         }
-        // A click outside an open menu or flyout only closes it.
+        // A press outside an open menu or flyout closes it and then acts
+        // as if nothing was open (draws, selects, resizes), so a stroke
+        // starts with the colour just picked. Only where a single click
+        // would end the overlay (window and full screen snips, the colour
+        // picker) does the press just close it.
         if st.menu.is_some() || st.flyout.is_some() {
             st.menu = None;
             st.flyout = None;
             invalidate_all(st);
-            return None;
+            let ends = st.phase == Phase::Select
+                && (st.aux == Aux::ColorPicker
+                    || (st.aux == Aux::None
+                        && matches!(sel_mode(st), Mode::Window | Mode::Fullscreen)));
+            if ends {
+                return None;
+            }
         }
         unsafe {
             SetCapture(hwnd);
@@ -3852,6 +3915,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         for i in 0..st.wins.len() {
                             dump_png(st, i, None, &dir.join(format!("state-{}-{i}.png", wp.0)));
                         }
+                        let _ =
+                            std::fs::write(dir.join(format!("state-{}.txt", wp.0)), dump_text(st));
                     }
                 });
             }

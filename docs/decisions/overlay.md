@@ -18,6 +18,7 @@ Newest at the bottom of each section.
   - Off: unchanged, mouse-up captures at once. On: mouse-up (or a click in window / full screen mode) keeps the selection with its eight handles and shows the floating bar under it (above it if there is no room, inside the bottom edge for a full-monitor selection). Dragging an edge or corner resizes; dragging outside starts a new selection and keeps the ink.
   - Floating bar, in the original's order: Capture split button | Share | pen, highlighter, stroke eraser, shapes, text | undo, redo | discard. The original's Visual search and Copilot buttons in the share group are left out (they need online services).
   - Clicking the active pen or highlighter again opens its flyout: ten colours (six for the highlighter, our own palette; the original uses the system InkToolbar palette) and a size slider (pen 1-24 DIP, default 2; highlighter 4-40, default 12; TUNE). Colour and size persist.
+  - Pressing outside an open flyout or menu (pen, highlighter, text colour, text highlight, shapes, capture actions, text menus) closes it and the same press does what it would have done with nothing open: on the selection it starts the stroke, shape, erase or text box (with the colour and size just picked), on a grip it resizes, outside it draws a new area. A press on another bar button closes the flyout or menu and activates that button in the same click; the button that opened it still toggles it. Exception: in the selection phase with the Window or Full screen mode, or the colour picker, where a single click would take the snip or copy a colour, a press outside the mode menu only closes it (decided for safety; the original's light-dismiss behaviour there was not measured). Regression checks: `tests/overlay/markup-flyouts.ps1`.
   - Keys while marking up: Enter or Ctrl+Enter captures, Esc closes an open menu first and otherwise discards, Ctrl+B pen, Ctrl+H highlighter, Ctrl+E eraser, Ctrl+Z / Ctrl+Y undo / redo.
   - Capture flattens the ink into the cropped frame with a software Direct2D target (the same drawing code as the screen) and hands it to the resident window like any snip, so the clipboard path and the capture animation are unchanged.
   - Freeform mode ignores the toggle and captures at once (ours; unknown what the original does).
@@ -84,6 +85,7 @@ All are environment variables and do nothing unless set.
 - `SNIP_RS_TEST_DUMP=<dir>` (overlay):
   - writes the capture animation at t = 0, 50, 100, 167, 250 and 300 ms as `anim-<monitor>-<ms>.png`;
   - writes the current state as `state-<n>-<monitor>.png` when the overlay window receives WM_APP+77 with wParam n.
+  - with it, `state-<n>.txt`: phase, tool, open flyout and menu, pen/highlighter colour and size, and one line per committed stroke (kind, ARGB colour, width).
 - `SNIP_RS_NO_ANIM=1`: closes the overlay at once, without the animation.
 - `SNIP_RS_TEST_CAPTURABLE=1`: drops the capture exclusion. Used only for the PrintWindow experiment above.
 - `tests/overlay/hidden-snip.ps1` drives all of this on the hidden desktop with posted mouse and key messages.
