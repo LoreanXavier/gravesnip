@@ -5,8 +5,11 @@
 pub struct Overlay;
 
 impl Overlay {
-    /// Black overlay over the frozen frame outside the selection.
-    pub const DIM_ALPHA: f32 = 0.5; // TUNE
+    /// Black overlay over the frozen frame outside the selection
+    /// (SmokeOverlayBrush #99000000 in the original's theme dictionaries).
+    pub const DIM_ALPHA: f32 = 0.6;
+    /// White outline of the capture flash (StrokeThickness 4).
+    pub const FLASH_OUTLINE: f64 = 4.0;
     pub const SELECTION_BORDER: u32 = 0xFFFFFF; // TUNE
     pub const SELECTION_BORDER_WIDTH: f64 = 1.0; // TUNE
     pub const HANDLE_SIZE: f64 = 8.0; // TUNE

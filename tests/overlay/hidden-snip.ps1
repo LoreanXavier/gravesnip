@@ -1,0 +1,41 @@
+# Runs a test resident of snip-rs on the hidden desktop with a fixed frozen
+# frame, drives the overlay with posted mouse/key messages, and saves
+# PrintWindow captures plus the capture animation frames. Never touches the
+# visible desktop, the clipboard, the screenshots folder or notifications.
+# usage: hidden-snip.ps1 -Exe <snip-rs.exe> -Frame <png> -Out <dir>
+#        [-Uri ms-screenclip:///?source=HotKey] [-Script "down,400,300;move,800,600;grab,drag;up,800,600"]
+param([string]$Exe, [string]$Frame, [string]$Out, [string]$Uri = 'ms-screenclip:///?source=HotKey',
+      [string]$Script = 'grab,idle;down,400,300;move,600,450;move,800,600;grab,drag;up,800,600;wait,600')
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../harness/HiddenDesktop.ps1"
+$desk = 'snip-rs-test'
+New-Item -ItemType Directory -Force $Out | Out-Null
+$env:SNIP_RS_INSTANCE = 'hidden-test'
+$env:SNIP_RS_TEST_FRAME = (Resolve-Path $Frame).Path
+$env:SNIP_RS_TEST_QUIET = '1'
+$env:SNIP_RS_TEST_ANIM_DUMP = (Resolve-Path $Out).Path
+[void][HD]::Open($desk)
+$p = [HD]::Start($desk, $Exe, $Uri, (Split-Path $Exe))
+"pid $p"
+function Get-Overlay { foreach ($l in [HD]::List($desk)) { $f = $l.Split("`t"); if ($f[1] -eq "$p" -and $f[2] -eq 'snip-rs.overlay') { return [IntPtr][long]$f[0] } }; return [IntPtr]::Zero }
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 100 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; $h = Get-Overlay }
+if ($h -eq [IntPtr]::Zero) { 'overlay not found'; Stop-Process -Id $p -Force; exit 1 }
+"overlay $h"
+Start-Sleep -Milliseconds 500
+function Get-LParam($x, $y) { [IntPtr](([int]$y -shl 16) -bor ([int]$x -band 0xFFFF)) }
+foreach ($s in $Script.Split(';')) {
+  $a = $s.Split(',')
+  switch ($a[0]) {
+    'down'  { [void][HD]::PostMessage($h, 0x201, [IntPtr]1, (Get-LParam $a[1] $a[2])); Start-Sleep -Milliseconds 50 }
+    'move'  { [void][HD]::PostMessage($h, 0x200, [IntPtr]1, (Get-LParam $a[1] $a[2])); Start-Sleep -Milliseconds 50 }
+    'hover' { [void][HD]::PostMessage($h, 0x200, [IntPtr]0, (Get-LParam $a[1] $a[2])); Start-Sleep -Milliseconds 50 }
+    'up'    { [void][HD]::PostMessage($h, 0x202, [IntPtr]0, (Get-LParam $a[1] $a[2])); Start-Sleep -Milliseconds 50 }
+    'key'   { [void][HD]::PostMessage($h, 0x100, [IntPtr][int]$a[1], [IntPtr]0); Start-Sleep -Milliseconds 50 }
+    'wait'  { Start-Sleep -Milliseconds ([int]$a[1]) }
+    'grab'  { Start-Sleep -Milliseconds 150; [HD]::Capture($desk, 'snip-rs.overlay', 0, 0, (Join-Path (Resolve-Path $Out).Path "$($a[1]).png")) }
+  }
+}
+"windows left:"; [HD]::List($desk) | Where-Object { $_ -match "`t$p`t" }
+Stop-Process -Id $p -Force -ErrorAction SilentlyContinue
+Get-ChildItem $Out | Select-Object Name, Length | Format-Table -AutoSize | Out-String

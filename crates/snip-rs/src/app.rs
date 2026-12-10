@@ -119,11 +119,16 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
     apply_theme(&settings);
     // Keep the handler keys pointing at this exe (it may have moved or been
     // updated) and the sign-in entry in line with the setting.
-    if !registration::is_registered_here() {
-        let _ = registration::register();
+    // A test resident (SNIP_RS_INSTANCE) must not repoint the user's
+    // handler registration at a test build.
+    let test_instance = std::env::var_os("SNIP_RS_INSTANCE").is_some();
+    if !test_instance {
+        if !registration::is_registered_here() {
+            let _ = registration::register();
+        }
+        registration::set_start_at_login(settings.start_at_login);
     }
-    registration::set_start_at_login(settings.start_at_login);
-    let interactive = first.args.first().map(String::as_str) != Some("--background");
+    let interactive = !test_instance && first.args.first().map(String::as_str) != Some("--background");
     *SETTINGS.lock().unwrap() = Some((settings, settings_path));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -372,7 +377,11 @@ fn on_overlay_done() {
         Outcome::Image { frame, mode, t_release, .. } => {
             let hwnd = with_app(|a| a.hwnd).unwrap();
             // Bug fix 2: clipboard first, before anything else runs.
-            let copied = clipboard::put_image(hwnd, frame.clone());
+            // SNIP_RS_TEST_QUIET: hidden-desktop tests leave the user's
+            // clipboard (shared by the window station), screenshots folder
+            // and notifications alone.
+            let quiet = std::env::var_os("SNIP_RS_TEST_QUIET").is_some();
+            let copied = quiet || clipboard::put_image(hwnd, frame.clone());
             let clip_ms = t_release.elapsed().as_secs_f64() * 1000.0;
             metrics::event("clipboard_set", &[("mouseup_to_clipboard_ms", clip_ms), ("ok", copied as i32 as f64), ("w", frame.width as f64), ("h", frame.height as f64)]);
             let mode_name = match mode {
@@ -390,7 +399,9 @@ fn on_overlay_done() {
             let (auto_save, dir) = (st.auto_save_screenshots, screenshots_dir(&st));
             let api_corr = api.map(|c| (c.redirect, c.correlation));
             let h = hwnd.0 as isize;
-            std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));
+            if !quiet {
+                std::thread::spawn(move || after_capture(HWND(h as _), id, frame, auto_save, dir, api_corr));
+            }
         }
         Outcome::RecordRegion { rect, monitor } => {
             crate::recorder::start(rect, monitor, api.map(|c| (c.redirect, c.correlation)));

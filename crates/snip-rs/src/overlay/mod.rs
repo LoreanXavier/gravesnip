@@ -5,6 +5,8 @@
 //! when the user finishes, the outcome is stored and WM_APP_OVERLAY_DONE is
 //! posted to the resident window, which handles clipboard, toast and save.
 
+mod anim;
+
 use crate::capture::{Frame, Monitor};
 use crate::design::Overlay as D;
 use crate::glyphs;
@@ -23,6 +25,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_APP_OVERLAY_DONE: u32 = WM_APP + 10;
+const TIMER_ANIM: usize = 7;
+
+/// Area the capture animation flashes, in virtual desktop pixels.
+#[derive(Clone, Debug)]
+enum Area {
+    Rect(Rect),
+    Path(Vec<Point>),
+}
+
+/// The closing animation that plays after a snip. The outcome has already
+/// been handed to the resident window when this starts, so the clipboard
+/// never waits for it.
+struct Anim {
+    kind: anim::Kind,
+    area: Area,
+    start: std::time::Instant,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -88,6 +107,7 @@ struct State {
     factory: ID2D1Factory,
     dwrite: IDWriteFactory,
     shown_at: std::time::Instant,
+    anim: Option<Anim>,
 }
 
 thread_local! {
@@ -99,8 +119,14 @@ pub fn take_outcome() -> Option<Outcome> {
     OUTCOME.with(|o| o.borrow_mut().take())
 }
 
+/// True while the overlay takes input. An overlay that is only playing its
+/// closing animation does not count: a new activation replaces it.
 pub fn is_open() -> bool {
-    STATE.with(|s| s.borrow().is_some())
+    STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.anim.is_none()))
+}
+
+fn is_animating() -> bool {
+    STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.anim.is_some()))
 }
 
 fn class() -> PCWSTR {
@@ -158,6 +184,9 @@ fn top_windows(exclude: &[HWND]) -> Vec<(HWND, Rect)> {
 }
 
 pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Request) {
+    if is_animating() {
+        close();
+    }
     if is_open() {
         restart(req);
         return;
@@ -215,6 +244,7 @@ pub fn open(notify: HWND, monitors: Vec<Monitor>, frames: Vec<Frame>, req: Reque
         factory,
         dwrite,
         shown_at: std::time::Instant::now(),
+        anim: None,
     };
     for w in st.wins.iter_mut() {
         create_target(&st.factory, w);
@@ -408,36 +438,96 @@ fn toolbar_win(st: &State) -> usize {
 }
 
 fn paint(st: &mut State, idx: usize) {
-    let tb = toolbar_win(st);
-    let (bar, items) = if idx == tb { toolbar_layout(st, &st.wins[idx]) } else { (Rect::default(), vec![]) };
-    let tools_now: Vec<(Tool, Rect)> = items;
     let w = &st.wins[idx];
     let Some(rt) = w.rt.clone() else { return };
+    let bmp = w.bmp.clone();
+    render(st, idx, &rt, bmp.as_ref(), None);
+}
+
+fn path_geometry(st: &State, p: &[Point], origin: Point) -> Option<ID2D1PathGeometry> {
+    if p.len() < 2 {
+        return None;
+    }
+    unsafe {
+        let geo = st.factory.CreatePathGeometry().ok()?;
+        let sink = geo.Open().ok()?;
+        let f = |q: &Point| windows_numerics::Vector2::new((q.x - origin.x) as f32, (q.y - origin.y) as f32);
+        sink.BeginFigure(f(&p[0]), D2D1_FIGURE_BEGIN_FILLED);
+        for q in &p[1..] {
+            sink.AddLine(f(q));
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close().ok()?;
+        Some(geo)
+    }
+}
+
+/// Dims `full` except `hole` (client coordinates) with four bands.
+unsafe fn dim_around(rt: &ID2D1RenderTarget, full: &Rect, hole: &Rect, brush: &ID2D1SolidColorBrush) {
+    if hole.is_empty() {
+        rt.FillRectangle(&rf(full), brush);
+        return;
+    }
+    for band in [
+        Rect::new(0, 0, full.right, hole.top),
+        Rect::new(0, hole.bottom, full.right, full.bottom),
+        Rect::new(0, hole.top, hole.left, hole.bottom),
+        Rect::new(hole.right, hole.top, full.right, hole.bottom),
+    ] {
+        if !band.is_empty() {
+            rt.FillRectangle(&rf(&band), brush);
+        }
+    }
+}
+
+/// Draws one monitor window. `t_ms` pins the animation clock (frame dumps);
+/// otherwise the animation runs on wall time.
+fn render(st: &State, idx: usize, rt: &ID2D1RenderTarget, bmp: Option<&ID2D1Bitmap>, t_ms: Option<f64>) {
+    let tb = toolbar_win(st);
+    let (bar, tools_now) = if idx == tb { toolbar_layout(st, &st.wins[idx]) } else { (Rect::default(), vec![]) };
+    let w = &st.wins[idx];
     let origin = Point::new(w.mon.rect.left, w.mon.rect.top);
     let to_client = |r: &Rect| r.offset(-origin.x, -origin.y);
     let full = Rect::xywh(0, 0, w.mon.rect.width(), w.mon.rect.height());
     let dpi = w.mon.dpi;
+    let frame = st.anim.as_ref().map(|a| {
+        let t = t_ms.unwrap_or_else(|| a.start.elapsed().as_secs_f64() * 1000.0);
+        (a, anim::at(a.kind, t))
+    });
     unsafe {
         rt.BeginDraw();
-        if let Some(b) = &w.bmp {
+        rt.SetTransform(&windows_numerics::Matrix3x2::identity());
+        if let Some(b) = bmp {
             rt.DrawBitmap(b, Some(&rf(&full)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
+        }
+        if let Some((a, f)) = &frame {
+            draw_capture_anim(st, rt, bmp, a, f, &full, origin, dpi);
+            if !bar.is_empty() && f.toolbar_opacity > 0.0 {
+                let dy = geometry::to_px(f.toolbar_dy, dpi) as f32;
+                if let Ok(layer) = rt.CreateLayer(None) {
+                    let params = D2D1_LAYER_PARAMETERS {
+                        contentBounds: D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX },
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: windows_numerics::Matrix3x2::identity(),
+                        opacity: f.toolbar_opacity as f32,
+                        ..Default::default()
+                    };
+                    rt.SetTransform(&windows_numerics::Matrix3x2::translation(0.0, dy));
+                    rt.PushLayer(&params, &layer);
+                    draw_toolbar(st, rt, &bar, &tools_now, dpi);
+                    rt.PopLayer();
+                    rt.SetTransform(&windows_numerics::Matrix3x2::identity());
+                }
+            }
+            let _ = rt.EndDraw(None, None);
+            return;
         }
         let dim = rt.CreateSolidColorBrush(&color(0x000000, D::DIM_ALPHA), None).unwrap();
         let sel_now = current_selection(st);
-        match (&sel_now, st.mode) {
-            (Some(Sel::Rect(r)), _) => {
+        match &sel_now {
+            Some(Sel::Rect(r)) => {
                 let r = to_client(r).intersect(&full);
-                // Dim everything but the selection: four bands.
-                for band in [
-                    Rect::new(0, 0, full.right, r.top),
-                    Rect::new(0, r.bottom, full.right, full.bottom),
-                    Rect::new(0, r.top, r.left, r.bottom),
-                    Rect::new(r.right, r.top, full.right, r.bottom),
-                ] {
-                    if !band.is_empty() {
-                        rt.FillRectangle(&rf(&band), &dim);
-                    }
-                }
+                dim_around(rt, &full, &r, &dim);
                 if !r.is_empty() {
                     let br = rt.CreateSolidColorBrush(&color(D::SELECTION_BORDER, 1.0), None).unwrap();
                     let t = geometry::to_px(D::SELECTION_BORDER_WIDTH, dpi) as f32;
@@ -449,49 +539,91 @@ fn paint(st: &mut State, idx: usize) {
                         None,
                     );
                     if st.drag == Drag::None && st.mode == Mode::Rectangle {
-                        draw_handles(&rt, &r, dpi);
+                        draw_handles(rt, &r, dpi);
                     }
                 }
             }
-            (Some(Sel::Path(p)), _) => {
+            Some(Sel::Path(p)) => {
                 rt.FillRectangle(&rf(&full), &dim);
-                if p.len() > 1 {
-                    if let (Ok(geo), Some(b)) = (st.factory.CreatePathGeometry(), &w.bmp) {
-                        if let Ok(sink) = geo.Open() {
-                            let f = |q: &Point| windows_numerics::Vector2::new((q.x - origin.x) as f32, (q.y - origin.y) as f32);
-                            sink.BeginFigure(f(&p[0]), D2D1_FIGURE_BEGIN_FILLED);
-                            for q in &p[1..] {
-                                sink.AddLine(f(q));
-                            }
-                            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                            let _ = sink.Close();
-                            if let Ok(bb) = rt.CreateBitmapBrush(b, None, None) {
-                                rt.FillGeometry(&geo, &bb, None);
-                            }
-                            let br = rt.CreateSolidColorBrush(&color(D::SELECTION_BORDER, 1.0), None).unwrap();
-                            rt.DrawGeometry(&geo, &br, geometry::to_px(D::SELECTION_BORDER_WIDTH, dpi) as f32, None);
-                        }
+                if let (Some(geo), Some(b)) = (path_geometry(st, p, origin), bmp) {
+                    if let Ok(bb) = rt.CreateBitmapBrush(b, None, None) {
+                        rt.FillGeometry(&geo, &bb, None);
                     }
+                    let br = rt.CreateSolidColorBrush(&color(D::SELECTION_BORDER, 1.0), None).unwrap();
+                    rt.DrawGeometry(&geo, &br, geometry::to_px(D::SELECTION_BORDER_WIDTH, dpi) as f32, None);
                 }
             }
-            (None, _) => {
+            None => {
                 rt.FillRectangle(&rf(&full), &dim);
             }
         }
         // Size readout next to the cursor while drawing a rectangle.
         if let Some(Sel::Rect(r)) = &sel_now {
             if matches!(st.drag, Drag::New | Drag::Grip(_)) && full.contains(Point::new(st.cur.x - origin.x, st.cur.y - origin.y)) {
-                draw_readout(st, &rt, r, Point::new(st.cur.x - origin.x, st.cur.y - origin.y), dpi);
+                draw_readout(st, rt, r, Point::new(st.cur.x - origin.x, st.cur.y - origin.y), dpi);
             }
         }
         if !bar.is_empty() {
-            draw_toolbar(st, &rt, &bar, &tools_now, dpi);
+            draw_toolbar(st, rt, &bar, &tools_now, dpi);
         }
         let _ = rt.EndDraw(None, None);
     }
 }
 
-unsafe fn draw_handles(rt: &ID2D1HwndRenderTarget, r: &Rect, dpi: u32) {
+/// One frame of the capture feedback: the dim fading out around the
+/// captured area, the accent flash and the white outline.
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_capture_anim(st: &State, rt: &ID2D1RenderTarget, bmp: Option<&ID2D1Bitmap>, a: &Anim, f: &anim::Frame, full: &Rect, origin: Point, dpi: u32) {
+    let accent = crate::theme::accent();
+    let dim_a = D::DIM_ALPHA * f.smoke as f32;
+    match &a.area {
+        Area::Rect(r) => {
+            let r = r.offset(-origin.x, -origin.y).intersect(full);
+            if a.kind == anim::Kind::ScreenshotTaken && dim_a > 0.0 {
+                let dim = rt.CreateSolidColorBrush(&color(0x000000, dim_a), None).unwrap();
+                dim_around(rt, full, &r, &dim);
+            }
+            if r.is_empty() {
+                return;
+            }
+            if f.flash > 0.0 {
+                let b = rt.CreateSolidColorBrush(&color(accent, f.flash as f32), None).unwrap();
+                rt.FillRectangle(&rf(&r), &b);
+            }
+            if f.outline > 0.0 {
+                // XAML strokes a Rectangle inside its bounds.
+                let t = geometry::to_px(D::FLASH_OUTLINE, dpi) as f32;
+                let fr = rf(&r);
+                let b = rt.CreateSolidColorBrush(&color(0xFFFFFF, f.outline as f32), None).unwrap();
+                rt.DrawRectangle(
+                    &D2D_RECT_F { left: fr.left + t / 2.0, top: fr.top + t / 2.0, right: fr.right - t / 2.0, bottom: fr.bottom - t / 2.0 },
+                    &b,
+                    t,
+                    None,
+                );
+            }
+        }
+        Area::Path(p) => {
+            if dim_a > 0.0 {
+                let dim = rt.CreateSolidColorBrush(&color(0x000000, dim_a), None).unwrap();
+                rt.FillRectangle(&rf(full), &dim);
+            }
+            if let Some(geo) = path_geometry(st, p, origin) {
+                if let Some(b) = bmp {
+                    if let Ok(bb) = rt.CreateBitmapBrush(b, None, None) {
+                        rt.FillGeometry(&geo, &bb, None);
+                    }
+                }
+                if f.freeform > 0.0 {
+                    let b = rt.CreateSolidColorBrush(&color(accent, f.freeform as f32), None).unwrap();
+                    rt.FillGeometry(&geo, &b, None);
+                }
+            }
+        }
+    }
+}
+
+unsafe fn draw_handles(rt: &ID2D1RenderTarget, r: &Rect, dpi: u32) {
     let s = geometry::to_px(D::HANDLE_SIZE, dpi) as f32;
     let fill = rt.CreateSolidColorBrush(&color(0xFFFFFF, 1.0), None).unwrap();
     let edge = rt.CreateSolidColorBrush(&color(0x000000, 0.6), None).unwrap();
@@ -504,7 +636,7 @@ unsafe fn draw_handles(rt: &ID2D1HwndRenderTarget, r: &Rect, dpi: u32) {
     }
 }
 
-unsafe fn draw_readout(st: &State, rt: &ID2D1HwndRenderTarget, r: &Rect, at: Point, dpi: u32) {
+unsafe fn draw_readout(st: &State, rt: &ID2D1RenderTarget, r: &Rect, at: Point, dpi: u32) {
     let text: Vec<u16> = geometry::size_readout(r).encode_utf16().collect();
     let size = geometry::to_px(D::READOUT_FONT, dpi) as f32;
     let Ok(fmt) = st.dwrite.CreateTextFormat(
@@ -536,7 +668,7 @@ unsafe fn draw_readout(st: &State, rt: &ID2D1HwndRenderTarget, r: &Rect, at: Poi
     rt.DrawTextLayout(windows_numerics::Vector2::new(x + pad, y + pad / 2.0), &layout, &fg, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 
-unsafe fn draw_toolbar(st: &State, rt: &ID2D1HwndRenderTarget, bar: &Rect, items: &[(Tool, Rect)], dpi: u32) {
+unsafe fn draw_toolbar(st: &State, rt: &ID2D1RenderTarget, bar: &Rect, items: &[(Tool, Rect)], dpi: u32) {
     let px = |d: f64| geometry::to_px(d, dpi) as f32;
     let dark = crate::theme::is_dark();
     let (bg, fg, stroke, hover, sel) = if dark {
@@ -690,10 +822,96 @@ fn finish_image(st: &State, r: Rect, path: Option<&[Point]>) -> Option<Outcome> 
 }
 
 fn done(notify: HWND, o: Outcome) {
+    let area = match &o {
+        Outcome::Image { rect, mode: Mode::Fullscreen, .. } => Some((anim::Kind::SnapshotTaken, Area::Rect(*rect))),
+        Outcome::Image { mode: Mode::Freeform, .. } => {
+            let p = STATE.with(|s| s.borrow().as_ref().map(|st| st.path.clone())).unwrap_or_default();
+            Some((anim::Kind::ScreenshotTaken, Area::Path(p)))
+        }
+        Outcome::Image { rect, .. } => Some((anim::Kind::ScreenshotTaken, Area::Rect(*rect))),
+        _ => None,
+    };
     OUTCOME.with(|x| *x.borrow_mut() = Some(o));
-    close();
+    // The resident window takes the outcome (clipboard first) before any
+    // animation frame is painted: posted messages are handled before
+    // WM_PAINT and WM_TIMER.
     unsafe {
         let _ = PostMessageW(Some(notify), WM_APP_OVERLAY_DONE, WPARAM(0), LPARAM(0));
+    }
+    match area {
+        Some((kind, area)) if !anim_disabled() => start_anim(kind, area),
+        _ => close(),
+    }
+}
+
+/// `SNIP_RS_NO_ANIM=1` closes the overlay at once, like before.
+fn anim_disabled() -> bool {
+    std::env::var_os("SNIP_RS_NO_ANIM").is_some()
+}
+
+fn start_anim(kind: anim::Kind, area: Area) {
+    let dump = STATE.with(|s| {
+        let mut b = s.borrow_mut();
+        let st = b.as_mut()?;
+        st.anim = Some(Anim { kind, area, start: std::time::Instant::now() });
+        st.drag = Drag::None;
+        st.hover_tool = None;
+        st.pressed_tool = None;
+        unsafe {
+            let _ = ReleaseCapture();
+            if let Some(w) = st.wins.first() {
+                SetTimer(Some(w.hwnd), TIMER_ANIM, 10, None);
+            }
+        }
+        invalidate_all(st);
+        std::env::var_os("SNIP_RS_TEST_ANIM_DUMP").map(std::path::PathBuf::from)
+    });
+    if let Some(dir) = dump {
+        STATE.with(|s| {
+            if let Some(st) = s.borrow().as_ref() {
+                dump_anim(st, &dir);
+            }
+        });
+    }
+}
+
+/// Test hook: renders the animation at fixed times into PNGs, one set per
+/// monitor window (`anim-<monitor>-<ms>.png`), without touching the screen.
+fn dump_anim(st: &State, dir: &std::path::Path) {
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    let _ = std::fs::create_dir_all(dir);
+    let Ok(wic) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }) else { return };
+    for (i, w) in st.wins.iter().enumerate() {
+        let (width, height) = (w.mon.rect.width() as u32, w.mon.rect.height() as u32);
+        for t in [0.0, 50.0, 100.0, 167.0, 250.0, 300.0] {
+            unsafe {
+                let Ok(wb) = wic.CreateBitmap(width, height, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad) else { continue };
+                let props = D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                };
+                let Ok(rt) = st.factory.CreateWicBitmapRenderTarget(&wb, &props) else { continue };
+                let bp = D2D1_BITMAP_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                };
+                let bmp = rt
+                    .CreateBitmap(D2D_SIZE_U { width: w.frame.width, height: w.frame.height }, Some(w.frame.bgra.as_ptr() as _), w.frame.stride, &bp)
+                    .ok();
+                render(st, i, &rt, bmp.as_ref(), Some(t));
+                let mut px = vec![0u8; (width * height * 4) as usize];
+                if wb.CopyPixels(std::ptr::null(), width * 4, &mut px).is_err() {
+                    continue;
+                }
+                let f = Frame { width, height, stride: width * 4, bgra: px };
+                let _ = crate::imaging::save(&f, &dir.join(format!("anim-{i}-{t:03}.png")));
+            }
+        }
     }
 }
 
@@ -743,6 +961,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             SetCursor(Some(LoadCursorW(None, cur.unwrap_or(IDC_CROSS)).unwrap_or_default()));
             LRESULT(1)
+        }
+        // The closing animation ignores input; a new activation replaces it.
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_KEYDOWN if is_animating() => LRESULT(0),
+        WM_TIMER if wp.0 == TIMER_ANIM => {
+            let finished = STATE.with(|s| {
+                let b = s.borrow();
+                let Some(st) = b.as_ref() else { return true };
+                let Some(a) = &st.anim else { return true };
+                if anim::at(a.kind, a.start.elapsed().as_secs_f64() * 1000.0).finished {
+                    return true;
+                }
+                invalidate_all(st);
+                false
+            });
+            if finished {
+                let _ = KillTimer(Some(hwnd), TIMER_ANIM);
+                if is_animating() {
+                    close();
+                }
+            }
+            LRESULT(0)
         }
         WM_MOUSEMOVE => {
             let p = lparam_point(hwnd, lp);
@@ -851,7 +1090,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let drag = std::mem::replace(&mut st.drag, Drag::None);
                 let out = match (st.mode, drag) {
                     (Mode::Freeform, Drag::Freeform) => {
-                        let path = std::mem::take(&mut st.path);
+                        let path = st.path.clone();
                         let bb = geometry::bounds_of(&path);
                         if bb.width() > 2 && bb.height() > 2 {
                             finish_image(st, bb, Some(&path))
@@ -878,6 +1117,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                     _ => None,
                 };
+                if out.is_none() && st.mode == Mode::Freeform {
+                    st.path.clear();
+                }
                 if let Some(mut o) = out {
                     if let Outcome::Image { t_release, .. } = &mut o {
                         *t_release = t_up;
