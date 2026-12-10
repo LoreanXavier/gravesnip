@@ -512,6 +512,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             clipboard::render_all(hwnd);
             LRESULT(0)
         }
+        clipboard::WM_APP_CLIP_FILL => {
+            clipboard::fill(hwnd, wp.0 as u64);
+            LRESULT(0)
+        }
         WM_DESTROYCLIPBOARD => {
             clipboard::release();
             LRESULT(0)
