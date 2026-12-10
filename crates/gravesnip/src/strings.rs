@@ -123,6 +123,7 @@ strings! {
     DefaultHandler => "Open gravesnip with Windows + Shift + S", "Windows + Shift + S ile gravesnip'i aç";
     DefaultHandlerYes => "gravesnip is the screen snipping app", "Ekran alıntısı uygulaması gravesnip";
     DefaultHandlerNo => "Another app handles screen snipping", "Ekran alıntısını başka bir uygulama açıyor";
+    DefaultHandlerNotYet => "Not set yet. Try again, or pick gravesnip in Settings > Apps > Default apps.", "Henüz ayarlanmadı. Yeniden deneyin ya da gravesnip'i Ayarlar > Uygulamalar > Varsayılan uygulamalar'da seçin.";
     SetDefault => "Set as default", "Varsayılan yap";
 
     // Home page
@@ -146,12 +147,30 @@ strings! {
     TextExtractor => "Text extractor", "Metin ayıklayıcı";
     OpenFile => "Open file", "Dosya aç";
 
-    // First run (ours)
-    FirstRunTitle => "Open gravesnip with Windows + Shift + S", "Windows + Shift + S ile gravesnip'i açın";
-    FirstRunBody => "Windows decides which app opens when you press Windows + Shift + S or Print Screen. Only you can change that choice; gravesnip can't change it for you.", "Windows + Shift + S veya Print Screen tuşuna bastığınızda hangi uygulamanın açılacağına Windows karar verir. Bu seçimi yalnızca siz değiştirebilirsiniz; gravesnip bunu sizin yerinize yapamaz.";
-    FirstRunSteps => "On the next page, select MS-SCREENCLIP and choose gravesnip. You can switch back to Snipping Tool the same way at any time.", "Sonraki sayfada MS-SCREENCLIP öğesini seçin ve gravesnip'i seçin. Aynı yoldan istediğiniz zaman Ekran Alıntısı Aracı'na geri dönebilirsiniz.";
-    FirstRunOpen => "Open Settings", "Ayarları aç";
-    FirstRunLater => "Not now", "Şimdi değil";
+    // Win+Shift+S default: setup finish, first run, lost default (ours)
+    HandlerInstalled => "gravesnip is installed", "gravesnip yüklendi";
+    HandlerUpdated => "gravesnip is updated", "gravesnip güncellendi";
+    HandlerFirstRun => "Open gravesnip with Windows + Shift + S", "Windows + Shift + S ile gravesnip'i açın";
+    HandlerLostTitle => "Windows + Shift + S no longer opens gravesnip", "Windows + Shift + S artık gravesnip'i açmıyor";
+    HandlerAskBody => "Windows asks you once which app opens Windows + Shift + S and Print Screen.", "Windows + Shift + S ve Print Screen tuşlarının hangi uygulamayı açacağını Windows size bir kez sorar.";
+    HandlerLostBody => "A Windows update or another app changed it.", "Bir Windows güncellemesi ya da başka bir uygulama bunu değiştirdi.";
+    HandlerAskSteps => "In the window that opens, select gravesnip, then Set default. You can switch back to Snipping Tool the same way.", "Açılan pencerede gravesnip'i, ardından Varsayılan olarak ayarla'yı seçin. Aynı yoldan Ekran Alıntısı Aracı'na geri dönebilirsiniz.";
+    HandlerMakeDefault => "Make Win+Shift+S open gravesnip", "Win+Shift+S gravesnip'i açsın";
+    HandlerNotNow => "Not now", "Şimdi değil";
+    HandlerNeverAsk => "Don't ask again", "Bir daha sorma";
+    HandlerWorking => "Waiting for Windows. Select gravesnip, then Set default.", "Windows bekleniyor. gravesnip'i, ardından Varsayılan olarak ayarla'yı seçin.";
+    HandlerDoneTitle => "Windows + Shift + S opens gravesnip", "Windows + Shift + S gravesnip'i açıyor";
+    HandlerDoneBody => "Press Windows + Shift + S to try it.", "Denemek için Windows + Shift + S tuşlarına basın.";
+    HandlerNotYetTitle => "Not set yet", "Henüz ayarlanmadı";
+    HandlerNotYetBody => "Windows + Shift + S still opens another app. Try again, or pick gravesnip in Settings.", "Windows + Shift + S hâlâ başka bir uygulamayı açıyor. Yeniden deneyin ya da gravesnip'i Ayarlar'da seçin.";
+    HandlerFallbackBody => "Settings is open. Select MS-SCREENCLIP, select gravesnip, then Set default.", "Ayarlar açık. MS-SCREENCLIP'i, gravesnip'i ve ardından Varsayılan olarak ayarla'yı seçin.";
+    HandlerTryAgain => "Try again", "Yeniden dene";
+    HandlerOpenSettings => "Open Settings", "Ayarları aç";
+    HandlerCheckAgain => "Check again", "Yeniden denetle";
+    HandlerClose => "Close", "Kapat";
+    HandlerToastTitle => "Windows + Shift + S no longer opens gravesnip", "Windows + Shift + S artık gravesnip'i açmıyor";
+    HandlerToastBody => "Select Fix to set it back in one step.", "Tek adımda geri almak için Düzelt'i seçin.";
+    HandlerToastFix => "Fix", "Düzelt";
 
     // --- editor (strings for the editor window go below this line) ---
     // Editor toolbar
@@ -436,7 +455,10 @@ strings! {
     // --- packaging (installer, updates) ---
     UpdateTitle => "gravesnip {v} is available", "gravesnip {v} kullanıma sunuldu";
     UpdateBody => "Select here to open the release page.", "Sürüm sayfasını açmak için burayı seçin.";
-    InstallFailed => "gravesnip couldn't be installed.", "gravesnip yüklenemedi.";
+    InstallFailed => "gravesnip couldn't be installed. The previous version, if any, was kept.", "gravesnip yüklenemedi. Varsa önceki sürüm korundu.";
+    SetupBusy => "gravesnip is recording or has unsaved work open. Finish or save it, then select Retry.", "gravesnip kayıt yapıyor ya da kaydedilmemiş bir çalışma açık. Bitirin veya kaydedin, ardından Yeniden dene'yi seçin.";
+    SetupRunning => "Another gravesnip setup is running. Wait for it to finish.", "Başka bir gravesnip kurulumu çalışıyor. Bitmesini bekleyin.";
+    SetupDowngrade => "gravesnip {installed} is already installed. This setup is the older {this}, so nothing was changed.", "gravesnip {installed} zaten yüklü. Bu kurulum daha eski olan {this} sürümü olduğu için hiçbir şey değiştirilmedi.";
     UninstallFailed => "gravesnip couldn't be removed completely.", "gravesnip tamamen kaldırılamadı.";
     UninstallDone => "gravesnip was removed. Win+Shift+S and Print Screen go back to the app Windows picks next, usually Snipping Tool. If Windows asks which app to use, choose Snipping Tool.", "gravesnip kaldırıldı. Win+Shift+S ve Print Screen, Windows'un seçtiği sonraki uygulamaya, genellikle Ekran Alıntısı Aracı'na geri döner. Windows hangi uygulamanın kullanılacağını sorarsa Ekran Alıntısı Aracı'nı seçin.";
     XamlFailed => "gravesnip can't open this window: the Microsoft.UI.Xaml 2.8 framework package is missing or failed to load. Win+Shift+S still works.\n\nOpen the instructions?", "gravesnip bu pencereyi açamıyor: Microsoft.UI.Xaml 2.8 çerçeve paketi eksik ya da yüklenemedi. Win+Shift+S yine de çalışır.\n\nYönergeler açılsın mı?";

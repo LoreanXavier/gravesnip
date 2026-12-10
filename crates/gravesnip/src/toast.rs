@@ -66,6 +66,48 @@ pub fn show_capture(
     show_xml(notify, id, xml)
 }
 
+/// The lost-default notification: Fix (opens Windows' dialog) and Don't
+/// ask again. Clicking the body is Fix too.
+pub fn handler_lost_xml() -> String {
+    format!(
+        r#"<toast launch="handler:fix" activationType="foreground"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><actions><action content="{}" arguments="handler:fix" activationType="foreground"/><action content="{}" arguments="handler:never" activationType="foreground"/></actions><audio silent="true"/></toast>"#,
+        esc(tr(S::HandlerToastTitle)),
+        esc(tr(S::HandlerToastBody)),
+        esc(tr(S::HandlerToastFix)),
+        esc(tr(S::HandlerNeverAsk)),
+    )
+}
+
+pub fn show_handler_lost(notify: HWND) -> windows::core::Result<()> {
+    let doc = XmlDocument::new()?;
+    doc.LoadXml(&HSTRING::from(handler_lost_xml()))?;
+    let toast = ToastNotification::CreateToastNotification(&doc)?;
+    toast.SetTag(&HSTRING::from("handler"))?;
+    let hwnd = notify.0 as isize;
+    toast.Activated(&TypedEventHandler::<
+        ToastNotification,
+        windows::core::IInspectable,
+    >::new(move |_, args| {
+        let a = args
+            .as_ref()
+            .and_then(|a| a.cast::<ToastActivatedEventArgs>().ok())
+            .and_then(|a| a.Arguments().ok())
+            .map(|s| s.to_string_lossy())
+            .unwrap_or_default();
+        let which = if a == "handler:never" { 2 } else { 1 };
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(hwnd as _)),
+                crate::app::WM_APP_HANDLER_TOAST,
+                WPARAM(which),
+                LPARAM(0),
+            );
+        }
+        Ok(())
+    }))?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?.Show(&toast)
+}
+
 fn show_xml(notify: HWND, id: usize, xml: String) -> windows::core::Result<()> {
     let doc = XmlDocument::new()?;
     doc.LoadXml(&HSTRING::from(xml))?;
@@ -91,4 +133,18 @@ fn show_xml(notify: HWND, id: usize, xml: String) -> windows::core::Result<()> {
     }))?;
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?;
     notifier.Show(&toast)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handler_lost_toast_loads_with_two_actions() {
+        let x = handler_lost_xml();
+        assert!(x.contains(r#"arguments="handler:fix""#));
+        assert!(x.contains(r#"arguments="handler:never""#));
+        let doc = XmlDocument::new().unwrap();
+        doc.LoadXml(&HSTRING::from(x)).unwrap();
+    }
 }

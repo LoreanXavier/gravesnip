@@ -48,6 +48,11 @@ pub fn mutex_name() -> HSTRING {
     HSTRING::from(format!("Local\\gravesnip.resident.v1{}", test_suffix()))
 }
 
+/// Held by a running `--install` / `--uninstall`.
+pub fn setup_mutex_name() -> HSTRING {
+    HSTRING::from(format!("Local\\gravesnip.setup.v1{}", test_suffix()))
+}
+
 pub fn pipe_name() -> HSTRING {
     HSTRING::from(format!(
         "\\\\.\\pipe\\gravesnip.v1.{}{}",
@@ -76,17 +81,16 @@ pub struct Forwarded {
     pub t0: u64,
 }
 
-/// Sends our arguments to the resident process. Retries for a short time
-/// because the resident may still be creating its first pipe instance.
-pub fn forward(msg: &Forwarded) -> windows::core::Result<()> {
-    let data = serde_json::to_vec(msg).unwrap_or_default();
+/// Connects to the resident's pipe. Retries for up to `wait_ms` because
+/// the resident may still be creating its first pipe instance.
+fn connect(wait_ms: u64) -> windows::core::Result<HANDLE> {
     let name = pipe_name();
-    let deadline = unsafe { GetTickCount64() } + 3000;
+    let deadline = unsafe { GetTickCount64() } + wait_ms;
     loop {
         let h = unsafe {
             CreateFileW(
                 &name,
-                FILE_GENERIC_WRITE.0,
+                FILE_GENERIC_WRITE.0 | FILE_READ_ATTRIBUTES.0,
                 FILE_SHARE_NONE,
                 None,
                 OPEN_EXISTING,
@@ -95,15 +99,7 @@ pub fn forward(msg: &Forwarded) -> windows::core::Result<()> {
             )
         };
         match h {
-            Ok(h) => {
-                let mut written = 0u32;
-                let r = unsafe { WriteFile(h, Some(&data), Some(&mut written), None) };
-                unsafe {
-                    let _ = FlushFileBuffers(h);
-                    let _ = CloseHandle(h);
-                }
-                return r;
-            }
+            Ok(h) => return Ok(h),
             Err(e) => {
                 if unsafe { GetTickCount64() } > deadline {
                     return Err(e);
@@ -114,6 +110,128 @@ pub fn forward(msg: &Forwarded) -> windows::core::Result<()> {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
+    }
+}
+
+fn send(h: HANDLE, msg: &Forwarded) -> windows::core::Result<()> {
+    let data = serde_json::to_vec(msg).unwrap_or_default();
+    let mut written = 0u32;
+    let r = unsafe { WriteFile(h, Some(&data), Some(&mut written), None) };
+    unsafe {
+        let _ = FlushFileBuffers(h);
+        let _ = CloseHandle(h);
+    }
+    r
+}
+
+/// Sends our arguments to the resident process.
+pub fn forward(msg: &Forwarded) -> windows::core::Result<()> {
+    send(connect(3000)?, msg)
+}
+
+/// Set by a resident that refuses `--quit --unless-busy` (a recording or
+/// unsaved work is open). Same suffix as the mutex, so a test run never
+/// sees the user's resident and the other way round.
+pub fn busy_event_name() -> HSTRING {
+    HSTRING::from(format!("Local\\gravesnip.busy.v1{}", test_suffix()))
+}
+
+/// Tells a waiting setup that this resident will not quit now.
+pub fn signal_busy() {
+    unsafe {
+        if let Ok(h) = OpenEventW(EVENT_MODIFY_STATE, false, &busy_event_name()) {
+            let _ = SetEvent(h);
+            let _ = CloseHandle(h);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Quit {
+    /// No resident in this session (for this instance name).
+    NotRunning,
+    /// The resident process has exited (not only released its mutex).
+    Exited,
+    /// It answered that a recording or unsaved work is open.
+    Busy,
+    /// It did not exit in time.
+    TimedOut,
+}
+
+/// Asks the resident to quit and waits until its process is gone, so
+/// every file it had open or mapped (the exe, resources.pri) is free.
+/// `--unless-busy` lets a current resident refuse while recording or with
+/// unsaved work; residents from before this change ignore that word and
+/// quit right away, as they always did.
+pub fn quit_resident(timeout_ms: u32) -> Quit {
+    if try_acquire().is_some() {
+        return Quit::NotRunning;
+    }
+    let Ok(pipe) = connect(3000) else {
+        // The mutex is held but nobody serves the pipe: wait for the mutex.
+        return wait_for_mutex(timeout_ms);
+    };
+    let mut pid = 0u32;
+    let process = unsafe {
+        GetNamedPipeServerProcessId(pipe, &mut pid)
+            .ok()
+            .and_then(|_| {
+                OpenProcess(
+                    PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    pid,
+                )
+                .ok()
+            })
+    };
+    let busy = unsafe { CreateEventW(None, true, false, &busy_event_name()).ok() };
+    if let Some(b) = busy {
+        unsafe {
+            let _ = ResetEvent(b);
+        }
+    }
+    let sent = send(
+        pipe,
+        &Forwarded {
+            args: vec!["--quit".into(), "--unless-busy".into()],
+            cwd: String::new(),
+            t0: 0,
+        },
+    );
+    let r = match (sent, process) {
+        (Err(_), _) => Quit::TimedOut,
+        (Ok(()), Some(p)) => {
+            let mut hs = vec![p];
+            hs.extend(busy);
+            match unsafe { WaitForMultipleObjects(&hs, false, timeout_ms) } {
+                WAIT_OBJECT_0 => Quit::Exited,
+                w if busy.is_some() && w.0 == WAIT_OBJECT_0.0 + 1 => Quit::Busy,
+                _ => Quit::TimedOut,
+            }
+        }
+        (Ok(()), None) => wait_for_mutex(timeout_ms),
+    };
+    unsafe {
+        if let Some(p) = process {
+            let _ = CloseHandle(p);
+        }
+        if let Some(b) = busy {
+            let _ = CloseHandle(b);
+        }
+    }
+    r
+}
+
+fn wait_for_mutex(timeout_ms: u32) -> Quit {
+    let end = unsafe { GetTickCount64() } + timeout_ms as u64;
+    loop {
+        if try_acquire().is_some() {
+            return Quit::Exited;
+        }
+        if unsafe { GetTickCount64() } > end {
+            return Quit::TimedOut;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 

@@ -3,10 +3,12 @@
 
 pub mod edit;
 pub mod geometry;
+pub mod handler;
 pub mod legacy;
 pub mod pct;
 pub mod play;
 pub mod recording;
 pub mod settings;
+pub mod setup;
 pub mod update;
 pub mod uri;

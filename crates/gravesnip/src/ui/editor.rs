@@ -101,6 +101,17 @@ pub(super) fn with<R>(h: isize, f: impl FnOnce(&mut Win) -> R) -> Option<R> {
     })
 }
 
+/// Any editor or player window with work that closing would lose (what
+/// the ask-to-save prompt covers). XAML thread only.
+pub fn any_unsaved() -> bool {
+    let hs: Vec<HWND> = WINS.with(|ws| {
+        ws.try_borrow()
+            .map(|ws| ws.iter().map(|w| w.hwnd).collect())
+            .unwrap_or_default()
+    });
+    hs.into_iter().any(needs_save)
+}
+
 pub fn has_doc(hwnd: HWND) -> bool {
     WINS.with(|ws| ws.borrow().iter().any(|w| w.hwnd == hwnd))
 }

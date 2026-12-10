@@ -92,6 +92,11 @@ pub struct Settings {
     pub custom_hotkey: Option<Hotkey>,
     /// Shown once on first run to help the user pick us as the handler.
     pub handler_prompt_done: bool,
+    /// Win+Shift+S opened gravesnip at the last settled look (see
+    /// `handler::Watch`): a later change to another app is a loss.
+    pub handler_was_default: bool,
+    /// "Don't ask again" on the lost-default notification.
+    pub handler_never_ask: bool,
     /// Last capture mode used, restored when the overlay opens.
     pub last_mode: Option<String>,
     pub last_delay_seconds: u32,
@@ -122,6 +127,8 @@ impl Default for Settings {
             update_notified: None,
             custom_hotkey: None,
             handler_prompt_done: false,
+            handler_was_default: false,
+            handler_never_ask: false,
             last_mode: None,
             last_delay_seconds: 0,
         }

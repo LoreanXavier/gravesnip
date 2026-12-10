@@ -365,6 +365,34 @@ pub fn page_xaml(s: &Settings) -> String {
 
 pub const REPO: &str = "https://github.com/LoreanXavier/gravesnip";
 
+/// The last "Set as default" did not make gravesnip the default.
+static PICK_NOT_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Windows' dialog is open.
+static PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// "Set as default": Windows' one-click dialog, then the result on the
+/// page (see `defaults`).
+fn pick_default() {
+    use std::sync::atomic::Ordering;
+    if PICKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    super::home::refresh_settings();
+    let parent = super::home::main_hwnd().0 as isize;
+    std::thread::spawn(move || {
+        let o = crate::defaults::open_picker(windows::Win32::Foundation::HWND(parent as _));
+        PICK_NOT_SET.store(o != crate::defaults::Outcome::Set, Ordering::SeqCst);
+        PICKING.store(false, Ordering::SeqCst);
+        if o == crate::defaults::Outcome::Set {
+            crate::app::update_settings(|s| {
+                s.handler_prompt_done = true;
+                s.handler_was_default = true;
+            });
+        }
+        super::run(super::home::refresh_settings);
+    });
+}
+
 fn folder_text(p: &std::path::Path) -> String {
     p.display().to_string()
 }
@@ -399,16 +427,22 @@ pub fn refresh(root: &x::FrameworkElement) {
         }
     }
     let default = crate::registration::is_default_handler();
+    let tried = PICK_NOT_SET.load(std::sync::atomic::Ordering::SeqCst);
     set_text(
         root,
         "HandlerState",
-        tr(if default {
-            S::DefaultHandlerYes
-        } else {
-            S::DefaultHandlerNo
+        tr(match (default, tried) {
+            (true, _) => S::DefaultHandlerYes,
+            (false, true) => S::DefaultHandlerNotYet,
+            (false, false) => S::DefaultHandlerNo,
         }),
     );
     set_visible(root, "SetDefault", !default);
+    set_enabled(
+        root,
+        "SetDefault",
+        !PICKING.load(std::sync::atomic::Ordering::SeqCst),
+    );
     set_enabled(root, "RecBitrate", s.recording.quality == Quality::Custom);
     set_on(root, "AutoCopyRec", s.auto_copy_changes);
     set_on(root, "AutoCopy", s.auto_copy_changes);
@@ -554,9 +588,7 @@ pub fn build(
     on_click(&root, "PrintScreenLink", || {
         crate::registration::shell_open("ms-settings:easeofaccess-keyboard")
     });
-    on_click(&root, "SetDefault", || {
-        crate::registration::open_default_apps_page()
-    });
+    on_click(&root, "SetDefault", pick_default);
     on_click(&root, "SourceLink", || {
         crate::registration::shell_open(REPO)
     });

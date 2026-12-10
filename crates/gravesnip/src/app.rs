@@ -25,8 +25,16 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_APP_FORWARD: u32 = WM_APP + 1;
 pub const WM_APP_SETTINGS: u32 = WM_APP + 2;
+/// SHChangeNotifyRegister: the shell announced an association change.
+const WM_APP_ASSOC: u32 = WM_APP + 40;
+/// The lost-default notification: wParam 1 = Fix, 2 = Don't ask again.
+pub const WM_APP_HANDLER_TOAST: u32 = WM_APP + 41;
 const TIMER_HEARTBEAT: usize = 1;
 const TIMER_DELAY: usize = 2;
+const TIMER_HANDLER: usize = 3;
+const TIMER_HANDLER_HOURLY: usize = 4;
+
+static WATCH: Mutex<Option<gravesnip_core::handler::Watch>> = Mutex::new(None);
 
 static QUEUE: Mutex<VecDeque<Forwarded>> = Mutex::new(VecDeque::new());
 static RESIDENT: AtomicU64 = AtomicU64::new(0);
@@ -169,10 +177,24 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
                 }
             }
         }
+        // Names the registered copy, never a dev or portable copy that
+        // happens to run (see registration::set_start_at_login).
         registration::set_start_at_login(settings.start_at_login);
     }
-    let interactive =
-        !test_instance && first.args.first().map(String::as_str) != Some("--background");
+    // The installed copy cleans up what an update set aside.
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(std::path::Path::to_path_buf))
+        .filter(|d| d.file_name().is_some_and(|n| n == registration::APP_NAME))
+    {
+        crate::install::clean_leftovers(&dir);
+    }
+    // The setup window is its own first-run prompt.
+    let interactive = !test_instance
+        && !matches!(
+            first.args.first().map(String::as_str),
+            Some("--background" | "--setup-done")
+        );
     *SETTINGS.lock().unwrap() = Some((settings, settings_path));
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
@@ -216,6 +238,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         let _ = SetTimer(Some(hwnd), TIMER_HEARTBEAT, 500, None);
         crate::watchdog::start();
         crate::update::start();
+        start_handler_watch(hwnd);
         instance::serve(|m| {
             QUEUE.lock().unwrap().push_back(m);
             let h = HWND(RESIDENT.load(Ordering::SeqCst) as _);
@@ -223,7 +246,7 @@ pub fn run(first: Forwarded, lock: InstanceLock) {
         });
         QUEUE.lock().unwrap().push_back(first);
         if interactive {
-            crate::ui::run(crate::ui::firstrun::maybe_show);
+            crate::ui::run(crate::ui::handler::maybe_show_first_run);
         } else {
             // Signed in: get XAML ready in the background so the first
             // window opens fast; nothing is shown.
@@ -280,7 +303,31 @@ fn dispatch(m: Forwarded) {
     let first = m.args.first().cloned().unwrap_or_default();
     match first.as_str() {
         "--background" => {}
-        "--quit" => unsafe { PostQuitMessage(0) },
+        // Setup sends `--quit --unless-busy`: a recording or unsaved work
+        // keeps us running, and setup is told so (instance::signal_busy).
+        "--quit" => {
+            if m.args.iter().any(|a| a == "--unless-busy") && busy() {
+                metrics::note("quit_refused", "recording or unsaved work");
+                instance::signal_busy();
+            } else {
+                unsafe { PostQuitMessage(0) }
+            }
+        }
+        "--setup-done" => crate::editor::open_handler(
+            crate::ui::handler::Context::Setup {
+                updated: m.args.iter().any(|a| a == "--updated"),
+            },
+            false,
+        ),
+        // Hidden: the Win+Shift+S window in another context (renders).
+        "--handler-window" => crate::editor::open_handler(
+            match m.args.get(1).map(String::as_str) {
+                Some("lost") => crate::ui::handler::Context::Lost,
+                Some("setup") => crate::ui::handler::Context::Setup { updated: false },
+                _ => crate::ui::handler::Context::FirstRun,
+            },
+            false,
+        ),
         "--settings" => crate::editor::open_settings(),
         // From the main window: --snip <mode> <delay> / --record
         "--snip" => {
@@ -332,6 +379,92 @@ fn dispatch(m: Forwarded) {
                 crate::editor::open_file(&p);
             } else {
                 crate::editor::open_home();
+            }
+        }
+    }
+}
+
+/// A recording (or its countdown) or unsaved work is open: quitting now
+/// would lose it. `GRAVESNIP_TEST_BUSY` makes a test instance say so.
+fn busy() -> bool {
+    (std::env::var_os("GRAVESNIP_INSTANCE").is_some()
+        && std::env::var_os("GRAVESNIP_TEST_BUSY").is_some())
+        || crate::recorder::is_active()
+        || crate::ui::any_unsaved()
+}
+
+/// The lost-default watch runs in the user's resident, and in a test
+/// instance only when the default is injected (GRAVESNIP_TEST_HANDLER).
+fn handler_watch_on() -> bool {
+    let instance = std::env::var_os("GRAVESNIP_INSTANCE").is_some();
+    let quiet = std::env::var_os("GRAVESNIP_TEST_QUIET").is_some();
+    if instance {
+        std::env::var_os("GRAVESNIP_TEST_HANDLER").is_some()
+    } else {
+        !quiet
+    }
+}
+
+fn start_handler_watch(hwnd: HWND) {
+    if !handler_watch_on() {
+        return;
+    }
+    let s = settings();
+    *WATCH.lock().unwrap() = Some(gravesnip_core::handler::Watch::new(
+        s.handler_was_default,
+        s.handler_never_ask,
+    ));
+    // The first look waits until sign-in (or setup) has settled.
+    let first = std::env::var("GRAVESNIP_TEST_HANDLER_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20_000);
+    unsafe {
+        let _ = SetTimer(Some(hwnd), TIMER_HANDLER, first, None);
+        let _ = SetTimer(Some(hwnd), TIMER_HANDLER_HOURLY, 60 * 60 * 1000, None);
+        let entry = SHChangeNotifyEntry {
+            pidl: std::ptr::null_mut(),
+            fRecursive: true.into(),
+        };
+        SHChangeNotifyRegister(
+            hwnd,
+            SHCNRF_ShellLevel,
+            SHCNE_ASSOCCHANGED.0 as i32,
+            WM_APP_ASSOC,
+            1,
+            &entry,
+        );
+    }
+}
+
+/// One look at the ms-screenclip default, fed to the watch.
+fn handler_look(hwnd: HWND) {
+    use gravesnip_core::handler::Step;
+    let ours = registration::is_default_handler();
+    let never = settings().handler_never_ask;
+    let (step, was) = {
+        let mut g = WATCH.lock().unwrap();
+        let Some(w) = g.as_mut() else { return };
+        w.never_ask = never;
+        (w.observe(ours), w.was_default)
+    };
+    if settings().handler_was_default != was {
+        update_settings(|s| s.handler_was_default = was);
+    }
+    metrics::note("handler_look", &format!("ours={ours} step={step:?}"));
+    match step {
+        Step::Nothing => {}
+        Step::LookAgain => unsafe {
+            let _ = SetTimer(Some(hwnd), TIMER_HANDLER, 5_000, None);
+        },
+        Step::Prompt => {
+            if std::env::var_os("GRAVESNIP_TEST_QUIET").is_some() {
+                metrics::event("handler_lost_prompt", &[("suppressed", 1.0)]);
+            } else if !crate::ui::handler::is_open() {
+                metrics::event("handler_lost_prompt", &[("suppressed", 0.0)]);
+                if toast::show_handler_lost(hwnd).is_err() {
+                    crate::editor::open_handler(crate::ui::handler::Context::Lost, false);
+                }
             }
         }
     }
@@ -778,8 +911,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             LRESULT(0)
         }
+        WM_APP_ASSOC => {
+            // Several arrive per change; look once things are quiet.
+            let _ = SetTimer(Some(hwnd), TIMER_HANDLER, 3_000, None);
+            LRESULT(0)
+        }
+        WM_APP_HANDLER_TOAST => {
+            match wp.0 {
+                1 => crate::editor::open_handler(crate::ui::handler::Context::Lost, true),
+                2 => update_settings(|s| s.handler_never_ask = true),
+                _ => {}
+            }
+            LRESULT(0)
+        }
         WM_TIMER => {
-            if wp.0 == TIMER_HEARTBEAT {
+            if wp.0 == TIMER_HANDLER {
+                let _ = KillTimer(Some(hwnd), TIMER_HANDLER);
+                handler_look(hwnd);
+            } else if wp.0 == TIMER_HANDLER_HOURLY {
+                handler_look(hwnd);
+            } else if wp.0 == TIMER_HEARTBEAT {
                 HEARTBEAT.store(metrics::now_ms(), Ordering::Relaxed);
             } else if wp.0 == TIMER_DELAY {
                 let _ = KillTimer(Some(hwnd), TIMER_DELAY);

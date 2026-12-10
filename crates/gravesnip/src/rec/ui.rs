@@ -178,6 +178,11 @@ fn make_window(x: i32, y: i32, w: i32, h: i32) -> HWND {
 }
 
 /// Entry point from `recorder::start`. Returns at once.
+/// A countdown or recording is in progress (resident thread).
+pub fn active() -> bool {
+    S.with(|s| s.try_borrow().map(|b| b.is_some()).unwrap_or(true))
+}
+
 pub fn begin(
     region: Rect,
     monitor: Monitor,

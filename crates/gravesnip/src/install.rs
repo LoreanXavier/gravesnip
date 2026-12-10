@@ -1,23 +1,32 @@
 //! Per-user installer built into the exe. No admin rights: files go to
 //! `%LOCALAPPDATA%\Programs\gravesnip`, everything else under HKCU.
 //!
-//! - `--install [--quiet]` copies the exe, writes the resources it carries
-//!   (resources.pri, app.png), registers the handler, adds a Start menu
-//!   shortcut and an Uninstall entry, then starts the installed copy
-//!   (unless `--quiet`).
+//! - `--install [--quiet] [--force]` stops a running gravesnip (and waits
+//!   for its process to exit), stages the new files, swaps them in with a
+//!   rollback list, registers the handler, adds a Start menu shortcut and
+//!   an Uninstall entry, then starts the installed copy: the "set up"
+//!   window, or under `--quiet` the background resident if one was
+//!   running or it starts at sign-in.
 //! - `--uninstall [--quiet] [--purge]` undoes all of that. Settings stay
 //!   unless `--purge` is given.
-//! - An exe whose name ends in `-setup` (the release download) installs
-//!   itself when started without arguments.
+//! - An exe whose name ends in `-setup` (also `-setup (1)` and the like, a
+//!   browser's second download) installs itself when started without
+//!   arguments.
+//!
+//! Exit codes: `gravesnip_core::setup::exit`.
 //!
 //! Tests: `GRAVESNIP_INSTALL_ROOT=<dir>` stands in for `%LOCALAPPDATA%` and
 //! the Start menu, and `GRAVESNIP_REG_ROOT=<subkey of HKCU>` takes the place
 //! of HKCU (default `Software\gravesnip-test` whenever the install root is
-//! overridden), so nothing touches the real profile.
+//! overridden), so nothing touches the real profile. Under a test root
+//! nothing is started afterwards unless `GRAVESNIP_INSTANCE` and
+//! `GRAVESNIP_TEST_RESTART` are both set, and `GRAVESNIP_TEST_FAIL_AT`
+//! makes one step fail to exercise the rollback.
 
 use crate::registration::{self, APP_NAME};
 use crate::strings::{tr, S};
 use gravesnip_core::settings::{Settings, PORTABLE_MARKER};
+use gravesnip_core::setup::{self, exit, After};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use windows::core::{Interface, HSTRING};
@@ -27,10 +36,17 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const EXE_NAME: &str = "gravesnip.exe";
+pub const PRI_NAME: &str = "resources.pri";
+pub const ICON_NAME: &str = "app.png";
+/// Every file setup puts into the install folder.
+pub const FILES: [&str; 3] = [EXE_NAME, PRI_NAME, ICON_NAME];
 pub const UNINSTALL_KEY: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\gravesnip";
 const PUBLISHER: &str = "LoreanXavier";
 const WINUI_FAMILY: &str = "Microsoft.UI.Xaml.2.8_8wekyb3d8bbwe";
+const STAGE_DIR: &str = ".new";
+/// How long setup waits for a running gravesnip to exit.
+const QUIT_TIMEOUT_MS: u32 = 15_000;
 
 /// Built by build.rs (makepri); empty if makepri was not available.
 const PRI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/resources.pri"));
@@ -76,6 +92,11 @@ pub fn open_test_root(subkey: &str) -> windows::core::Result<HKEY> {
         .ok()?;
         Ok(k)
     }
+}
+
+/// Whether this process runs under a test install root.
+pub fn test_root() -> bool {
+    std::env::var_os("GRAVESNIP_INSTALL_ROOT").is_some()
 }
 
 impl Layout {
@@ -151,11 +172,11 @@ impl Layout {
     }
 }
 
-/// The release download is named `gravesnip-<ver>-x64-setup.exe`.
+/// The release download is named `gravesnip-<ver>-x64-setup.exe`; a second
+/// download of it may be `... -setup (1).exe`.
 pub fn is_setup_name(exe: &Path) -> bool {
     exe.file_stem()
-        .map(|s| s.to_string_lossy().to_ascii_lowercase())
-        .is_some_and(|s| s == "setup" || s.ends_with("-setup"))
+        .is_some_and(|s| setup::is_setup_stem(&s.to_string_lossy()))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -167,19 +188,18 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Copies over `dst` even if it is running: a running exe cannot be
-/// overwritten but can be renamed, so the old one is moved aside.
-fn copy_replacing(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if std::fs::copy(src, dst).is_ok() {
-        return Ok(());
-    }
-    let dir = dst.parent().unwrap_or(Path::new("."));
-    let aside = (0..100)
-        .map(|i| dir.join(format!("{EXE_NAME}.old{i}")))
-        .find(|p| !p.exists() || std::fs::remove_file(p).is_ok())
-        .ok_or_else(|| std::io::Error::other("no free name for the old exe"))?;
-    std::fs::rename(dst, &aside)?;
-    std::fs::copy(src, dst).map(|_| ())
+/// Removes the Mark of the Web a downloaded setup would pass on to the
+/// installed files (CopyFileEx copies alternate data streams).
+fn strip_zone(p: &Path) {
+    let mut s = p.as_os_str().to_owned();
+    s.push(":Zone.Identifier");
+    let _ = std::fs::remove_file(PathBuf::from(s));
+}
+
+fn has_zone(p: &Path) -> bool {
+    let mut s = p.as_os_str().to_owned();
+    s.push(":Zone.Identifier");
+    PathBuf::from(s).exists()
 }
 
 fn dir_size_kb(dir: &Path) -> u32 {
@@ -233,8 +253,172 @@ fn write_uninstall_key(l: &Layout) -> windows::core::Result<()> {
     registration::set_dword(l.root, k, "EstimatedSize", dir_size_kb(&l.install_dir))
 }
 
-/// Installs `src` into `l`. Does not start anything.
-pub fn install(l: &Layout, src: &Path) -> Result<(), String> {
+/// The version an existing installation reports in Installed apps.
+pub fn installed_version(l: &Layout) -> Option<String> {
+    registration::read_str(l.root, UNINSTALL_KEY, Some("DisplayVersion"))
+}
+
+/// Why `install` stopped.
+#[derive(Debug, PartialEq, Eq)]
+pub enum InstallError {
+    /// A newer version is installed and `force` was not given.
+    Downgrade { installed: String },
+    /// Something failed; every file is as it was before (rolled back).
+    Failed(String),
+}
+
+impl std::fmt::Display for InstallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InstallError::Downgrade { installed } => write!(
+                f,
+                "{installed} is installed, this setup is {}",
+                env!("CARGO_PKG_VERSION")
+            ),
+            InstallError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+/// Where a file comes from.
+enum Source<'a> {
+    File(&'a Path),
+    Bytes(&'static [u8]),
+}
+
+/// One file put in place, for the rollback: `aside` holds the old copy
+/// (None if there was none).
+struct Swapped {
+    dst: PathBuf,
+    aside: Option<PathBuf>,
+}
+
+/// Files swapped in so far. Dropped without `commit`, it puts the old
+/// files back.
+struct Journal {
+    done: Vec<Swapped>,
+    committed: bool,
+}
+
+impl Journal {
+    fn rollback(&mut self) {
+        while let Some(s) = self.done.pop() {
+            match &s.aside {
+                Some(a) => {
+                    // The new file goes aside too if it cannot be deleted.
+                    if s.dst.exists() && std::fs::remove_file(&s.dst).is_err() {
+                        let _ = std::fs::rename(&s.dst, free_aside(&s.dst));
+                    }
+                    let _ = std::fs::rename(a, &s.dst);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&s.dst);
+                }
+            }
+        }
+    }
+
+    /// Keeps the new files; the old ones are deleted (or left as `.old<n>`
+    /// if still in use, for the next run to clean up).
+    fn commit(mut self) {
+        self.committed = true;
+        for s in &self.done {
+            if let Some(a) = &s.aside {
+                let _ = std::fs::remove_file(a);
+            }
+        }
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.rollback();
+        }
+    }
+}
+
+/// An unused `<file>.old<n>` next to `dst`. Never an existing name: during a
+/// rollback that could be the old copy being restored.
+fn free_aside(dst: &Path) -> PathBuf {
+    let dir = dst.parent().unwrap_or(Path::new("."));
+    let name = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    (0..1000)
+        .map(|i| dir.join(setup::aside_name(&name, i)))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(setup::aside_name(&name, 1000)))
+}
+
+/// Deletes `.old<n>` files and a stale staging folder left by an earlier
+/// update. Files still in use stay for the next time.
+pub fn clean_leftovers(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir.join(STAGE_DIR));
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if setup::is_aside_of(&n, &FILES) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+fn same_content(path: &Path, src: &Source) -> bool {
+    let Ok(m) = std::fs::metadata(path) else {
+        return false;
+    };
+    match src {
+        Source::Bytes(b) => m.len() == b.len() as u64 && std::fs::read(path).is_ok_and(|d| d == *b),
+        Source::File(f) => {
+            std::fs::metadata(f).is_ok_and(|fm| fm.len() == m.len())
+                && match (std::fs::read(path), std::fs::read(f)) {
+                    (Ok(a), Ok(b)) => a == b,
+                    _ => false,
+                }
+        }
+    }
+}
+
+/// A test hook: `GRAVESNIP_TEST_FAIL_AT=<step>` under a test root makes
+/// that step fail. Steps: `stage`, `swap:<file>`, `register`, `shortcut`,
+/// `uninstall-entry`.
+fn check_fail(fail_at: Option<&str>, step: &str) -> Result<(), String> {
+    if fail_at.is_some_and(|f| f.eq_ignore_ascii_case(step)) {
+        Err(format!(
+            "{step}: failed on purpose (GRAVESNIP_TEST_FAIL_AT)"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Installs `src` into `l`. Does not start or stop anything.
+pub fn install(l: &Layout, src: &Path, force: bool) -> Result<Vec<&'static str>, InstallError> {
+    let fail_at = if test_root() {
+        std::env::var("GRAVESNIP_TEST_FAIL_AT").ok()
+    } else {
+        None
+    };
+    install_with(l, src, force, fail_at.as_deref())
+}
+
+/// `install`, with a step to fail on purpose. Returns the files that were
+/// replaced (identical files are left alone).
+pub fn install_with(
+    l: &Layout,
+    src: &Path,
+    force: bool,
+    fail_at: Option<&str>,
+) -> Result<Vec<&'static str>, InstallError> {
+    if let Some(v) = installed_version(l) {
+        if !force && gravesnip_core::update::is_newer(&v, env!("CARGO_PKG_VERSION")) {
+            return Err(InstallError::Downgrade { installed: v });
+        }
+    }
+    let failed = InstallError::Failed;
     // Before the first log line, which creates the data folder.
     let old_running = crate::legacy::old_resident_running();
     crate::legacy::migrate_data(&l.data_dir, old_running);
@@ -249,37 +433,124 @@ pub fn install(l: &Layout, src: &Path) -> Result<(), String> {
     }
     let target = l.exe();
     std::fs::create_dir_all(&l.install_dir)
-        .map_err(|e| format!("create {}: {e}", l.install_dir.display()))?;
+        .map_err(|e| failed(format!("create {}: {e}", l.install_dir.display())))?;
+    clean_leftovers(&l.install_dir);
+
+    let mut payload: Vec<(&'static str, Source)> = Vec::new();
     if same_file(src, &target) {
-        l.log("running from the install folder; files left as they are");
+        l.log("running from the install folder; the exe is left as it is");
     } else {
-        copy_replacing(src, &target).map_err(|e| format!("copy to {}: {e}", target.display()))?;
+        payload.push((EXE_NAME, Source::File(src)));
     }
     if PRI.is_empty() {
         l.log("this build carries no resources.pri (makepri was missing)");
     } else {
-        std::fs::write(l.install_dir.join("resources.pri"), PRI)
-            .map_err(|e| format!("write resources.pri: {e}"))?;
+        payload.push((PRI_NAME, Source::Bytes(PRI)));
     }
-    let _ = std::fs::write(l.install_dir.join("app.png"), ICON_PNG);
-    // An installed copy is never portable.
-    let _ = std::fs::remove_file(l.install_dir.join(PORTABLE_MARKER));
+    payload.push((ICON_NAME, Source::Bytes(ICON_PNG)));
+    // Unchanged files stay: nothing to replace, nothing to fail on.
+    payload.retain(|(name, s)| !same_content(&l.install_dir.join(name), s));
 
-    registration::register_at(l.root, &target).map_err(|e| format!("register: {e}"))?;
-    let settings = Settings::load(&l.settings_path());
-    registration::set_start_at_login_at(
-        l.root,
-        &target.display().to_string(),
-        settings.start_at_login,
-    );
-    create_shortcut(&l.shortcut(), &target).map_err(|e| format!("shortcut: {e}"))?;
-    write_uninstall_key(l).map_err(|e| format!("uninstall entry: {e}"))?;
-    l.log(&format!(
-        "installed {} to {}",
-        env!("CARGO_PKG_VERSION"),
-        target.display()
-    ));
-    Ok(())
+    // 1. Stage every new file next to the install, without Mark of the Web.
+    let stage = l.install_dir.join(STAGE_DIR);
+    let staged: Vec<(&'static str, PathBuf)> = (|| {
+        check_fail(fail_at, "stage")?;
+        if payload.is_empty() {
+            return Ok(Vec::new());
+        }
+        std::fs::create_dir_all(&stage).map_err(|e| format!("create {}: {e}", stage.display()))?;
+        let mut out = Vec::new();
+        for (name, s) in &payload {
+            let p = stage.join(name);
+            match s {
+                Source::File(f) => std::fs::copy(f, &p).map(|_| ()),
+                Source::Bytes(b) => std::fs::write(&p, b),
+            }
+            .map_err(|e| format!("stage {name}: {e}"))?;
+            strip_zone(&p);
+            out.push((*name, p));
+        }
+        Ok(out)
+    })()
+    .map_err(|e: String| {
+        let _ = std::fs::remove_dir_all(&stage);
+        failed(e)
+    })?;
+
+    // 2. Swap them in. A running or mapped file can be renamed but not
+    //    overwritten, so the old one moves aside first. Any error puts
+    //    every old file back (Journal's Drop).
+    let mut journal = Journal {
+        done: Vec::new(),
+        committed: false,
+    };
+    let result = (|| -> Result<(), String> {
+        for (name, p) in &staged {
+            let dst = l.install_dir.join(name);
+            let aside = if dst.exists() {
+                let a = free_aside(&dst);
+                std::fs::rename(&dst, &a).map_err(|e| format!("move old {name} aside: {e}"))?;
+                Some(a)
+            } else {
+                None
+            };
+            let moved = check_fail(fail_at, &format!("swap:{name}")).and_then(|_| {
+                std::fs::rename(p, &dst).map_err(|e| format!("put {name} in place: {e}"))
+            });
+            journal.done.push(Swapped {
+                dst: dst.clone(),
+                aside,
+            });
+            moved?;
+        }
+        for f in FILES {
+            // Also for files an older setup copied with the mark.
+            let p = l.install_dir.join(f);
+            if has_zone(&p) {
+                strip_zone(&p);
+            }
+        }
+        // An installed copy is never portable.
+        let _ = std::fs::remove_file(l.install_dir.join(PORTABLE_MARKER));
+
+        check_fail(fail_at, "register")?;
+        registration::register_at(l.root, &target).map_err(|e| format!("register: {e}"))?;
+        let settings = Settings::load(&l.settings_path());
+        registration::set_start_at_login_at(
+            l.root,
+            &target.display().to_string(),
+            settings.start_at_login,
+        );
+        check_fail(fail_at, "shortcut")?;
+        create_shortcut(&l.shortcut(), &target).map_err(|e| format!("shortcut: {e}"))?;
+        check_fail(fail_at, "uninstall-entry")?;
+        write_uninstall_key(l).map_err(|e| format!("uninstall entry: {e}"))?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    match result {
+        Ok(()) => {
+            let replaced: Vec<&'static str> = staged.iter().map(|(n, _)| *n).collect();
+            journal.commit();
+            l.log(&format!(
+                "installed {} to {} (replaced: {})",
+                env!("CARGO_PKG_VERSION"),
+                target.display(),
+                if replaced.is_empty() {
+                    "nothing".to_string()
+                } else {
+                    replaced.join(", ")
+                }
+            ));
+            Ok(replaced)
+        }
+        Err(e) => {
+            journal.rollback();
+            journal.committed = true;
+            l.log(&format!("install failed, previous files restored: {e}"));
+            Err(failed(e))
+        }
+    }
 }
 
 /// What `uninstall` could not do right away.
@@ -294,7 +565,59 @@ pub enum Removal {
 /// Removes an installation. `running` is the current exe: if it lives in
 /// the install folder, everything else is removed and `Removal::Deferred`
 /// tells the caller to schedule the folder's deletion.
+///
+/// Files go first: if one is in use, nothing in the registry or Installed
+/// apps is touched and the exe stays, so the user can close what holds
+/// the file and uninstall again.
 pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, String> {
+    let dir = &l.install_dir;
+    // Only ever delete the folder we install to, and only if it is ours.
+    let ours = dir.file_name().is_some_and(|n| n == APP_NAME) && dir.exists();
+    let mut removal = Removal::Done;
+    if ours {
+        let inside = running
+            .canonicalize()
+            .ok()
+            .zip(dir.canonicalize().ok())
+            .is_some_and(|(r, d)| r.starts_with(d));
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        // The exe last: while it is there, uninstall can run again.
+        let exe = l.exe();
+        entries.sort_by_key(|p| same_file(p, &exe));
+        let mut stuck = Vec::new();
+        for p in entries {
+            if inside && same_file(&p, running) {
+                continue;
+            }
+            if same_file(&p, &exe) && !stuck.is_empty() {
+                break;
+            }
+            let r = if p.is_dir() {
+                std::fs::remove_dir_all(&p)
+            } else {
+                std::fs::remove_file(&p)
+            };
+            if let Err(e) = r {
+                stuck.push(format!(
+                    "{}: {e}",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+        }
+        if !stuck.is_empty() {
+            return Err(format!("in use: {}", stuck.join("; ")));
+        }
+        if inside {
+            removal = Removal::Deferred;
+        } else if let Err(e) = std::fs::remove_dir(dir) {
+            // Empty now; a handle on the folder itself (Explorer) only
+            // delays it.
+            l.log(&format!("folder delete deferred: {e}"));
+            removal = Removal::Deferred;
+        }
+    }
     registration::unregister_at(l.root);
     unsafe {
         // Only goes if nothing else of ours is left under it.
@@ -311,35 +634,14 @@ pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, Str
     } else {
         l.log("uninstalled; settings kept");
     }
-    // Only ever delete the folder we install to, and only if it is ours.
-    let dir = &l.install_dir;
-    if dir.file_name().is_none_or(|n| n != APP_NAME) || !dir.exists() {
-        return Ok(Removal::Done);
-    }
-    let inside = running
-        .canonicalize()
-        .ok()
-        .zip(dir.canonicalize().ok())
-        .is_some_and(|(r, d)| r.starts_with(d));
-    if !inside {
-        return std::fs::remove_dir_all(dir)
-            .map(|_| Removal::Done)
-            .map_err(|e| format!("delete {}: {e}", dir.display()));
-    }
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if same_file(&p, running) {
-                continue;
-            }
-            let _ = if p.is_dir() {
-                std::fs::remove_dir_all(&p)
-            } else {
-                std::fs::remove_file(&p)
-            };
-        }
-    }
-    Ok(Removal::Deferred)
+    Ok(removal)
+}
+
+/// The command line of the folder-delete helper. The folder itself is in
+/// the environment (`GRAVESNIP_DELETE_DIR`), read with delayed expansion:
+/// cmd never parses the path, so `%`, `!`, `&` or `%i` in it are harmless.
+pub fn delete_helper_cmd() -> &'static str {
+    "/d /v:on /c for /l %i in (1,1,15) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"!GRAVESNIP_DELETE_DIR!\" 2>nul & if not exist \"!GRAVESNIP_DELETE_DIR!\" exit /b 0)"
 }
 
 /// A running exe cannot delete itself, and MoveFileEx's delete-on-reboot
@@ -348,12 +650,9 @@ pub fn uninstall(l: &Layout, purge: bool, running: &Path) -> Result<Removal, Str
 pub fn schedule_delete(dir: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let d = dir.display().to_string();
-    let cmd = format!(
-        "/d /c for /l %i in (1,1,15) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{d}\" 2>nul & if not exist \"{d}\" exit /b 0)"
-    );
     std::process::Command::new("cmd.exe")
-        .raw_arg(cmd)
+        .raw_arg(delete_helper_cmd())
+        .env("GRAVESNIP_DELETE_DIR", dir)
         .current_dir(std::env::temp_dir())
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(std::process::Stdio::null())
@@ -364,17 +663,15 @@ pub fn schedule_delete(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Whether the WinUI 2.8 framework package is installed for this user.
+/// `GRAVESNIP_TEST_WINUI_FAMILY` names another family (tests: a missing one).
 pub fn winui_present() -> bool {
     use windows::Win32::Storage::Packaging::Appx::GetPackagesByPackageFamily;
+    let family =
+        std::env::var("GRAVESNIP_TEST_WINUI_FAMILY").unwrap_or_else(|_| WINUI_FAMILY.into());
     let (mut count, mut len) = (0u32, 0u32);
     unsafe {
-        let _ = GetPackagesByPackageFamily(
-            &HSTRING::from(WINUI_FAMILY),
-            &mut count,
-            None,
-            &mut len,
-            None,
-        );
+        let _ =
+            GetPackagesByPackageFamily(&HSTRING::from(family), &mut count, None, &mut len, None);
     }
     count > 0
 }
@@ -396,32 +693,66 @@ pub fn unless_xaml_failed(open: fn()) {
     }
 }
 
-/// Stops a running resident so its exe can be replaced or deleted.
-fn stop_resident() {
+/// Stops a running resident so its files can be replaced or deleted.
+/// Returns whether one was running. Asks again (interactive) or gives up
+/// (quiet) while it is recording or has unsaved work.
+fn stop_resident(l: &Layout, quiet: bool) -> Result<bool, i32> {
     // A test install (GRAVESNIP_INSTALL_ROOT) without its own instance name
     // would otherwise quit the user's real copy.
-    if std::env::var_os("GRAVESNIP_INSTALL_ROOT").is_some()
-        && std::env::var_os("GRAVESNIP_INSTANCE").is_none()
-    {
-        return;
+    if test_root() && std::env::var_os("GRAVESNIP_INSTANCE").is_none() {
+        return Ok(false);
     }
-    if crate::instance::try_acquire().is_some() {
-        return;
-    }
-    let _ = crate::instance::forward(&crate::instance::Forwarded {
-        args: vec!["--quit".into()],
-        cwd: String::new(),
-        t0: 0,
-    });
-    for _ in 0..50 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if crate::instance::try_acquire().is_some() {
-            return;
+    loop {
+        match crate::instance::quit_resident(QUIT_TIMEOUT_MS) {
+            crate::instance::Quit::NotRunning => return Ok(false),
+            crate::instance::Quit::Exited => return Ok(true),
+            crate::instance::Quit::TimedOut => {
+                // Go on: the swap renames the old files, and rolls back if
+                // that fails.
+                l.log("the running gravesnip did not exit in time");
+                return Ok(true);
+            }
+            crate::instance::Quit::Busy => {
+                l.log("the running gravesnip is busy (recording or unsaved work)");
+                if quiet || message(tr(S::SetupBusy), MB_ICONWARNING | MB_RETRYCANCEL) != IDRETRY {
+                    return Err(exit::BUSY);
+                }
+            }
         }
     }
 }
 
+/// Starts `exe` with `arg` (no window of ours unless the arg opens one).
+/// Under a test root only with an instance name and GRAVESNIP_TEST_RESTART.
+fn start_installed(l: &Layout, exe: &Path, args: &[&str]) {
+    if test_root()
+        && (std::env::var_os("GRAVESNIP_INSTANCE").is_none()
+            || std::env::var_os("GRAVESNIP_TEST_RESTART").is_none())
+    {
+        return;
+    }
+    match std::process::Command::new(exe)
+        .args(args)
+        .current_dir(exe.parent().unwrap_or(Path::new(".")))
+        .spawn()
+    {
+        Ok(c) => l.log(&format!(
+            "started {} {} (pid {})",
+            exe.display(),
+            args.join(" "),
+            c.id()
+        )),
+        Err(e) => l.log(&format!("could not start {}: {e}", exe.display())),
+    }
+}
+
+/// A message box. Under a test root none is shown (it would wait for a
+/// click nobody makes) unless GRAVESNIP_TEST_DIALOGS is set; the answer
+/// is then "no" / "cancel".
 fn message(text: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
+    if test_root() && std::env::var_os("GRAVESNIP_TEST_DIALOGS").is_none() {
+        return IDCANCEL;
+    }
     unsafe {
         MessageBoxW(
             None,
@@ -429,6 +760,24 @@ fn message(text: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
             &HSTRING::from(tr(S::AppName)),
             flags,
         )
+    }
+}
+
+/// One setup at a time (per instance name, so tests do not wait on a
+/// real setup). Held until the process exits.
+fn setup_lock() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::*;
+    use windows::Win32::System::Threading::*;
+    let name = crate::instance::setup_mutex_name();
+    unsafe {
+        let h = CreateMutexW(None, false, &name).ok()?;
+        match WaitForSingleObject(h, 60_000) {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Some(h),
+            _ => {
+                let _ = CloseHandle(h);
+                None
+            }
+        }
     }
 }
 
@@ -453,41 +802,92 @@ pub fn from_args(args: &[String]) -> Option<i32> {
             if !quiet {
                 message(&format!("{}\n\n{e}", tr(S::InstallFailed)), MB_ICONERROR);
             }
-            return Some(1);
+            return Some(exit::FAILED);
         }
     };
-    let test_root = std::env::var_os("GRAVESNIP_INSTALL_ROOT").is_some();
-    stop_resident();
+    let Some(_lock) = setup_lock() else {
+        layout.log("another setup is running");
+        if !quiet {
+            message(tr(S::SetupRunning), MB_ICONWARNING);
+        }
+        return Some(exit::SETUP_RUNNING);
+    };
     if do_uninstall {
-        return Some(match uninstall(&layout, has("--purge"), &exe) {
-            Ok(r) => {
-                if !quiet {
-                    message(tr(S::UninstallDone), MB_ICONINFORMATION);
-                }
-                // Only now: the helper gives up after ~15 s, and the exe
-                // stays locked while the dialog is open.
-                if r == Removal::Deferred {
-                    if let Err(e) = schedule_delete(&layout.install_dir) {
-                        layout.log(&format!("schedule delete: {e}"));
-                    }
-                }
-                0
-            }
-            Err(e) => {
-                layout.log(&format!("uninstall failed: {e}"));
-                if !quiet {
-                    message(&format!("{}\n\n{e}", tr(S::UninstallFailed)), MB_ICONERROR);
-                }
-                1
-            }
-        });
+        return Some(run_uninstall(&layout, &exe, quiet, has("--purge")));
     }
-    if let Err(e) = install(&layout, &exe) {
+    Some(run_install(&layout, &exe, quiet, has("--force")))
+}
+
+fn run_uninstall(layout: &Layout, exe: &Path, quiet: bool, purge: bool) -> i32 {
+    let was_running = match stop_resident(layout, quiet) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    match uninstall(layout, purge, exe) {
+        Ok(r) => {
+            if !quiet {
+                message(tr(S::UninstallDone), MB_ICONINFORMATION);
+            }
+            // Only now: the helper gives up after ~15 s, and the exe
+            // stays locked while the dialog is open.
+            if r == Removal::Deferred {
+                if let Err(e) = schedule_delete(&layout.install_dir) {
+                    layout.log(&format!("schedule delete: {e}"));
+                }
+            }
+            exit::OK
+        }
+        Err(e) => {
+            layout.log(&format!("uninstall failed, nothing removed: {e}"));
+            if was_running {
+                start_installed(layout, &layout.exe(), &["--background"]);
+            }
+            if !quiet {
+                message(&format!("{}\n\n{e}", tr(S::UninstallFailed)), MB_ICONERROR);
+            }
+            exit::FAILED
+        }
+    }
+}
+
+fn run_install(layout: &Layout, exe: &Path, quiet: bool, force: bool) -> i32 {
+    // Checked before the resident is stopped, so a refused downgrade
+    // leaves everything running.
+    if let Some(v) = installed_version(layout) {
+        if !force && gravesnip_core::update::is_newer(&v, env!("CARGO_PKG_VERSION")) {
+            layout.log(&format!(
+                "refused: {v} is installed, this setup is {}",
+                env!("CARGO_PKG_VERSION")
+            ));
+            if !quiet {
+                message(
+                    &tr(S::SetupDowngrade)
+                        .replace("{installed}", &v)
+                        .replace("{this}", env!("CARGO_PKG_VERSION")),
+                    MB_ICONWARNING,
+                );
+            }
+            return exit::DOWNGRADE;
+        }
+    }
+    let updated = installed_version(layout).is_some();
+    let was_running = match stop_resident(layout, quiet) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    if let Err(e) = install(layout, exe, force) {
         layout.log(&format!("install failed: {e}"));
+        // The previous files are back: bring back what was running.
+        if was_running && layout.exe().is_file() {
+            start_installed(layout, &layout.exe(), &["--background"]);
+        }
         if !quiet {
             message(&format!("{}\n\n{e}", tr(S::InstallFailed)), MB_ICONERROR);
         }
-        return Some(1);
+        return match e {
+            InstallError::Downgrade { .. } => exit::DOWNGRADE,
+            InstallError::Failed(_) => exit::FAILED,
+        };
     }
     if !winui_present() {
         layout.log("Microsoft.UI.Xaml.2.8 framework package not found");
@@ -495,12 +895,19 @@ pub fn from_args(args: &[String]) -> Option<i32> {
             registration::shell_open(&format!("{}#requirements", crate::ui::settings::REPO));
         }
     }
-    if !quiet && !test_root {
-        let _ = std::process::Command::new(layout.exe())
-            .current_dir(&layout.install_dir)
-            .spawn();
+    let settings = Settings::load(&layout.settings_path());
+    let after = setup::after_install(quiet, was_running, settings.start_at_login);
+    if let Some(arg) = after.arg() {
+        let mut args = vec![arg];
+        if after == After::SetupDone && updated {
+            args.push("--updated");
+        }
+        start_installed(layout, &layout.exe(), &args);
     }
-    Some(0)
+    if after == After::Nothing {
+        layout.log("nothing started (quiet, no resident before, no start at sign-in)");
+    }
+    exit::OK
 }
 
 #[cfg(test)]
@@ -546,11 +953,21 @@ mod tests {
         }
     }
 
-    fn fake_exe(t: &TestRoot) -> PathBuf {
+    fn fake_exe(t: &TestRoot, body: &[u8]) -> PathBuf {
         let p = t.dir.join("download").join("gravesnip-9.9.9-x64-setup.exe");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, b"MZ not really an exe").unwrap();
+        std::fs::write(&p, body).unwrap();
         p
+    }
+
+    /// Every value under the test key, as `path\name=data` lines.
+    fn dump(l: &Layout, path: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        registration::walk(l.root, path, &mut |p, n, v| {
+            out.push(format!("{p}\\{n}={v}"))
+        });
+        out.sort();
+        out
     }
 
     #[test]
@@ -561,6 +978,9 @@ mod tests {
         assert!(is_setup_name(Path::new(
             r"C:\d\GRAVESNIP-1.0.0-X64-SETUP.EXE"
         )));
+        assert!(is_setup_name(Path::new(
+            r"C:\d\gravesnip-1.0.0-x64-setup (1).exe"
+        )));
         assert!(!is_setup_name(Path::new(r"C:\d\gravesnip.exe")));
         assert!(!is_setup_name(Path::new(r"C:\d\setup-gravesnip.exe")));
     }
@@ -569,8 +989,8 @@ mod tests {
     fn install_then_uninstall_keeps_settings() {
         let t = TestRoot::new("keep");
         let l = t.layout();
-        let src = fake_exe(&t);
-        install(&l, &src).unwrap();
+        let src = fake_exe(&t, b"MZ not really an exe");
+        install(&l, &src, false).unwrap();
         assert_eq!(
             std::fs::read(l.exe()).unwrap(),
             std::fs::read(&src).unwrap()
@@ -580,6 +1000,7 @@ mod tests {
             l.install_dir.join("resources.pri").is_file(),
             !PRI.is_empty()
         );
+        assert!(!l.install_dir.join(STAGE_DIR).exists());
         assert!(l.shortcut().is_file());
         let exe = l.exe().display().to_string();
         assert_eq!(
@@ -607,8 +1028,8 @@ mod tests {
             ),
             Some(format!("\"{exe}\" --background"))
         );
-        // Reinstalling over an existing copy works.
-        install(&l, &src).unwrap();
+        // Reinstalling the same files replaces nothing.
+        assert_eq!(install(&l, &src, false).unwrap(), Vec::<&str>::new());
 
         Settings::default().save(&l.settings_path()).unwrap();
         let r = uninstall(&l, false, &src).unwrap();
@@ -633,17 +1054,196 @@ mod tests {
     }
 
     #[test]
+    fn update_keeps_registry_identical_and_leaves_no_old_files() {
+        let t = TestRoot::new("update");
+        let l = t.layout();
+        let v1 = fake_exe(&t, b"MZ version one");
+        install(&l, &v1, false).unwrap();
+        let before = dump(&l, "Software");
+        // A stray .old file from an earlier update gets cleaned up too.
+        std::fs::write(l.install_dir.join("gravesnip.exe.old3"), b"x").unwrap();
+        let v2 = fake_exe(&t, b"MZ version two, longer");
+        assert_eq!(install(&l, &v2, false).unwrap(), vec![EXE_NAME]);
+        assert_eq!(std::fs::read(l.exe()).unwrap(), b"MZ version two, longer");
+        let after = dump(&l, "Software");
+        // Same ProgIDs, same paths, same command strings: only the size
+        // estimate may differ.
+        let strip = |v: &[String]| -> Vec<String> {
+            v.iter()
+                .filter(|l| !l.contains("EstimatedSize"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(strip(&before), strip(&after));
+        let left: Vec<String> = std::fs::read_dir(&l.install_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(left.iter().all(|n| FILES.contains(&n.as_str())), "{left:?}");
+    }
+
+    #[test]
+    fn a_failed_update_puts_the_old_files_back() {
+        let t = TestRoot::new("rollback");
+        let l = t.layout();
+        let v1 = fake_exe(&t, b"MZ version one");
+        install(&l, &v1, false).unwrap();
+        let reg_before = dump(&l, "Software");
+        let v2 = fake_exe(&t, b"MZ version two");
+        // A corrupt pri and icon on disk, so all three files are replaced.
+        std::fs::write(l.install_dir.join(PRI_NAME), b"old pri").unwrap();
+        std::fs::write(l.install_dir.join(ICON_NAME), b"old png").unwrap();
+        for step in [
+            "stage",
+            "swap:gravesnip.exe",
+            "swap:app.png",
+            "register",
+            "shortcut",
+            "uninstall-entry",
+        ] {
+            let e = install_with(&l, &v2, false, Some(step)).unwrap_err();
+            assert!(matches!(e, InstallError::Failed(_)), "{step}");
+            assert_eq!(std::fs::read(l.exe()).unwrap(), b"MZ version one", "{step}");
+            assert_eq!(
+                std::fs::read(l.install_dir.join(ICON_NAME)).unwrap(),
+                b"old png",
+                "{step}"
+            );
+            if !PRI.is_empty() {
+                assert_eq!(
+                    std::fs::read(l.install_dir.join(PRI_NAME)).unwrap(),
+                    b"old pri",
+                    "{step}"
+                );
+            }
+            assert!(!l.install_dir.join(STAGE_DIR).exists(), "{step}");
+            assert!(
+                std::fs::read_dir(&l.install_dir)
+                    .unwrap()
+                    .flatten()
+                    .all(|e| !e.file_name().to_string_lossy().contains(".old")),
+                "{step}"
+            );
+            // Registration still points at the same, existing exe.
+            assert!(!registration::own_registration_is_dangling_at(l.root));
+        }
+        assert_eq!(dump(&l, "Software").len(), reg_before.len());
+        install_with(&l, &v2, false, None).unwrap();
+        assert_eq!(std::fs::read(l.exe()).unwrap(), b"MZ version two");
+    }
+
+    #[test]
+    fn a_running_exe_is_replaced_by_rename() {
+        let t = TestRoot::new("locked");
+        let l = t.layout();
+        install(&l, &fake_exe(&t, b"MZ one"), false).unwrap();
+        // Held open without write sharing, as a running image is: it can
+        // be renamed (FILE_SHARE_DELETE) but not overwritten.
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x4) // READ | DELETE
+            .open(l.exe())
+            .unwrap();
+        assert!(std::fs::write(l.exe(), b"x").is_err());
+        install(&l, &fake_exe(&t, b"MZ two"), false).unwrap();
+        assert_eq!(std::fs::read(l.exe()).unwrap(), b"MZ two");
+        drop(held);
+        // The old copy was still open at commit time: it stays as .old0
+        // and goes at the next install.
+        install(&l, &fake_exe(&t, b"MZ two"), false).unwrap();
+        assert!(std::fs::read_dir(&l.install_dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains(".old")));
+    }
+
+    #[test]
+    fn mark_of_the_web_is_not_installed() {
+        let t = TestRoot::new("motw");
+        let l = t.layout();
+        let src = fake_exe(&t, b"MZ downloaded");
+        let mut zone = src.as_os_str().to_owned();
+        zone.push(":Zone.Identifier");
+        std::fs::write(PathBuf::from(&zone), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        assert!(has_zone(&src));
+        install(&l, &src, false).unwrap();
+        for f in FILES {
+            let p = l.install_dir.join(f);
+            if p.exists() {
+                assert!(!has_zone(&p), "{f}");
+            }
+        }
+        // An older install that carried the mark loses it on reinstall.
+        let mut z = l.exe().into_os_string();
+        z.push(":Zone.Identifier");
+        std::fs::write(PathBuf::from(&z), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        install(&l, &src, false).unwrap();
+        assert!(!has_zone(&l.exe()));
+    }
+
+    #[test]
+    fn downgrade_is_refused_unless_forced() {
+        let t = TestRoot::new("downgrade");
+        let l = t.layout();
+        let src = fake_exe(&t, b"MZ");
+        install(&l, &src, false).unwrap();
+        registration::set_str(l.root, UNINSTALL_KEY, Some("DisplayVersion"), "999.0.0").unwrap();
+        assert_eq!(
+            install(&l, &src, false),
+            Err(InstallError::Downgrade {
+                installed: "999.0.0".into()
+            })
+        );
+        install(&l, &src, true).unwrap();
+        assert_eq!(
+            installed_version(&l).as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    #[test]
+    fn uninstall_with_a_file_in_use_removes_nothing_from_the_registry() {
+        let t = TestRoot::new("inuse");
+        let l = t.layout();
+        let src = fake_exe(&t, b"MZ");
+        install(&l, &src, false).unwrap();
+        let extra = l.install_dir.join("held.txt");
+        std::fs::write(&extra, b"x").unwrap();
+        use std::os::windows::fs::OpenOptionsExt;
+        // Read sharing only, as an editor holding the file would.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1)
+            .open(&extra)
+            .unwrap();
+        let e = uninstall(&l, false, &src).unwrap_err();
+        assert!(e.contains("held.txt"), "{e}");
+        assert!(
+            l.exe().is_file(),
+            "the exe stays so uninstall can run again"
+        );
+        assert!(registration::read_str(l.root, UNINSTALL_KEY, Some("DisplayName")).is_some());
+        assert!(!registration::own_registration_is_dangling_at(l.root));
+        drop(held);
+        assert_eq!(uninstall(&l, false, &src).unwrap(), Removal::Done);
+        assert!(!l.install_dir.exists());
+        assert!(registration::read_str(l.root, UNINSTALL_KEY, Some("DisplayName")).is_none());
+    }
+
+    #[test]
     fn purge_removes_settings_and_start_at_login_follows_setting() {
         let t = TestRoot::new("purge");
         let l = t.layout();
-        let src = fake_exe(&t);
+        let src = fake_exe(&t, b"MZ");
         Settings {
             start_at_login: false,
             ..Default::default()
         }
         .save(&l.settings_path())
         .unwrap();
-        install(&l, &src).unwrap();
+        install(&l, &src, false).unwrap();
         assert_eq!(
             registration::read_str(
                 l.root,
@@ -661,10 +1261,10 @@ mod tests {
     fn portable_marker_is_not_installed() {
         let t = TestRoot::new("portable");
         let l = t.layout();
-        let src = fake_exe(&t);
+        let src = fake_exe(&t, b"MZ");
         std::fs::create_dir_all(&l.install_dir).unwrap();
         std::fs::write(l.install_dir.join(PORTABLE_MARKER), "").unwrap();
-        install(&l, &src).unwrap();
+        install(&l, &src, false).unwrap();
         assert!(!l.install_dir.join(PORTABLE_MARKER).exists());
         uninstall(&l, true, &src).unwrap();
     }
@@ -676,7 +1276,15 @@ mod tests {
         l.install_dir = t.dir.join("Programs").join("something-else");
         std::fs::create_dir_all(&l.install_dir).unwrap();
         std::fs::write(l.install_dir.join("keep.txt"), "x").unwrap();
-        uninstall(&l, false, &fake_exe(&t)).unwrap();
+        uninstall(&l, false, &fake_exe(&t, b"MZ")).unwrap();
         assert!(l.install_dir.join("keep.txt").exists());
+    }
+
+    #[test]
+    fn delete_helper_never_puts_the_path_on_the_command_line() {
+        let c = delete_helper_cmd();
+        assert!(c.contains("/v:on"));
+        assert!(c.contains("!GRAVESNIP_DELETE_DIR!"));
+        assert!(!c.contains(":\\"));
     }
 }

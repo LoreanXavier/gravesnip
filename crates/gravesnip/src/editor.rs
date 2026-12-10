@@ -20,6 +20,16 @@ pub fn open_settings() {
     crate::ui::run(|| crate::install::unless_xaml_failed(crate::ui::home::open_settings));
 }
 
+/// The Win+Shift+S window (setup finish, first run, lost default).
+/// `start` opens Windows' default-app dialog right away.
+pub fn open_handler(ctx: crate::ui::handler::Context, start: bool) {
+    crate::ui::run(move || {
+        if !crate::ui::failed() {
+            crate::ui::handler::open(ctx, start);
+        }
+    });
+}
+
 pub fn open_file(p: &Path) {
     if is_video(p) {
         open_video(p);

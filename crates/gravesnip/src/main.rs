@@ -5,6 +5,7 @@ mod app;
 mod benchclip;
 mod capture;
 mod clipboard;
+mod defaults;
 mod design;
 mod diagnose;
 mod dialogs;
@@ -68,7 +69,17 @@ fn main() {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
-            let ok = registration::register().is_ok();
+            // GRAVESNIP_REG_ROOT (tests) puts the keys under a test key.
+            let ok = registration::cli_root().is_ok_and(|(root, owned)| {
+                let exe = std::env::current_exe().unwrap_or_default();
+                let r = registration::register_at(root, &exe).is_ok();
+                if owned {
+                    unsafe {
+                        let _ = windows::Win32::System::Registry::RegCloseKey(root);
+                    }
+                }
+                r
+            });
             std::process::exit(if ok { 0 } else { 1 });
         }
         "--unregister" => {
@@ -76,14 +87,21 @@ fn main() {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
             // Stop a running resident first so nothing holds the exe.
-            if instance::try_acquire().is_none() {
-                let _ = instance::forward(&instance::Forwarded {
-                    args: vec!["--quit".into()],
-                    cwd: String::new(),
-                    t0,
-                });
+            // A test run (GRAVESNIP_REG_ROOT) only stops its own instance.
+            if std::env::var_os("GRAVESNIP_REG_ROOT").is_none()
+                || std::env::var_os("GRAVESNIP_INSTANCE").is_some()
+            {
+                let _ = instance::quit_resident(15_000);
             }
-            registration::unregister();
+            let _ = t0;
+            if let Ok((root, owned)) = registration::cli_root() {
+                registration::unregister_at(root);
+                if owned {
+                    unsafe {
+                        let _ = windows::Win32::System::Registry::RegCloseKey(root);
+                    }
+                }
+            }
             return;
         }
         _ => {}

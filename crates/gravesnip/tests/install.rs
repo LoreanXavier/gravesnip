@@ -8,6 +8,31 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+/// A test resident; killed if a test fails before it exits.
+struct Resident(std::process::Child);
+
+impl std::ops::Deref for Resident {
+    type Target = std::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Resident {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for Resident {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 struct Env {
     root: PathBuf,
     key: String,
@@ -29,7 +54,7 @@ impl Env {
         }
     }
 
-    fn run(&self, exe: &Path, args: &[&str]) -> i32 {
+    fn cmd(&self, exe: &Path, args: &[&str]) -> Command {
         let mut c = Command::new(exe);
         if let Some(d) = &self.data_dir {
             c.env("GRAVESNIP_DATA_DIR", d);
@@ -37,11 +62,60 @@ impl Env {
         c.args(args)
             .env("GRAVESNIP_INSTALL_ROOT", &self.root)
             .env("GRAVESNIP_REG_ROOT", &self.key)
-            .env("GRAVESNIP_INSTANCE", &self.instance)
+            .env("GRAVESNIP_INSTANCE", &self.instance);
+        c
+    }
+
+    fn run(&self, exe: &Path, args: &[&str]) -> i32 {
+        self.cmd(exe, args)
             .status()
             .expect("run gravesnip")
             .code()
             .unwrap_or(-1)
+    }
+
+    /// A test resident of `exe` (own instance, data folder and no
+    /// notifications, update check or clipboard use).
+    fn resident(&self, exe: &Path, extra: &[(&str, &str)]) -> Resident {
+        let mut c = self.cmd(exe, &["--background"]);
+        c.env("GRAVESNIP_DATA_DIR", self.data())
+            .env("GRAVESNIP_TEST_QUIET", "1")
+            .env("GRAVESNIP_NO_UPDATE_CHECK", "1");
+        for (k, v) in extra {
+            c.env(k, v);
+        }
+        let child = Resident(c.spawn().expect("start resident"));
+        // Up once its pipe is listed.
+        let end = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < end && !self.pipe_up() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(self.pipe_up(), "resident did not start");
+        child
+    }
+
+    fn data(&self) -> PathBuf {
+        self.data_dir
+            .clone()
+            .unwrap_or_else(|| self.root.join("gravesnip"))
+    }
+
+    /// Whether a resident of this instance serves its pipe.
+    fn pipe_up(&self) -> bool {
+        let tail = format!(".{}", self.instance);
+        std::fs::read_dir(r"\\.\pipe\")
+            .map(|d| {
+                d.flatten()
+                    .any(|e| e.file_name().to_string_lossy().ends_with(&tail))
+            })
+            .unwrap_or(false)
+    }
+
+    /// Stops this instance's resident, if any.
+    fn quit(&self, exe: &Path) {
+        if self.pipe_up() {
+            let _ = self.cmd(exe, &["--quit"]).status();
+        }
     }
 
     fn installed(&self) -> PathBuf {
@@ -98,6 +172,12 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
+        // A resident setup started is not our child: ask it to quit.
+        self.quit(Path::new(env!("CARGO_BIN_EXE_gravesnip")));
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end && self.pipe_up() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         let _ = Command::new("reg")
             .args(["delete", &format!("HKCU\\{}", self.key), "/f"])
             .output();
@@ -310,4 +390,282 @@ fn install_migrates_the_old_name() {
         e.reg(&latest_id, Some("ProgId")).as_deref(),
         Some("snip-rs.screenclip")
     );
+}
+
+/// A copy of the built exe with different bytes (an appended overlay; the
+/// PE still runs), standing in for the next version's setup.
+fn next_version(e: &Env) -> PathBuf {
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
+    let p = e
+        .root
+        .join("download")
+        .join("gravesnip-9.9.9-x64-setup.exe");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let mut b = std::fs::read(&built).unwrap();
+    b.extend_from_slice(b"next version overlay");
+    std::fs::write(&p, b).unwrap();
+    p
+}
+
+fn wait_exit(c: &mut Resident, secs: u64) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if c.try_wait().ok().flatten().is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// Every value under the test key, `reg query /s` style, with the size
+/// estimate left out (it follows the exe's size).
+fn reg_dump(e: &Env) -> Vec<String> {
+    let o = Command::new("reg")
+        .args(["query", &format!("HKCU\\{}", e.key), "/s"])
+        .output()
+        .unwrap();
+    let mut v: Vec<String> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(|l| l.trim_end().to_string())
+        .filter(|l| !l.is_empty() && !l.contains("EstimatedSize"))
+        .collect();
+    v.sort();
+    v
+}
+
+/// The update path users and winget take: the next setup runs while the
+/// installed copy is resident. Setup waits for that process to exit (not
+/// only its mutex), swaps every file, leaves the registry byte for byte as
+/// it was, and starts the resident again even under --quiet.
+#[test]
+fn update_over_a_running_resident_restarts_it_and_keeps_the_registry() {
+    let mut e = Env::new("update");
+    e.data_dir = Some(e.root.join("gravesnip"));
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
+    assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
+    let before = reg_dump(&e);
+    let mut resident = e.resident(&e.installed(), &[]);
+
+    let next = next_version(&e);
+    let code = e
+        .cmd(&next, &["--install", "--quiet"])
+        .env("GRAVESNIP_TEST_RESTART", "1")
+        .env("GRAVESNIP_TEST_QUIET", "1")
+        .env("GRAVESNIP_NO_UPDATE_CHECK", "1")
+        .status()
+        .unwrap()
+        .code();
+    assert_eq!(code, Some(0), "update");
+    assert!(wait_exit(&mut resident, 5), "old resident still running");
+    assert_eq!(
+        std::fs::read(e.installed()).unwrap(),
+        std::fs::read(&next).unwrap(),
+        "new exe in place"
+    );
+    assert_eq!(reg_dump(&e), before, "registry changed across the update");
+    let dir = e.installed().parent().unwrap().to_path_buf();
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|x| x.file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(
+        names.iter().all(|n| !n.contains(".old") && n != ".new"),
+        "{names:?}"
+    );
+    // Restarted in the background by setup.
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end && !e.pipe_up() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(e.pipe_up(), "resident not restarted after a quiet update");
+    let log = std::fs::read_to_string(e.data().join("install.log")).unwrap();
+    assert!(log.contains("--background"), "{log}");
+
+    e.quit(&e.installed());
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end && e.pipe_up() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(e.run(&e.installed(), &["--uninstall", "--quiet"]), 0);
+    assert!(e.wait_gone(&dir, 30));
+}
+
+/// A resident that is recording or has unsaved work refuses to quit:
+/// a quiet setup changes nothing and exits with 2 (winget: packageInUse).
+#[test]
+fn update_while_busy_changes_nothing() {
+    let mut e = Env::new("busy");
+    e.data_dir = Some(e.root.join("gravesnip"));
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
+    assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
+    let mut resident = e.resident(&e.installed(), &[("GRAVESNIP_TEST_BUSY", "1")]);
+    let next = next_version(&e);
+    let t = Instant::now();
+    assert_eq!(e.run(&next, &["--install", "--quiet"]), 2, "busy exit code");
+    assert!(
+        t.elapsed() < Duration::from_secs(10),
+        "busy answer took {:?}",
+        t.elapsed()
+    );
+    assert!(
+        resident.try_wait().unwrap().is_none(),
+        "resident was stopped"
+    );
+    assert_eq!(
+        std::fs::read(e.installed()).unwrap(),
+        std::fs::read(&built).unwrap(),
+        "exe replaced while busy"
+    );
+    let _ = resident.kill();
+    let _ = resident.wait();
+    assert_eq!(e.run(&e.installed(), &["--uninstall", "--quiet"]), 0);
+}
+
+/// A failed update (the test hook fails it after the files were swapped)
+/// puts the previous files back, returns 1 and brings the resident back.
+#[test]
+fn failed_update_rolls_back_and_restarts_the_old_copy() {
+    let mut e = Env::new("rollback");
+    e.data_dir = Some(e.root.join("gravesnip"));
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
+    assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
+    let before = reg_dump(&e);
+    let mut resident = e.resident(&e.installed(), &[]);
+    let next = next_version(&e);
+    let code = e
+        .cmd(&next, &["--install", "--quiet"])
+        .env("GRAVESNIP_TEST_FAIL_AT", "uninstall-entry")
+        .env("GRAVESNIP_TEST_RESTART", "1")
+        .env("GRAVESNIP_TEST_QUIET", "1")
+        .env("GRAVESNIP_NO_UPDATE_CHECK", "1")
+        .status()
+        .unwrap()
+        .code();
+    assert_eq!(code, Some(1));
+    assert!(wait_exit(&mut resident, 5));
+    assert_eq!(
+        std::fs::read(e.installed()).unwrap(),
+        std::fs::read(&built).unwrap(),
+        "old exe restored"
+    );
+    assert_eq!(reg_dump(&e), before);
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end && !e.pipe_up() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(e.pipe_up(), "old copy not restarted after the rollback");
+    e.quit(&e.installed());
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end && e.pipe_up() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(e.run(&e.installed(), &["--uninstall", "--quiet"]), 0);
+}
+
+/// The user's case: a dev (or portable) copy is registered, and the choice
+/// in effect names a legacy alias that opens it. A real install takes the
+/// alias over: it opens the installed copy from then on, the choice keys
+/// are not touched (no re-pick), and the alias never names a missing exe
+/// (it is repointed only after the installed exe is in place).
+#[test]
+fn install_takes_over_a_dev_copy_and_its_chosen_alias() {
+    let e = Env::new("devcopy");
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
+    let dev = e.root.join("dev").join("gravesnip.exe");
+    std::fs::create_dir_all(dev.parent().unwrap()).unwrap();
+    std::fs::copy(&built, &dev).unwrap();
+    // The dev copy registered itself (--register honours the test root).
+    let st = Command::new(&dev)
+        .arg("--register")
+        .env("GRAVESNIP_REG_ROOT", &e.key)
+        .env("GRAVESNIP_INSTANCE", &e.instance)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let dev_open = format!("\"{}\" \"%1\"", dev.display());
+    assert_eq!(e.reg(CLIP_CMD, None), Some(dev_open.clone()));
+    // The alias as the user has it: ours (our AUMID), opening the dev copy.
+    let alias = "Software\\Classes\\snip-rs.screenclip";
+    reg_add(&e, alias, None, "URL:ms-screenclip (gravesnip)");
+    reg_add(&e, alias, Some("URL Protocol"), "");
+    reg_add(
+        &e,
+        &format!("{alias}\\Application"),
+        Some("AppUserModelID"),
+        "LoreanXavier.gravesnip",
+    );
+    reg_add(
+        &e,
+        &format!("{alias}\\shell\\open\\command"),
+        None,
+        &dev_open,
+    );
+    let latest = "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\ms-screenclip\\UserChoiceLatest";
+    reg_add(&e, latest, Some("Hash"), "def=");
+    reg_add(
+        &e,
+        &format!("{latest}\\ProgId"),
+        Some("ProgId"),
+        "snip-rs.screenclip",
+    );
+
+    assert_eq!(e.run(&built, &["--install", "--quiet"]), 0, "install");
+    let open = format!("\"{}\" \"%1\"", e.installed().display());
+    let alias_cmd = format!("{alias}\\shell\\open\\command");
+    assert_eq!(e.reg(&alias_cmd, None), Some(open.clone()), "alias follows");
+    assert_eq!(e.reg(CLIP_CMD, None), Some(open.clone()));
+    assert_eq!(
+        e.reg(
+            "Software\\LoreanXavier\\gravesnip\\Capabilities\\URLAssociations",
+            Some("ms-screenclip")
+        )
+        .as_deref(),
+        Some("snip-rs.screenclip")
+    );
+    assert_eq!(
+        e.reg(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            Some("gravesnip")
+        ),
+        Some(format!("\"{}\" --background", e.installed().display()))
+    );
+    // The choice is only read.
+    assert_eq!(e.reg(latest, Some("Hash")).as_deref(), Some("def="));
+    assert_eq!(
+        e.reg(&format!("{latest}\\ProgId"), Some("ProgId"))
+            .as_deref(),
+        Some("snip-rs.screenclip")
+    );
+    assert!(e.reg(
+        "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\ms-screenclip\\UserChoice",
+        Some("ProgId")
+    )
+    .is_none());
+    // The dev copy itself is left alone.
+    assert_eq!(std::fs::read(&dev).unwrap(), std::fs::read(&built).unwrap());
+
+    assert_eq!(e.run(&e.installed(), &["--uninstall", "--quiet"]), 0);
+    assert!(e.wait_gone(e.installed().parent().unwrap(), 30));
+}
+
+/// A browser's second download of the setup still installs.
+#[test]
+fn second_download_name_installs() {
+    let e = Env::new("dlname");
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_gravesnip"));
+    let p = e
+        .root
+        .join("download")
+        .join("gravesnip-9.9.9-x64-setup (1).exe");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::copy(&built, &p).unwrap();
+    // Started without arguments, as from Downloads. Quiet comes from the
+    // test root: nothing is started afterwards, and no dialog is shown
+    // because nothing fails.
+    assert_eq!(e.run(&p, &[]), 0);
+    assert!(e.installed().is_file());
+    assert_eq!(e.run(&e.installed(), &["--uninstall", "--quiet"]), 0);
+    assert!(e.wait_gone(e.installed().parent().unwrap(), 30));
 }

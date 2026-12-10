@@ -43,6 +43,11 @@ pub fn start(
     ui::begin(rect, monitor, api, audio);
 }
 
+/// A countdown or recording is in progress. Resident thread only.
+pub fn is_active() -> bool {
+    ui::active()
+}
+
 /// Hidden CLI `--test-record <seconds> <out.mp4> [codec] [fps] [resolution]`.
 pub fn test_record(args: &[String]) -> i32 {
     testpat::run(args)

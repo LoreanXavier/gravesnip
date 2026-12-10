@@ -14,7 +14,7 @@ pub mod canvas;
 pub mod editor;
 mod editor_cmds;
 mod editor_xaml;
-pub mod firstrun;
+pub mod handler;
 pub mod home;
 pub mod markup;
 pub mod player;
@@ -69,6 +69,26 @@ pub fn run(f: impl FnOnce() + Send + 'static) {
 /// Whether XAML failed to start (missing framework package, old Windows).
 pub fn failed() -> bool {
     STATE.load(Ordering::SeqCst) == 3
+}
+
+/// Whether the XAML thread is up (it is only started on demand).
+pub fn ready() -> bool {
+    STATE.load(Ordering::SeqCst) == 2
+}
+
+/// Any window with unsaved work. Safe from any thread except the XAML
+/// thread; waits up to 1 s for it and counts a timeout as unsaved (better
+/// to keep the app running than to lose an edit).
+pub fn any_unsaved() -> bool {
+    if !ready() {
+        return false;
+    }
+    let (tx, rx) = mpsc::channel();
+    run(move || {
+        let _ = tx.send(editor::any_unsaved());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap_or(true)
 }
 
 /// Starts the XAML thread ahead of time so the first window opens fast.

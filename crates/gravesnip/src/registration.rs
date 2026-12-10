@@ -174,12 +174,18 @@ pub(crate) fn progid(
     )
 }
 
-/// Writes all handler keys. Safe to run again after the exe moves.
-pub fn register() -> windows::core::Result<()> {
-    register_at(HKEY_CURRENT_USER, std::path::Path::new(&exe()))
+/// The registry root `--register` / `--unregister` work on: HKCU, or
+/// `HKCU\<GRAVESNIP_REG_ROOT>` in tests. The bool says whether the caller
+/// must close the key.
+pub fn cli_root() -> windows::core::Result<(HKEY, bool)> {
+    match std::env::var("GRAVESNIP_REG_ROOT") {
+        Ok(k) if !k.is_empty() => Ok((crate::install::open_test_root(&k)?, true)),
+        _ => Ok((HKEY_CURRENT_USER, false)),
+    }
 }
 
-/// `register` for a given exe under a given root (HKCU, or a test key).
+/// Writes all handler keys for `exe_path` under `root` (HKCU, or a test
+/// key). Safe to run again after the exe moves.
 pub fn register_at(root: HKEY, exe_path: &std::path::Path) -> windows::core::Result<()> {
     let exe = exe_path.display().to_string();
     let exe = exe.as_str();
@@ -246,12 +252,8 @@ pub fn register_at(root: HKEY, exe_path: &std::path::Path) -> windows::core::Res
     // Legacy aliases of the old name that the user's Default apps choice
     // still names: kept, pointed at this exe (see `legacy`).
     crate::legacy::apply_aliases(root, exe_path)?;
-    notify_assoc_changed();
+    notify_assoc_changed(root);
     Ok(())
-}
-
-pub fn unregister() {
-    unregister_at(HKEY_CURRENT_USER)
 }
 
 /// Removes everything `register_at` and `set_start_at_login_at` wrote.
@@ -271,7 +273,7 @@ pub fn unregister_at(root: HKEY) {
     delete_value(root, REGISTERED_APPS, APP_NAME);
     delete_tree(root, &format!("Software\\Classes\\AppUserModelId\\{AUMID}"));
     set_start_at_login_at(root, "", false);
-    notify_assoc_changed();
+    notify_assoc_changed(root);
 }
 
 /// True when the handler registration needs repair at startup: ours is
@@ -319,8 +321,20 @@ pub(crate) fn registered_exe(cmd: &str) -> Option<String> {
     Some(rest[..rest.find('"')?].to_string())
 }
 
+/// Writes or removes the sign-in entry. It always names the registered
+/// copy (the exe our own ProgID starts) when that exists, so starting a
+/// dev, portable or stray copy never moves the sign-in resident to it.
 pub fn set_start_at_login(on: bool) {
-    set_start_at_login_at(HKEY_CURRENT_USER, &exe(), on)
+    let target = run_target_at(HKEY_CURRENT_USER, &exe());
+    set_start_at_login_at(HKEY_CURRENT_USER, &target, on)
+}
+
+/// The exe the Run entry should start: the registered copy if it exists,
+/// else `current`.
+pub fn run_target_at(root: HKEY, current: &str) -> String {
+    own_exe_at(root)
+        .filter(|p| std::path::Path::new(p).is_file())
+        .unwrap_or_else(|| current.to_string())
 }
 
 pub fn set_start_at_login_at(root: HKEY, exe: &str, on: bool) {
@@ -340,12 +354,105 @@ pub fn starts_at_login() -> bool {
     read_str(HKEY_CURRENT_USER, RUN, Some(APP_NAME)).is_some()
 }
 
-fn notify_assoc_changed() {
-    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+/// Tells the shell the associations changed. Only for the real HKCU: a
+/// test root changes nothing the shell reads.
+fn notify_assoc_changed(root: HKEY) {
+    if root == HKEY_CURRENT_USER {
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    }
+}
+
+/// Calls `f(path, value name, data)` for every value under `path`,
+/// subkeys included (tests and diagnostics; REG_SZ and REG_DWORD as text,
+/// other types as hex).
+#[allow(dead_code)]
+pub(crate) fn walk(root: HKEY, path: &str, f: &mut dyn FnMut(&str, &str, &str)) {
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).is_err() {
+            return;
+        }
+        let mut i = 0u32;
+        loop {
+            let mut name = vec![0u16; 16384];
+            let mut nlen = name.len() as u32;
+            let mut ty = 0u32;
+            let mut data = vec![0u8; 65536];
+            let mut dlen = data.len() as u32;
+            if RegEnumValueW(
+                k,
+                i,
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
+                &mut nlen,
+                None,
+                Some(&mut ty),
+                Some(data.as_mut_ptr()),
+                Some(&mut dlen),
+            )
+            .is_err()
+            {
+                break;
+            }
+            let n = String::from_utf16_lossy(&name[..nlen as usize]);
+            let d = &data[..dlen as usize];
+            let v = match REG_VALUE_TYPE(ty) {
+                REG_SZ | REG_EXPAND_SZ => {
+                    let w: Vec<u16> = d
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c))
+                        .take_while(|c| *c != 0)
+                        .collect();
+                    String::from_utf16_lossy(&w)
+                }
+                REG_DWORD if d.len() == 4 => {
+                    u32::from_le_bytes([d[0], d[1], d[2], d[3]]).to_string()
+                }
+                _ => d.iter().map(|b| format!("{b:02x}")).collect(),
+            };
+            f(path, &n, &v);
+            i += 1;
+        }
+        let mut subs = Vec::new();
+        let mut j = 0u32;
+        loop {
+            let mut name = vec![0u16; 512];
+            let mut nlen = name.len() as u32;
+            if RegEnumKeyExW(
+                k,
+                j,
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
+                &mut nlen,
+                None,
+                None,
+                None,
+                None,
+            )
+            .is_err()
+            {
+                break;
+            }
+            subs.push(String::from_utf16_lossy(&name[..nlen as usize]));
+            j += 1;
+        }
+        let _ = RegCloseKey(k);
+        for s in subs {
+            walk(root, &format!("{path}\\{s}"), f);
+        }
+    }
 }
 
 /// ProgID Windows will use right now for a protocol.
+/// Test hook: a test instance (GRAVESNIP_INSTANCE) with
+/// `GRAVESNIP_TEST_HANDLER=<progid>` gets that answer instead, because the
+/// real one (UserChoice) cannot be sandboxed.
 pub fn current_handler(protocol: &str) -> Option<String> {
+    if std::env::var_os("GRAVESNIP_INSTANCE").is_some() {
+        if let Ok(h) = std::env::var("GRAVESNIP_TEST_HANDLER") {
+            return (!h.is_empty()).then_some(h);
+        }
+    }
     unsafe {
         let reg: IApplicationAssociationRegistration = CoCreateInstance(
             &ApplicationAssociationRegistration,
@@ -362,18 +469,36 @@ pub fn current_handler(protocol: &str) -> Option<String> {
     }
 }
 
-/// Our ProgID, or a legacy alias that opens this exe (see `legacy`).
+/// Whether Win+Shift+S opens gravesnip: the ms-screenclip default is our
+/// ProgID, or a legacy alias of ours that opens the registered copy (see
+/// `legacy`). Judged against the registered copy, not this process's exe,
+/// so a dev or portable copy running next to the installed one gives the
+/// same answer as the installed one.
 pub fn is_default_handler() -> bool {
-    current_handler("ms-screenclip").is_some_and(|h| {
-        h == PROGID_CLIP || crate::legacy::alias_resolves_to(HKEY_CURRENT_USER, &h, &exe())
+    is_default_handler_at(
+        HKEY_CURRENT_USER,
+        current_handler("ms-screenclip").as_deref(),
+    )
+}
+
+/// `is_default_handler` for a given current default under a given root.
+pub fn is_default_handler_at(root: HKEY, current: Option<&str>) -> bool {
+    let own = own_exe_at(root).unwrap_or_else(exe);
+    gravesnip_core::handler::is_ours(current, PROGID_CLIP, |p| {
+        crate::legacy::alias_resolves_to(root, p, &own)
     })
 }
 
-/// Opens Settings on our app's Default apps page, where the user picks us
-/// for ms-screenclip. Windows does not let apps set this themselves.
+/// Settings > Apps > Default apps > gravesnip. Clicking MS-SCREENCLIP
+/// there opens the same Windows dialog as `defaults::open_picker`.
+pub fn default_apps_page_uri() -> String {
+    format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}")
+}
+
+/// Opens our app's page in Default apps (the fallback of the one-click
+/// picker). Windows does not let apps set the default themselves.
 pub fn open_default_apps_page() {
-    let uri = format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}");
-    shell_open(&uri);
+    shell_open(&default_apps_page_uri());
 }
 
 pub fn shell_open(target: &str) {
@@ -394,6 +519,112 @@ fn _keep(_: HWND) {}
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    struct Root {
+        key: String,
+        root: HKEY,
+        dir: std::path::PathBuf,
+    }
+
+    impl Root {
+        fn new(name: &str) -> Root {
+            let id = std::process::id();
+            let key = format!("Software\\gravesnip-test\\reg-ut-{name}-{id}");
+            let dir = std::env::temp_dir().join(format!("gravesnip-reg-ut-{name}-{id}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Root {
+                root: crate::install::open_test_root(&key).unwrap(),
+                key,
+                dir,
+            }
+        }
+        fn exe(&self, sub: &str) -> std::path::PathBuf {
+            let p = self.dir.join(sub).join("gravesnip.exe");
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"MZ").unwrap();
+            p
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = RegCloseKey(self.root);
+                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(self.key.as_str()));
+                let _ = RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(self.key.as_str()));
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn run_entry_names_the_registered_copy() {
+        let r = Root::new("run");
+        let installed = r.exe("installed");
+        let dev = r.exe("dev").display().to_string();
+        // Nothing registered: the copy that asks.
+        assert_eq!(run_target_at(r.root, &dev), dev);
+        register_at(r.root, &installed).unwrap();
+        // A dev copy writing the entry still names the installed one.
+        assert_eq!(run_target_at(r.root, &dev), installed.display().to_string());
+        // The registered exe is gone: the copy that asks.
+        std::fs::remove_file(&installed).unwrap();
+        assert_eq!(run_target_at(r.root, &dev), dev);
+    }
+
+    #[test]
+    fn default_is_judged_against_the_registered_copy() {
+        let r = Root::new("default");
+        let installed = r.exe("installed");
+        register_at(r.root, &installed).unwrap();
+        assert!(is_default_handler_at(r.root, Some(PROGID_CLIP)));
+        assert!(!is_default_handler_at(
+            r.root,
+            Some("AppXfeq5vwnakrw6cy02kzhq8ekhhsremh62")
+        ));
+        assert!(!is_default_handler_at(r.root, None));
+        // A legacy alias counts only while it opens the registered copy.
+        let alias = "Software\\Classes\\snip-rs.screenclip";
+        set_str(
+            r.root,
+            &format!("{alias}\\Application"),
+            Some("AppUserModelID"),
+            AUMID,
+        )
+        .unwrap();
+        set_str(
+            r.root,
+            &format!("{alias}\\shell\\open\\command"),
+            None,
+            &format!("\"{}\" \"%1\"", installed.display()),
+        )
+        .unwrap();
+        assert!(is_default_handler_at(r.root, Some("snip-rs.screenclip")));
+        set_str(
+            r.root,
+            &format!("{alias}\\shell\\open\\command"),
+            None,
+            "\"C:\\elsewhere\\gravesnip.exe\" \"%1\"",
+        )
+        .unwrap();
+        assert!(!is_default_handler_at(r.root, Some("snip-rs.screenclip")));
+    }
+
+    #[test]
+    fn walk_lists_values_and_subkeys() {
+        let r = Root::new("walk");
+        set_str(r.root, "A", Some("x"), "1").unwrap();
+        set_dword(r.root, "A\\B", "y", 7).unwrap();
+        let mut seen = Vec::new();
+        walk(r.root, "A", &mut |p, n, v| {
+            seen.push(format!("{p}|{n}|{v}"))
+        });
+        seen.sort();
+        assert_eq!(seen, vec!["A\\B|y|7".to_string(), "A|x|1".to_string()]);
+    }
+
     #[test]
     fn parses_registered_exe() {
         assert_eq!(
