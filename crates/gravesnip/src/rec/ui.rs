@@ -1619,6 +1619,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         return menu_proc(hwnd, msg, wp, lp);
     }
     let dpi = with(|s| s.monitor.dpi).unwrap_or(96);
+    // The countdown square shares this window procedure, but the bar's
+    // button layout means nothing there: a click on the countdown must not
+    // reach Stop or Delete and throw the recording away.
+    if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP)
+        && !with(|s| s.bar == hwnd).unwrap_or(false)
+    {
+        return LRESULT(0);
+    }
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_NCHITTEST => {

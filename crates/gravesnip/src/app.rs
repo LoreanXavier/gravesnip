@@ -495,10 +495,19 @@ fn respond(
     token: Option<&str>,
     discover: Option<&str>,
 ) {
-    if let Some(r) = redirect {
+    if let Some(r) = callback_target(redirect) {
         let u = uri::response_uri(r, status, corr, token, discover);
         registration::shell_open(&u);
     }
+}
+
+/// The redirect URI a response may be opened at. One that fails
+/// validation gets no answer at all, not even the 400: opening it would let
+/// a link make gravesnip launch a web, file, UNC or ms-screenclip address.
+fn callback_target(redirect: &Option<String>) -> Option<&str> {
+    redirect
+        .as_deref()
+        .filter(|r| uri::redirect_uri_is_valid(r))
 }
 
 fn new_correlation() -> String {
@@ -1040,3 +1049,28 @@ pub fn resident_hwnd() -> HWND {
 
 #[allow(dead_code)]
 fn _h(_: HSTRING) {}
+
+#[cfg(test)]
+mod callback_tests {
+    use super::callback_target;
+
+    #[test]
+    fn rejected_redirect_uris_are_never_opened() {
+        for bad in [
+            "https://example.com/x",
+            "http://example.com",
+            "file:///C:/Windows/System32/calc.exe",
+            "\\\\server\\share\\x",
+            "ms-screenclip:edit",
+            "my-app://r#frag",
+            " my-app://r",
+        ] {
+            assert_eq!(callback_target(&Some(bad.into())), None, "{bad}");
+        }
+        assert_eq!(
+            callback_target(&Some("my-app://response".into())),
+            Some("my-app://response")
+        );
+        assert_eq!(callback_target(&None), None);
+    }
+}
