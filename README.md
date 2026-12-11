@@ -6,8 +6,7 @@
 
 <img src="docs/media/icon.svg" alt="gravesnip icon: a white pixel-art ghost headstone between two yellow selection corners on a teal tile" width="128" height="128">
 
-<!-- TODO: record docs/demo.gif (Win+Shift+S, a snip, the editor, a short recording). It does not exist yet. -->
-<img src="docs/demo.gif" alt="gravesnip demo" width="100%">
+<img src="docs/demo.gif" alt="gravesnip demo: Win+Shift+S opens the overlay, a drag snips the benchmark chart, the snip opens in the editor, then the mouse-up-to-clipboard race, 1.87 ms against 69.81 ms" width="100%">
 
 </div>
 
