@@ -108,12 +108,12 @@ The user's choice for `ms-screenclip` lives in `UserChoice` / `UserChoiceLatest`
 
 **After the dialog.** The outcome is judged by re-checking the default, not by the HRESULT. A success code only says the dialog ran: picking another app is success too, and Cancel returns 0x800704C7.
 - The dialog returned or was cancelled: poll `is_default_handler()` for up to 3 s, giving Set or NotSet.
-- Whether `Launch` waits for the dialog to close is not documented. If it returns success in under 1.5 s (faster than anyone picks an app), the dialog is taken to be still open: the window stays in "Waiting for Windows" and keeps checking for 2 minutes (`defaults::settle_wait_ms`, unit-tested). A Close button is there in that state too, and a second click on the main button cannot open a second dialog.
+- Whether `Launch` waits for the dialog to close is not documented. On Windows 11 26200 it does: it returned after 15.6 s and 22.4 s in the real test. If it returns success in under 1.5 s (faster than anyone picks an app), the dialog is taken to be still open: the window stays in "Waiting for Windows" and keeps checking for 2 minutes (`defaults::settle_wait_ms`, unit-tested). A Close button is there in that state too, and a second click on the main button cannot open a second dialog.
 - Any other error (the class is missing, the interface changed): open the `ms-settings:` page, show one line on what to pick there, and keep polling for 2 minutes while the window is open.
 
 **Judged against the registered copy.** "Is gravesnip the default" compares the ProgId in effect with our ProgID and the aliases that resolve to the registered exe (`own_exe_at`), not `current_exe`. Otherwise a dev copy would call the installed copy "not default", and the other way round.
 
-**Never from tests.** Anything that would land on the user's visible screen whatever desktop the caller is on goes through `headless::refuse` first: Windows' dialog (`open_picker` returns `Suppressed`), every notification, every `ShellExecute` (URLs, folders, `ms-settings:` pages, Paint). It refuses when `GRAVESNIP_TEST_QUIET`, `GRAVESNIP_INSTANCE` or `GRAVESNIP_INSTALL_ROOT` is set, and also when the process runs on any desktop other than `Default`, so a hidden-desktop test that forgets the variables is still covered. Each refusal is a `headless_refused` metric. No test, harness script or render calls the dialog. Tests inject the default with `GRAVESNIP_TEST_HANDLER` (instance only) and the window state with `GRAVESNIP_TEST_HANDLER_STATE`. **The dialog call itself is unverified by design.** It was never invoked on this PC; the user verifies it with one click.
+**Never from tests.** Anything that would land on the user's visible screen whatever desktop the caller is on goes through `headless::refuse` first: Windows' dialog (`open_picker` returns `Suppressed`), every notification, every `ShellExecute` (URLs, folders, `ms-settings:` pages, Paint). It refuses when `GRAVESNIP_TEST_QUIET`, `GRAVESNIP_INSTANCE` or `GRAVESNIP_INSTALL_ROOT` is set, and also when the process runs on any desktop other than `Default`, so a hidden-desktop test that forgets the variables is still covered. Each refusal is a `headless_refused` metric. No test, harness script or render calls the dialog. Tests inject the default with `GRAVESNIP_TEST_HANDLER` (instance only) and the window state with `GRAVESNIP_TEST_HANDLER_STATE`. The dialog call was verified once on the real desktop (see Verification), never from a test.
 
 **Where the button is.** One window, `ui/handler.rs`, with a pure `view(context, state)` (unit-tested: every state has a way out, and the first button is the right one):
 - setup's finish (`--setup-done`, "gravesnip is installed" / "updated");
@@ -132,9 +132,9 @@ The setup finish window counts as the first-run prompt, so it is not shown twice
   - "Don't ask again" stops it.
   - A loss while gravesnip was not running is noticed at the next start (`handler_was_default` is saved).
 - Looks happen 20 s after start, hourly, and 3 s after `SHCNE_ASSOCCHANGED`, from `SHChangeNotifyRegister` on the resident's message window.
-- A prompt is one toast with Fix (opens the window and the dialog) and Don't ask again. If the toast cannot be shown, the window opens instead.
+- A prompt is one toast with Fix (opens the window and the dialog) and Don't ask again. If the toast cannot be shown, the window opens instead. That includes notifications turned off: with Settings > System > Notifications off, `ToastNotifier::Show` still succeeds and `Setting` still says Enabled, so nothing appears. `toast::toasts_visible` also reads `NOC_GLOBAL_SETTING_TOASTS_ENABLED` and the app's own `Enabled` switch, and treats either one at 0 as "not shown" (unit-tested).
 - It is off in test instances unless `GRAVESNIP_TEST_HANDLER` injects the default, and a prompt in any test run (`headless::active`) is only a metric. Tests can never show it.
-- Whether `SHCNE_ASSOCCHANGED` arrives when the user changes the default in Settings has not been measured; the hourly look covers it if not.
+- `SHCNE_ASSOCCHANGED` does arrive when the default is changed in Windows' dialog: in the real test the loss was a prompt 8.5 s after the change (two looks, 5 s apart).
 
 ## No keyboard hook (this round)
 
@@ -151,11 +151,15 @@ The protocol handler is the supported route. Revisit only if the one-click dialo
 - `cargo test --workspace --locked` runs on a hidden desktop through `tests/harness/run-hidden.ps1`. The installer and integration tests start real processes, and none of them may show on the user's screen.
 - `tests/setup/e2e.ps1`: package → install a downloaded setup (Zone.Identifier set, no arguments) → resident with the finish window → quiet update over the running copy → busy refusal → uninstall → reinstall and `--purge`. All of it runs in a sandbox install root, registry key and instance on a hidden desktop. It then checks that the live HKCU keys, the live Start menu shortcut, the live default and the live residents are unchanged.
 - `tests/setup/render.ps1` renders the window in every state, in en-US and tr-TR, at its default size and at its minimum (440x320), on a hidden desktop.
+- Real desktop test, 2026-12-11, Windows 11 Pro 26200, dev build, run with the user's go-ahead:
+  1. Windows' dialog opened from Settings > Default apps; Snipping Tool picked. gravesnip saw the loss 8.5 s later (`handler_look ... step=Prompt`).
+  2. No toast appeared: notifications are off on this PC. That bug is fixed (see above); the fixed build opens the window instead.
+  3. "Make Win+Shift+S open gravesnip" (a real mouse click) opened "Select a default app for 'ms-screenclip' links" from gravesnip's own call. Closing it without a pick gave "Not set yet" with Try again (correct). Try again, gravesnip, Set default: Windows wrote `gravesnip.screenclip`, `handler_picker_outcome` Set, the window said "Win+Shift+S opens gravesnip".
+  4. `ms-screenclip:` then opened gravesnip's overlay in 129 ms.
+  - Called from a process that is not in the foreground, the dialog does not appear (OpenWith shows only a minimised placeholder). A user's click on our button gives us the foreground, and `CoAllowSetForegroundWindow` passes it on; Settings does the same with `AllowSetForegroundWindow` on OpenWith's PID (seen with Frida).
 - Not verified here:
-  - the dialog call;
   - the `ms-settings:` fallback;
-  - toasts;
-  - `SHCNE_ASSOCCHANGED` delivery;
+  - a toast actually showing (notifications are off on this PC);
   - SmartScreen's prompt for the unsigned setup. e2e starts every process with CreateProcess, never ShellExecute, so a setup carrying the mark of the web does not go through the attachment manager or SmartScreen there (that could show UI on the user's screen or look the file up online);
   - a real winget run;
   - an update over a resident built before this change. By reading efe4591: its `--quit` arm matches only the first argument, so `--quit --unless-busy` quits it.

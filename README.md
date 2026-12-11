@@ -42,7 +42,7 @@ The same button is in Settings > Shortcuts > Open gravesnip with Windows + Shift
 gravesnip opens Settings > Apps > Default apps > gravesnip instead, where you set `MS-SCREENCLIP` to gravesnip.
 
 If something later takes Win+Shift+S back (a Windows update, or another app), gravesnip shows one notification with
-**Fix** and **Don't ask again**. It asks once per change, not again until it has been the default in between. Making
+**Fix** and **Don't ask again** (or the same window, if notifications are turned off). It asks once per change, not again until it has been the default in between. Making
 gravesnip the default again (from the window or from Settings) turns a "Don't ask again" back off.
 
 Only `ms-screenclip` is set this way: it is what Win+Shift+S and Print Screen use. gravesnip also registers for

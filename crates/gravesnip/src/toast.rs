@@ -109,7 +109,59 @@ pub fn show_handler_lost(notify: HWND) -> windows::core::Result<()> {
         }
         Ok(())
     }))?;
-    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?.Show(&toast)
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?;
+    // With notifications turned off, Show succeeds and nothing appears:
+    // report that, so the caller opens the window instead.
+    let setting = notifier.Setting().ok();
+    if !toasts_visible(
+        setting,
+        read_dword(GLOBAL_KEY, GLOBAL_VALUE),
+        read_dword(&app_key(), "Enabled"),
+    ) {
+        crate::metrics::note("toast_hidden", &format!("{setting:?}"));
+        return Err(windows::Win32::Foundation::E_ACCESSDENIED.into());
+    }
+    notifier.Show(&toast)
+}
+
+const GLOBAL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
+/// 0 when "Notifications" is off in Settings > System > Notifications.
+const GLOBAL_VALUE: &str = "NOC_GLOBAL_SETTING_TOASTS_ENABLED";
+
+fn app_key() -> String {
+    format!("{GLOBAL_KEY}\\{AUMID}")
+}
+
+/// Whether a toast from us would be seen: the notifier says enabled, and
+/// neither the global switch nor our app's switch is off (Windows does not
+/// always fold those into `Setting`).
+pub fn toasts_visible(
+    setting: Option<windows::UI::Notifications::NotificationSetting>,
+    global: Option<u32>,
+    app: Option<u32>,
+) -> bool {
+    use windows::UI::Notifications::NotificationSetting;
+    setting.is_none_or(|s| s == NotificationSetting::Enabled) && global != Some(0) && app != Some(0)
+}
+
+fn read_dword(path: &str, name: &str) -> Option<u32> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut v = 0u32;
+    let mut n = 4u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(path),
+            &HSTRING::from(name),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as _),
+            Some(&mut n),
+        )
+        .ok()
+        .ok()?;
+    }
+    Some(v)
 }
 
 fn show_xml(notify: HWND, id: usize, xml: String) -> windows::core::Result<()> {
@@ -146,6 +198,25 @@ fn show_xml(notify: HWND, id: usize, xml: String) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notifications_turned_off_count_as_not_visible() {
+        use windows::UI::Notifications::NotificationSetting as N;
+        assert!(toasts_visible(Some(N::Enabled), None, None));
+        assert!(toasts_visible(Some(N::Enabled), Some(1), Some(1)));
+        assert!(toasts_visible(None, None, None));
+        // Settings > System > Notifications off (seen on a real PC: the
+        // notifier still said Enabled).
+        assert!(!toasts_visible(Some(N::Enabled), Some(0), None));
+        // gravesnip's own switch off.
+        assert!(!toasts_visible(Some(N::Enabled), None, Some(0)));
+        assert!(!toasts_visible(Some(N::DisabledForUser), None, None));
+        assert!(!toasts_visible(
+            Some(N::DisabledByGroupPolicy),
+            Some(1),
+            None
+        ));
+    }
 
     #[test]
     fn handler_lost_toast_loads_with_two_actions() {
