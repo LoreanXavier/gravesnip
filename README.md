@@ -181,6 +181,16 @@ pwsh scripts/package.ps1
 
 `scripts/package.ps1` writes the setup exe, the portable zip, `SHA256SUMS` and filled-in winget manifests to `dist/`.
 
+## AI Disclosure
+
+AI coding tools were used in developing and debugging this app. My focus has been on matching the original Snipping
+Tool: comparing builds with it, finding what differs, testing on a real Windows 11 PC and deciding what to fix first.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Issues: [bug report](https://github.com/LoreanXavier/gravesnip/issues/new?template=bug_report.yml),
+[missing feature](https://github.com/LoreanXavier/gravesnip/issues/new?template=missing_feature.yml).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

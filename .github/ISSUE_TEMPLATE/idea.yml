@@ -1,0 +1,31 @@
+name: Idea
+description: Something neither app does that you would like gravesnip to do.
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Matching the original comes first, so ideas may wait. Say what you are trying to do, not only the button you
+        want: there may be a simpler way.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+
+  - type: dropdown
+    id: ai
+    attributes:
+      label: AI disclosure
+      options:
+        - I wrote this myself
+        - An AI tool helped write or translate it
+    validations:
+      required: true

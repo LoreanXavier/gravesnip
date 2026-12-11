@@ -1,0 +1,43 @@
+name: Missing or different feature
+description: Snipping Tool can do something gravesnip cannot, or does it differently.
+labels: [parity]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        gravesnip aims to do everything the Windows 11 Snipping Tool does. [docs/feature-matrix.md](https://github.com/LoreanXavier/gravesnip/blob/main/docs/feature-matrix.md)
+        lists every feature of the original and whether gravesnip has it. Please check it first; if the row is there and
+        marked missing, a 👍 on an existing issue helps more than a new one.
+
+  - type: input
+    id: row
+    attributes:
+      label: Feature-matrix row, if there is one
+      placeholder: "RC-14"
+
+  - type: textarea
+    id: original
+    attributes:
+      label: What Snipping Tool does
+      description: Steps in the original, and its version (Snipping Tool > Settings > About).
+    validations:
+      required: true
+
+  - type: textarea
+    id: ours
+    attributes:
+      label: What gravesnip does instead
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ai
+    attributes:
+      label: AI disclosure
+      description: How much of this a person has checked on a real PC.
+      options:
+        - I wrote this and tried both apps myself
+        - An AI tool helped write or translate the text; I tried both apps myself
+        - An AI tool produced this comparison; I have not tried it myself
+    validations:
+      required: true

@@ -1,0 +1,103 @@
+name: Bug report
+description: Something in gravesnip does not work, crashes or behaves differently from what you expect.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. One problem per issue, please.
+        If gravesnip opens, run `gravesnip.exe --diagnose` and paste what it prints (it is also saved as
+        `%LOCALAPPDATA%\gravesnip\diagnose.txt`). It lists the version, the Windows build, the default
+        handler for Win+Shift+S and recent timings. It contains no screenshots and no file names.
+
+  - type: input
+    id: version
+    attributes:
+      label: gravesnip version
+      description: Settings > About, or the first line of `--diagnose`.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Setup (gravesnip-x.y.z-x64-setup.exe)
+        - Portable zip
+        - winget
+        - Built from source
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: "Win+R, `winver`. Example: Windows 11 24H2, build 26100.2605."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Win+Shift+S / Print Screen / the capture overlay
+        - Clipboard or saving
+        - Markup editor
+        - Text extraction
+        - Screen recording
+        - Setup, update or uninstall
+        - Settings
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Press Win+Shift+S
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: original
+    attributes:
+      label: Does the Windows Snipping Tool do the same?
+      description: If you know. A difference from the original is a bug here even when the original's behaviour looks odd.
+
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Output of `gravesnip.exe --diagnose`
+      render: text
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, recordings, monitor setup (scaling, HDR, several monitors)
+
+  - type: dropdown
+    id: ai
+    attributes:
+      label: AI disclosure
+      description: |
+        This is not a filter. It tells us how much of the report a person has checked on a real PC.
+      options:
+        - I wrote this report and reproduced the problem myself
+        - An AI tool helped write or translate the text; I reproduced the problem myself
+        - An AI tool found or diagnosed the problem; I have not reproduced it myself
+    validations:
+      required: true
