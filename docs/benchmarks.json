@@ -40,10 +40,10 @@
       "label": "Size on disk",
       "desc": "Installed files, shared WinUI framework excluded for both · lower is better",
       "unit": "MB",
-      "ours": 2.45,
+      "ours": 2.9,
       "theirs": 584.5,
       "better": "lower",
-      "source": "gravesnip.exe release; Get-AppxPackage Microsoft.ScreenSketch InstallLocation"
+      "source": "v1.0.0 install folder: gravesnip.exe 3,035,136 + resources.pri 840 + app.png 2,330 bytes = 2.90 MiB; Snipping Tool 11.2610.23.0: Get-AppxPackage Microsoft.ScreenSketch InstallLocation, 584.5 MiB (both measured 2026-12-11)"
     }
   ]
 }

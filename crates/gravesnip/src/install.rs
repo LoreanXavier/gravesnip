@@ -1414,14 +1414,18 @@ mod tests {
         let src = fake_exe(&t, b"MZ pct");
         install(&l, &src, false).unwrap();
         let (target, wd) = shortcut_target(&l.shortcut());
+        // Compare canonical paths: %TEMP% can be an 8.3 short path (CI
+        // runners use C:\Users\RUNNER~1), while the shortcut keeps the long
+        // one. Both still contain the literal %PATH% and %USERNAME%.
+        let same = |a: &str, b: &std::path::Path| {
+            std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
+        };
         assert!(
-            target.eq_ignore_ascii_case(&l.exe().display().to_string()),
+            target.contains("%PATH%") && target.contains("%USERNAME%"),
             "{target}"
         );
-        assert!(
-            wd.eq_ignore_ascii_case(&l.install_dir.display().to_string()),
-            "{wd}"
-        );
+        assert!(same(&target, &l.exe()), "{target}");
+        assert!(same(&wd, &l.install_dir), "{wd}");
         uninstall(&l, false, &src).unwrap();
         assert!(!l.install_dir.exists());
     }
