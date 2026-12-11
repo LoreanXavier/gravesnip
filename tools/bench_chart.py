@@ -52,7 +52,7 @@ def main(src, dst):
     for m in data["metrics"]:
         if m not in rows:
             print(f"skipped (not measured for both): {m['id']}", file=sys.stderr)
-    plt.rcParams["svg.fonttype"] = "path"
+    plt.rcParams["svg.fonttype"] = "none"  # text stays text: no font outlines in the repo
     # Geometry in points, measured from the WinCompositorGuard chart
     # (691.2 x 374.4 pt for three rows, 91.7 pt per row).
     pitch = 91.7
