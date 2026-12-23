@@ -45,6 +45,12 @@ pub fn on_click(root: &x::FrameworkElement, name: &str, f: impl Fn() + Send + Sy
         if let Ok(r) = b.Click(move |_, _| f()) {
             r.forget();
         }
+    } else if let Some(m) = find::<x::MenuFlyoutItem>(root, name) {
+        // MenuFlyoutItem is not a ButtonBase (MenuFlyoutItemBase : Control),
+        // so buttons alone would never wire menu rows like OpenSettings.
+        if let Ok(r) = m.Click(move |_, _| f()) {
+            r.forget();
+        }
     }
 }
 
